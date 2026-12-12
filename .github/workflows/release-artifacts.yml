@@ -76,6 +76,10 @@ jobs:
           echo "tag $TAG commit $commit is not in origin/main's history" >&2
           exit 1
         fi
+        if [[ "$TAG" =~ \+blake3-([0-9a-f]{64})$ ]]; then
+          expected_b3="${BASH_REMATCH[1]}"
+          git-bolt check "$commit" --expect "$expected_b3" --strict --no-shallow
+        fi
         code=$(python3 -c '
         import sys
         sys.path.insert(0, "tools")
