@@ -155,21 +155,18 @@ static inline void b3_pad_block_sse2(uint8_t dst[64], const uint8_t *src, size_t
 }
 """
 
-AARCH64_PAD_BLOCK = r"""
-/* Write a zero-padded 64-byte block with eight 64-bit stores matching c1's ldp loads. */
-static inline void b3_pad_block_64(uint8_t dst[64], const uint8_t *src, size_t n) {
-    uint64_t *d = (uint64_t *)(void *)dst;
-    for (size_t w = 0; w < 8u; w++) {
-        size_t off = w * 8u;
-        uint64_t v = 0;
-        if (n >= off + 8u) {
-            v = b3_load64(src + off);
-        } else if (n > off) {
-            size_t rem = n - off;
-            for (size_t i = 0; i < rem; i++) v |= ((uint64_t)src[off + i]) << (8u * i);
-        }
-        d[w] = v;
-    }
+AARCH64_PAD_BLOCK = r"""#include <arm_neon.h>
+#include <string.h>
+
+/* Write a zero-padded 64-byte block with four 16-byte NEON zero stores + copy,
+ * matching Rust's `[0u8; 64]` stack zero-fill in `throughput::TreeHasher::hash`. */
+static inline void b3_pad_block_neon(uint8_t dst[64], const uint8_t *src, size_t n) {
+    uint8x16_t z = vdupq_n_u8(0);
+    vst1q_u8(dst + 0, z);
+    vst1q_u8(dst + 16, z);
+    vst1q_u8(dst + 32, z);
+    vst1q_u8(dst + 48, z);
+    if (n > 0u) memcpy(dst, src, n);
 }
 """
 
@@ -948,26 +945,26 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
 
 AARCH64_HASH_BASE = AARCH64_PAD_BLOCK + r"""
 typedef void (*b3_hyb_fn)(const uint8_t *const *, uint64_t, const uint32_t *, uint64_t, uint64_t, uint8_t *);
-extern void blake3_servil_hybrid_c1(const uint8_t *input, uint64_t blocks, const uint32_t key[8], uint64_t counter, uint64_t packed_flags, uint8_t out[32], const uint8_t last[64]);
-extern void blake3_servil_hybrid_k1(const uint8_t *const *inputs, uint64_t blocks, const uint32_t key[8], uint64_t counter, uint64_t packed_flags, uint8_t *out);
+extern void blake3_servil_hybrid_c1u(const uint8_t *input, uint64_t blocks, const uint32_t key[8], uint64_t counter, uint64_t packed_flags, uint8_t out[32], const uint8_t last[64]);
+extern void blake3_servil_hybrid_k1u(const uint8_t *const *inputs, uint64_t blocks, const uint32_t key[8], uint64_t counter, uint64_t packed_flags, uint8_t *out);
 
-static void aarch64_single_chunk(const uint8_t *in, size_t len, uint64_t counter, uint8_t end_flags, uint8_t out[32]) {
+static inline void aarch64_single_chunk(const uint8_t *in, size_t len, uint64_t counter, uint8_t end_flags, uint8_t out[32]) {
     if (len > 0u && (len % B3_BLOCK_LEN) == 0u) {
         uint64_t blocks = (uint64_t)(len / B3_BLOCK_LEN);
         uint64_t packed = ((uint64_t)B3_CHUNK_START << 8) | ((uint64_t)end_flags << 16) | ((uint64_t)B3_BLOCK_LEN << 24);
-        blake3_servil_hybrid_c1(in, blocks, B3_IV, counter, packed, out, in + (blocks - 1u) * B3_BLOCK_LEN);
+        blake3_servil_hybrid_c1u(in, blocks, B3_IV, counter, packed, out, in + (blocks - 1u) * B3_BLOCK_LEN);
     } else {
         CRYPTO_ALIGN(16) uint8_t last[64];
         size_t full = len / B3_BLOCK_LEN;
         size_t tail = len % B3_BLOCK_LEN;
-        b3_pad_block_64(last, in + full * B3_BLOCK_LEN, tail);
+        b3_pad_block_neon(last, in + full * B3_BLOCK_LEN, tail);
         uint64_t blocks = (uint64_t)(full + 1u);
         uint64_t packed = ((uint64_t)B3_CHUNK_START << 8) | ((uint64_t)end_flags << 16) | ((uint64_t)tail << 24);
-        blake3_servil_hybrid_c1(full ? in : last, blocks, B3_IV, counter, packed, out, last);
+        blake3_servil_hybrid_c1u(full ? in : last, blocks, B3_IV, counter, packed, out, last);
     }
 }
 
-static void isa_chunk_root(const uint8_t *in, size_t len, uint8_t out[32]) {
+static inline void isa_chunk_root(const uint8_t *in, size_t len, uint8_t out[32]) {
     aarch64_single_chunk(in, len, 0u, (uint8_t)(B3_CHUNK_END | B3_ROOT), out);
 }
 
@@ -977,12 +974,12 @@ static void isa_chunk_cv(const uint8_t *in, size_t len, uint64_t counter, uint8_
 
 static void isa_parent_cv(const uint8_t block[64], uint8_t out[32]) {
     uint64_t packed = (uint64_t)B3_PARENT | ((uint64_t)B3_BLOCK_LEN << 24);
-    blake3_servil_hybrid_c1(block, 1u, B3_IV, 0u, packed, out, block);
+    blake3_servil_hybrid_c1u(block, 1u, B3_IV, 0u, packed, out, block);
 }
 
 static void isa_parent_root(const uint8_t block[64], uint8_t out[32]) {
     uint64_t packed = (uint64_t)(B3_PARENT | B3_ROOT) | ((uint64_t)B3_BLOCK_LEN << 24);
-    blake3_servil_hybrid_c1(block, 1u, B3_IV, 0u, packed, out, block);
+    blake3_servil_hybrid_c1u(block, 1u, B3_IV, 0u, packed, out, block);
 }
 
 static void aarch64_pair_two_chunks(b3_hyb_fn k2_fn, const uint8_t *in, size_t part_len, uint64_t counter, uint8_t pair_out[64]) {
@@ -997,7 +994,7 @@ static void aarch64_pair_two_chunks(b3_hyb_fn k2_fn, const uint8_t *in, size_t p
     uint32_t cv0[8];
     b3_load_key(cv0, halfway);
     uint64_t packed_rest = ((uint64_t)B3_CHUNK_END << 16) | ((uint64_t)B3_BLOCK_LEN << 24);
-    blake3_servil_hybrid_c1(in + paired * B3_BLOCK_LEN, (uint64_t)(16u - paired), cv0, counter, packed_rest, pair_out, in + B3_CHUNK_LEN - B3_BLOCK_LEN);
+    blake3_servil_hybrid_c1u(in + paired * B3_BLOCK_LEN, (uint64_t)(16u - paired), cv0, counter, packed_rest, pair_out, in + B3_CHUNK_LEN - B3_BLOCK_LEN);
 
     uint32_t cv1[8];
     b3_load_key(cv1, halfway + 32);
@@ -1006,11 +1003,11 @@ static void aarch64_pair_two_chunks(b3_hyb_fn k2_fn, const uint8_t *in, size_t p
     CRYPTO_ALIGN(16) uint8_t last_buf[64];
     const uint8_t *last_ptr = last_src;
     if (last_len < B3_BLOCK_LEN) {
-        b3_pad_block_64(last_buf, last_src, last_len);
+        b3_pad_block_neon(last_buf, last_src, last_len);
         last_ptr = last_buf;
     }
     uint64_t packed_last = ((uint64_t)B3_CHUNK_END << 16) | ((uint64_t)last_len << 24);
-    blake3_servil_hybrid_c1(last_ptr, 1u, cv1, counter + 1u, packed_last, pair_out + 32, last_ptr);
+    blake3_servil_hybrid_c1u(last_ptr, 1u, cv1, counter + 1u, packed_last, pair_out + 32, last_ptr);
 }
 """
 
@@ -1039,7 +1036,7 @@ static void neon_run_plan(const uint8_t *const *ptrs, size_t n, uint64_t blocks,
 
 static void isa_hash_parents(const uint8_t *const *ptrs, size_t n, uint8_t *out) {
     static const b3_hyb_fn pk[7] = {
-        0, blake3_servil_hybrid_k1, blake3_servil_hybrid_pn2, 0, blake3_servil_hybrid_pn4, 0, 0
+        0, blake3_servil_hybrid_k1u, blake3_servil_hybrid_pn2, 0, blake3_servil_hybrid_pn4, 0, 0
     };
     uint64_t packed = (uint64_t)B3_PARENT | ((uint64_t)B3_BLOCK_LEN << 24);
     neon_run_plan(ptrs, n, 1u, 0u, 0, packed, out, pk);
@@ -1055,7 +1052,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
         return;
     }
     static const b3_hyb_fn ck[7] = {
-        0, blake3_servil_hybrid_k1, blake3_servil_hybrid_kn2, 0, blake3_servil_hybrid_kn4,
+        0, blake3_servil_hybrid_k1u, blake3_servil_hybrid_kn2, 0, blake3_servil_hybrid_kn4,
         blake3_servil_hybrid_kn5, blake3_servil_hybrid_kn6
     };
     uint8_t cvs[ISA_MAX_CVS * B3_OUT_LEN];
@@ -1107,7 +1104,7 @@ static void aarch64_run_q(b3_hyb_qfn qfn, const uint8_t *in, size_t whole, size_
 
 static void isa_hash_parents(const uint8_t *const *ptrs, size_t n, uint8_t *out) {
     static const b3_hyb_fn pk[5] = {
-        0, blake3_servil_hybrid_k1, blake3_servil_hybrid_p2, blake3_servil_hybrid_p3, blake3_servil_hybrid_p4
+        0, blake3_servil_hybrid_k1u, blake3_servil_hybrid_p2, blake3_servil_hybrid_p3, blake3_servil_hybrid_p4
     };
     uint64_t packed = (uint64_t)B3_PARENT | ((uint64_t)B3_BLOCK_LEN << 24);
     pk[n](ptrs, 1u, B3_IV, 0u, packed, out);
@@ -1128,7 +1125,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
         aarch64_run_q(blake3_servil_hybrid_q2, in, 2u, rem, counter, cvs);
     } else {
         static const b3_hyb_fn ck[6] = {
-            0, blake3_servil_hybrid_k1, blake3_servil_hybrid_k2, blake3_servil_hybrid_k3,
+            0, blake3_servil_hybrid_k1u, blake3_servil_hybrid_k2, blake3_servil_hybrid_k3,
             blake3_servil_hybrid_kn4, blake3_servil_hybrid_kn5
         };
         static const uint8_t plans[8][2] = {
@@ -1193,7 +1190,7 @@ static void aarch64_run_q(b3_hyb_qfn qfn, const uint8_t *in, size_t whole, size_
 
 static void isa_hash_parents(const uint8_t *const *ptrs, size_t n, uint8_t *out) {
     static const b3_hyb_fn pk[5] = {
-        0, blake3_servil_hybrid_k1, blake3_servil_hybrid_p2, blake3_servil_hybrid_p3, blake3_servil_hybrid_p4
+        0, blake3_servil_hybrid_k1u, blake3_servil_hybrid_p2, blake3_servil_hybrid_p3, blake3_servil_hybrid_p4
     };
     uint64_t packed = (uint64_t)B3_PARENT | ((uint64_t)B3_BLOCK_LEN << 24);
     pk[n](ptrs, 1u, B3_IV, 0u, packed, out);
@@ -1218,7 +1215,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
         aarch64_run_q(qk[full], in, full, rem, counter, cvs);
     } else {
         static const b3_hyb_fn ck[8] = {
-            0, blake3_servil_hybrid_k1, blake3_servil_hybrid_k2, blake3_servil_hybrid_k3,
+            0, blake3_servil_hybrid_k1u, blake3_servil_hybrid_k2, blake3_servil_hybrid_k3,
             blake3_servil_hybrid_k4, blake3_servil_hybrid_k5, blake3_servil_hybrid_k6,
             blake3_servil_hybrid_k7
         };

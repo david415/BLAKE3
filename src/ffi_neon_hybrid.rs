@@ -72,6 +72,9 @@ mod asm {
         /// and the address of the last block as a seventh argument: blocks
         /// 0..blocks-1 come from `input`, the last from `last`.
         pub fn blake3_servil_hybrid_c1(input: *const u8, blocks: u64, key: *const u32, counter: u64, packed_flags: u64, out: *mut u8, last: *const u8);
+        /// Unrolled seven-round scalar sibling of `c1` for hot call-after-call
+        /// `TreeHasher` paths.
+        pub fn blake3_servil_hybrid_c1u(input: *const u8, blocks: u64, key: *const u32, counter: u64, packed_flags: u64, out: *mut u8, last: *const u8);
         pub fn blake3_servil_hybrid_k1(inputs: *const *const u8, blocks: u64, key: *const u32, counter: u64, packed_flags: u64, out: *mut u8);
         pub fn blake3_servil_hybrid_k2(inputs: *const *const u8, blocks: u64, key: *const u32, counter: u64, packed_flags: u64, out: *mut u8);
         pub fn blake3_servil_hybrid_k3(inputs: *const *const u8, blocks: u64, key: *const u32, counter: u64, packed_flags: u64, out: *mut u8);
@@ -761,17 +764,29 @@ pub unsafe fn compress_blocks(cv: &mut CVWords, blocks: *const u8, count: usize,
 /// core. `block_len` is at most 64; the block is 64 bytes, zero-padded
 /// past `block_len` by the caller as the portable compressor requires.
 pub fn compress_in_place(cv: &mut CVWords, block: &[u8; BLOCK_LEN], block_len: u8, counter: u64, flags: u8) {
+    compress_in_place_with::<false>(cv, block, block_len, counter, flags);
+}
+
+/// Unrolled `c1u` variant of [`compress_in_place`] for hot call-after-call
+/// `TreeHasher` parent and root compressions.
+pub fn compress_in_place_unrolled(cv: &mut CVWords, block: &[u8; BLOCK_LEN], block_len: u8, counter: u64, flags: u8) {
+    compress_in_place_with::<true>(cv, block, block_len, counter, flags);
+}
+
+fn compress_in_place_with<const UNROLLED: bool>(cv: &mut CVWords, block: &[u8; BLOCK_LEN], block_len: u8, counter: u64, flags: u8) {
     // The one block is both first and last: the kernel ORs flags_start
     // into the first block and flags_end into the last, so the flags go
     // in as the base and the two per-position fields stay zero.
     let packed = flags as u64 | (block_len as u64) << 24;
     // `cv` is key and output at once; see compress_blocks.
     let cv_ptr = cv.as_mut_ptr();
+    let kernel: unsafe extern "C" fn(*const u8, u64, *const u32, u64, u64, *mut u8, *const u8) =
+        if UNROLLED { asm::blake3_servil_hybrid_c1u } else { asm::blake3_servil_hybrid_c1 };
     // Sound: `block` is 64 readable bytes, count is 1, and `cv` is valid for in-place read/write.
     unsafe {
         let block = block.as_ptr();
-        crate::ran_kernel(asm::blake3_servil_hybrid_c1 as *const ());
-        asm::blake3_servil_hybrid_c1(block, 1, cv_ptr, counter, packed, cv_ptr as *mut u8, block);
+        crate::ran_kernel(kernel as *const ());
+        kernel(block, 1, cv_ptr, counter, packed, cv_ptr as *mut u8, block);
     }
 }
 
@@ -799,15 +814,152 @@ pub unsafe fn hash_chunk(
     flags_end: u8,
     out: &mut [u8; OUT_LEN],
 ) {
+    // Sound: forwarded directly to `hash_chunk_with::<false>` with identical preconditions.
+    unsafe { hash_chunk_with::<false>(input, blocks, last, last_len, key, counter, flags, flags_start, flags_end, out) }
+}
+
+/// Unrolled `c1u` variant of [`hash_chunk`] for hot call-after-call `TreeHasher`
+/// paths. Unsafe with the exact same preconditions as [`hash_chunk`].
+pub unsafe fn hash_chunk_unrolled(
+    input: *const u8,
+    blocks: usize,
+    last: &[u8; BLOCK_LEN],
+    last_len: u8,
+    key: &CVWords,
+    counter: u64,
+    flags: u8,
+    flags_start: u8,
+    flags_end: u8,
+    out: &mut [u8; OUT_LEN],
+) {
+    // Sound: forwarded directly to `hash_chunk_with::<true>` with identical preconditions.
+    unsafe { hash_chunk_with::<true>(input, blocks, last, last_len, key, counter, flags, flags_start, flags_end, out) }
+}
+
+#[inline(always)]
+unsafe fn hash_chunk_with<const UNROLLED: bool>(
+    input: *const u8,
+    blocks: usize,
+    last: &[u8; BLOCK_LEN],
+    last_len: u8,
+    key: &CVWords,
+    counter: u64,
+    flags: u8,
+    flags_start: u8,
+    flags_end: u8,
+    out: &mut [u8; OUT_LEN],
+) {
     // Debug-only: hot single-chunk root wrapper; `hash_one_chunk_root` asserts `input.len() <= CHUNK_LEN` in release.
     debug_assert!((1..=16).contains(&blocks));
     debug_assert!(last_len as usize <= BLOCK_LEN);
     let packed = flags as u64 | (flags_start as u64) << 8 | (flags_end as u64) << 16 | (last_len as u64) << 24;
+    let kernel: unsafe extern "C" fn(*const u8, u64, *const u32, u64, u64, *mut u8, *const u8) =
+        if UNROLLED { asm::blake3_servil_hybrid_c1u } else { asm::blake3_servil_hybrid_c1 };
     // Sound: caller guarantees `(blocks - 1) * 64` readable bytes at `input` and `blocks` in 1..=16; `last`, `key`, and `out` are valid references.
     unsafe {
-        crate::ran_kernel(asm::blake3_servil_hybrid_c1 as *const ());
-        asm::blake3_servil_hybrid_c1(input, blocks as u64, key.as_ptr(), counter, packed, out.as_mut_ptr(), last.as_ptr());
+        crate::ran_kernel(kernel as *const ());
+        kernel(input, blocks as u64, key.as_ptr(), counter, packed, out.as_mut_ptr(), last.as_ptr());
     }
+}
+
+/// Safe single-chunk (`0..=1024 B`) hash on unrolled `c1u` for `TreeHasher`.
+pub fn hash_chunk_slice_unrolled(input: &[u8], key: &CVWords, counter: u64, flags: u8, end_flags: u8, out: &mut [u8; OUT_LEN]) {
+    assert!(input.len() <= CHUNK_LEN, "one chunk or less");
+    let blocks = core::cmp::max(1, input.len().div_ceil(BLOCK_LEN));
+    let whole = (blocks - 1) * BLOCK_LEN;
+    let tail = &input[whole..];
+    let mut padded;
+    let last: &[u8; BLOCK_LEN] = match tail.try_into() {
+        Ok(full) => full,
+        Err(_) => {
+            padded = [0u8; BLOCK_LEN];
+            padded[..tail.len()].copy_from_slice(tail);
+            &padded
+        }
+    };
+    // Sound: `blocks` is in 1..=16, `last` holds 64 initialized bytes, and `input` holds `(blocks - 1) * 64` bytes before `tail`.
+    unsafe {
+        hash_chunk_unrolled(
+            input.as_ptr(),
+            blocks,
+            last,
+            u8::try_from(tail.len()).expect("tail block <= 64"),
+            key,
+            counter,
+            flags,
+            crate::CHUNK_START,
+            end_flags,
+            out,
+        );
+    }
+}
+
+/// Safe two-chunk (`1025..=2048 B`) child-CV pair on unrolled `c1u` (+ `k2`
+/// when SHA-3 is available) for `TreeHasher` and `Pipeline`.
+pub fn hash_two_chunks_unrolled(input: &[u8], key: &CVWords, counter: u64, flags: u8) -> [[u8; OUT_LEN]; 2] {
+    assert!(input.len() > CHUNK_LEN && input.len() <= 2 * CHUNK_LEN, "two-chunk range");
+    let (c0, rest) = input.split_at(CHUNK_LEN);
+    let mut out = [[0u8; OUT_LEN]; 2];
+    if rest.len() == CHUNK_LEN {
+        let table = [c0.as_ptr(), rest.as_ptr()];
+        let packed = flags as u64 | (crate::CHUNK_START as u64) << 8 | (crate::CHUNK_END as u64) << 16 | (BLOCK_LEN as u64) << 24;
+        let kernel: Kernel = if sha3_detected() { asm::blake3_servil_hybrid_k2 } else { asm::blake3_servil_hybrid_kn2 };
+        crate::ran_kernel(kernel as *const ());
+        // Sound: `c0` and `rest` are both 1024-byte whole chunks and `out` holds 2 CVs.
+        unsafe {
+            kernel(table.as_ptr(), (CHUNK_LEN / BLOCK_LEN) as u64, key.as_ptr(), counter, packed, out.as_flattened_mut().as_mut_ptr());
+        }
+        return out;
+    }
+    if rest.len() > BLOCK_LEN && sha3_detected() {
+        let paired = rest.len().div_ceil(BLOCK_LEN) - 1;
+        let mut halfway = [0u8; 2 * OUT_LEN];
+        let table = [c0.as_ptr(), rest.as_ptr()];
+        let packed_pair = flags as u64 | (crate::CHUNK_START as u64) << 8 | (BLOCK_LEN as u64) << 24;
+        crate::ran_kernel(asm::blake3_servil_hybrid_k2 as *const ());
+        // Sound: `paired` is in 1..=15, `c0` is 1024 B, `rest` has `> paired * 64` bytes, and `sha3_detected()` is true.
+        unsafe {
+            asm::blake3_servil_hybrid_k2(table.as_ptr(), paired as u64, key.as_ptr(), counter, packed_pair, halfway.as_mut_ptr());
+        }
+        let cv0 = crate::platform::words_from_le_bytes_32(halfway[..OUT_LEN].try_into().unwrap());
+        let rest_blocks = CHUNK_LEN / BLOCK_LEN - paired;
+        let rest_ptr = c0[paired * BLOCK_LEN..].as_ptr();
+        let last_whole: &[u8; BLOCK_LEN] = c0[CHUNK_LEN - BLOCK_LEN..].try_into().unwrap();
+        // Sound: `rest_blocks` is in 1..=15 and `c0` holds `rest_blocks * 64` bytes ending at `last_whole`.
+        unsafe {
+            hash_chunk_unrolled(rest_ptr, rest_blocks, last_whole, u8::try_from(BLOCK_LEN).unwrap(), &cv0, counter, flags, 0, crate::CHUNK_END, &mut out[0]);
+        }
+        let cv1 = crate::platform::words_from_le_bytes_32(halfway[OUT_LEN..].try_into().unwrap());
+        let last_slice = &rest[paired * BLOCK_LEN..];
+        let mut pad;
+        let last_block: &[u8; BLOCK_LEN] = match last_slice.try_into() {
+            Ok(full) => full,
+            Err(_) => {
+                pad = [0u8; BLOCK_LEN];
+                pad[..last_slice.len()].copy_from_slice(last_slice);
+                &pad
+            }
+        };
+        // Sound: `blocks == 1` and `last_block` holds 64 initialized bytes.
+        unsafe {
+            hash_chunk_unrolled(
+                last_block.as_ptr(),
+                1,
+                last_block,
+                u8::try_from(last_slice.len()).expect("tail <= 64"),
+                &cv1,
+                counter + 1,
+                flags,
+                0,
+                crate::CHUNK_END,
+                &mut out[1],
+            );
+        }
+        return out;
+    }
+    hash_chunk_slice_unrolled(c0, key, counter, flags, crate::CHUNK_END, &mut out[0]);
+    hash_chunk_slice_unrolled(rest, key, counter + 1, flags, crate::CHUNK_END, &mut out[1]);
+    out
 }
 
 /// A kernel for whole chunks plus a partial chunk: the arguments of
@@ -836,6 +988,7 @@ pub(crate) fn entries() -> std::vec::Vec<(std::string::String, *const ())> {
         }
     }
     out.push(("c1".into(), asm::blake3_servil_hybrid_c1 as *const ()));
+    out.push(("c1u".into(), asm::blake3_servil_hybrid_c1u as *const ()));
     out.push(("x1".into(), asm::blake3_servil_hybrid_x1 as *const ()));
     out.push(("x4".into(), asm::blake3_servil_hybrid_x4 as *const ()));
     out.push(("x8".into(), asm::blake3_servil_hybrid_x8 as *const ()));

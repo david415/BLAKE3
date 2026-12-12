@@ -109,8 +109,8 @@ def byte_symbols(name, n):
     return [BitVec(f"{name}{i}", 8) for i in range(n)]
 
 
-def prove_c1(obj, blocks, alias):
-    """c1(input, blocks, key, counter, packed, out, last): the chaining
+def prove_c1(obj, blocks, alias, entry="blake3_servil_hybrid_c1", end="blake3_servil_hybrid_k1_end"):
+    """c1/c1u(input, blocks, key, counter, packed, out, last): the chaining
     value of `blocks` blocks, the first blocks-1 from `input`, the last
     from `last`, every block at `counter`, the first with flags | start,
     the last with flags | end and block length last_len (packed =
@@ -125,7 +125,7 @@ def prove_c1(obj, blocks, alias):
     }
     if not alias:
         regions["out"] = Region("out", 32, True, None)
-    s = Setup(obj, "blake3_servil_hybrid_c1", "blake3_servil_hybrid_k1_end", regions)
+    s = Setup(obj, entry, end, regions)
     counter = BitVec("counter", 64)
     flags, start, end, last_len = (BitVec(n, 8) for n in ("flags", "start", "end", "last_len"))
     m = s.m
@@ -352,6 +352,7 @@ def cases(only):
     for blocks in range(1, 17):
         for alias in (False, True):
             out.append(("c1", blocks, alias))
+            out.append(("c1u", blocks, alias))
     for name in ([f"k{n}" for n in range(2, 11)] + [f"p{n}" for n in (2, 3, 4, 5, 7, 8, 9)]
                  + [f"kn{n}" for n in (2, 4, 5, 6, 8)] + [f"pn{n}" for n in (2, 4, 5, 6, 10)]):
         for blocks in (range(1, 17) if name[0] == "k" or name in ("pn6", "pn10") else [1]):
@@ -378,6 +379,8 @@ def prove_case(case):
     try:
         if name == "c1":
             steps = prove_c1(OBJ, blocks, alias)
+        elif name == "c1u":
+            steps = prove_c1(OBJ, blocks, alias, "blake3_servil_hybrid_c1u", "blake3_servil_hybrid_k1u_end")
         elif name[0] == "q":
             steps = prove_partial(OBJ, int(name[1:]), blocks)
         elif name[0] == "x":
@@ -399,7 +402,7 @@ def main():
     aarch64.symbols(OBJ)
     aarch64.text_bytes(OBJ)
     todo = sorted(cases(set(sys.argv[1:])),
-                  key=lambda c: -(int(c[0].lstrip("ckpqnxl") or 1) * (16 if c[0][0] == "q" else c[1])))
+                  key=lambda c: -(int("".join(ch for ch in c[0] if ch.isdigit()) or 1) * (16 if c[0][0] == "q" else c[1])))
     failed = 0
     # Every CPU: a case holds under 400 MB (CPython, October 22).
     for (name, _, _), verdict in workers.each(prove_case, todo, len(todo)):

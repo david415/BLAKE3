@@ -992,10 +992,10 @@ pub(crate) fn hash_one_block_root(input: &[u8], key: &CVWords, flags: u8) -> Has
         }
     };
     let mut out = [0u8; OUT_LEN];
-    // Sound: `blocks == 1`, so `c1` selects `last` before loading and reads
+    // Sound: `blocks == 1`, so `c1u` selects `last` before loading and reads
     // only the 64-byte `last` block and `key`, writing 32 bytes to `out`.
     unsafe {
-        neon_hybrid::hash_chunk(
+        neon_hybrid::hash_chunk_unrolled(
             last.as_ptr(),
             1,
             last,

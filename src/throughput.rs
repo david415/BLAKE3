@@ -540,15 +540,35 @@ impl TreeHasher {
     #[inline]
     fn cv_on(&self, platform: crate::platform::Platform, first_chunk: u64, input: &[u8]) -> crate::CVBytes {
         if input.len() <= CHUNK_LEN {
+            #[cfg(target_arch = "aarch64")]
+            {
+                let mut out = [0u8; OUT_LEN];
+                crate::neon_hybrid::hash_chunk_slice_unrolled(input, self.domain.key(), first_chunk, self.domain.flags(), crate::CHUNK_END, &mut out);
+                return out;
+            }
+            #[cfg(not(target_arch = "aarch64"))]
             return crate::ChunkState::new(self.domain.key(), first_chunk, self.domain.flags(), platform).update(input).output().chaining_value();
         }
         let [left, right] = self.halves_on(platform, first_chunk, input);
+        #[cfg(target_arch = "aarch64")]
+        {
+            let mut cv = *self.domain.key();
+            let pair = [left, right];
+            let block: &[u8; crate::BLOCK_LEN] = pair.as_flattened().try_into().unwrap();
+            crate::neon_hybrid::compress_in_place_unrolled(&mut cv, block, u8::try_from(crate::BLOCK_LEN).unwrap(), 0, self.domain.flags() | crate::PARENT);
+            return crate::hasher::le_bytes(&cv);
+        }
+        #[cfg(not(target_arch = "aarch64"))]
         crate::hasher::parent_output(&left, &right, self.domain.key(), self.domain.flags(), platform).chaining_value()
     }
 
     /// The values of a subtree's children, not yet labelled.
     #[inline]
     fn halves_on(&self, platform: crate::platform::Platform, first_chunk: u64, input: &[u8]) -> [crate::CVBytes; 2] {
+        #[cfg(target_arch = "aarch64")]
+        if input.len() <= 2 * CHUNK_LEN {
+            return crate::neon_hybrid::hash_two_chunks_unrolled(input, self.domain.key(), first_chunk, self.domain.flags());
+        }
         crate::tree::root_children(&crate::tree::PlatformKernels { key: self.domain.key(), flags: self.domain.flags(), platform }, input, 0, first_chunk)
     }
 
@@ -636,6 +656,26 @@ impl TreeHasher {
     fn hash_long(&self, input: &[u8]) -> Hash {
         #[cfg(test)]
         TREE_HASH_LONG_CALLS.with(|c| c.set(c.get() + 1));
+        if input.len() <= CHUNK_LEN {
+            let _ = crate::platform::Platform::detect();
+            let mut out = [0u8; OUT_LEN];
+            crate::neon_hybrid::hash_chunk_slice_unrolled(input, self.domain.key(), 0, self.domain.flags(), crate::CHUNK_END | crate::ROOT, &mut out);
+            return Hash(out);
+        }
+        if input.len() <= 2 * CHUNK_LEN {
+            let _ = crate::platform::Platform::detect();
+            let children = crate::neon_hybrid::hash_two_chunks_unrolled(input, self.domain.key(), 0, self.domain.flags());
+            let mut cv = *self.domain.key();
+            let block: &[u8; crate::BLOCK_LEN] = children.as_flattened().try_into().unwrap();
+            crate::neon_hybrid::compress_in_place_unrolled(
+                &mut cv,
+                block,
+                u8::try_from(crate::BLOCK_LEN).unwrap(),
+                0,
+                self.domain.flags() | crate::PARENT | crate::ROOT,
+            );
+            return Hash(crate::hasher::le_bytes(&cv));
+        }
         let turn = self.turn(input.len());
         crate::hash_serial_on(input, self.domain.key(), self.domain.flags(), turn.platform())
     }
@@ -804,6 +844,16 @@ impl TreeHasher {
 
     /// The chaining value of the parent of two subtrees.
     fn bare_parent_cv(&self, left: &crate::CVBytes, right: &crate::CVBytes) -> crate::CVBytes {
+        #[cfg(target_arch = "aarch64")]
+        {
+            let _ = self.platform();
+            let mut cv = *self.domain.key();
+            let pair = [*left, *right];
+            let block: &[u8; crate::BLOCK_LEN] = pair.as_flattened().try_into().unwrap();
+            crate::neon_hybrid::compress_in_place_unrolled(&mut cv, block, u8::try_from(crate::BLOCK_LEN).unwrap(), 0, self.domain.flags() | crate::PARENT);
+            return crate::hasher::le_bytes(&cv);
+        }
+        #[cfg(not(target_arch = "aarch64"))]
         crate::hasher::parent_output(left, right, self.domain.key(), self.domain.flags(), self.platform()).chaining_value()
     }
 
@@ -829,6 +879,22 @@ impl TreeHasher {
     /// The hash of the message whose root has these two children: the
     /// tree's top, where the chaining values end.
     fn bare_root_hash(&self, left: &crate::CVBytes, right: &crate::CVBytes) -> Hash {
+        #[cfg(target_arch = "aarch64")]
+        {
+            let _ = self.platform();
+            let mut cv = *self.domain.key();
+            let pair = [*left, *right];
+            let block: &[u8; crate::BLOCK_LEN] = pair.as_flattened().try_into().unwrap();
+            crate::neon_hybrid::compress_in_place_unrolled(
+                &mut cv,
+                block,
+                u8::try_from(crate::BLOCK_LEN).unwrap(),
+                0,
+                self.domain.flags() | crate::PARENT | crate::ROOT,
+            );
+            return Hash(crate::hasher::le_bytes(&cv));
+        }
+        #[cfg(not(target_arch = "aarch64"))]
         crate::hasher::parent_output(left, right, self.domain.key(), self.domain.flags(), self.platform()).root_hash()
     }
 
@@ -1529,12 +1595,12 @@ mod tree_test {
                 assert_eq!(ran.len(), 1, "{label} len={short_len} must run a single root kernel: {ran:?}");
                 #[cfg(target_arch = "aarch64")]
                 {
-                    let c1_entry = crate::neon_hybrid::entries()
+                    let c1u_entry = crate::neon_hybrid::entries()
                         .into_iter()
-                        .find_map(|(name, addr)| (name == "c1").then_some(addr as usize))
-                        .expect("neon_hybrid::entries must list c1");
+                        .find_map(|(name, addr)| (name == "c1u").then_some(addr as usize))
+                        .expect("neon_hybrid::entries must list c1u");
                     assert_eq!(TREE_HASH_LONG_CALLS.with(|c| c.get()), 0, "{label} len={short_len} must bypass hash_long");
-                    assert!(ran.contains(&c1_entry), "{label} len={short_len} must dispatch directly to c1");
+                    assert!(ran.contains(&c1u_entry), "{label} len={short_len} must dispatch directly to unrolled c1u");
                 }
             }
 
@@ -1544,6 +1610,48 @@ mod tree_test {
                 let _ = tree.hash(&buf[..crate::BLOCK_LEN + 1]);
                 assert_eq!(TREE_HASH_LONG_CALLS.with(|c| c.get()), 1, "{label} len=65 must enter hash_long");
             }
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn convenience_uses_rolled_c1_and_tree_hasher_uses_unrolled_c1u() {
+        crate::initialize();
+        let entries = crate::neon_hybrid::entries();
+        let c1 = entries.iter().find_map(|(n, a)| (n == "c1").then_some(*a as usize)).expect("c1 listed");
+        let c1u = entries.iter().find_map(|(n, a)| (n == "c1u").then_some(*a as usize)).expect("c1u listed");
+        assert_ne!(c1, c1u, "c1 and c1u must be distinct kernels");
+
+        let mut blocks = [Block::ZERO; 32];
+        for (i, b) in blocks.iter_mut().enumerate() {
+            for (j, byte) in b.0.iter_mut().enumerate() {
+                *byte = ((i * 64 + j) as u8).wrapping_mul(37).wrapping_add(11);
+            }
+        }
+        let bytes = Block::bytes(&blocks);
+        let tree = TreeHasher::new(Mode::Plain);
+
+        for len in [0usize, 1, 32, 63, 64, 65, 128, 512, 1023, 1024, 1025, 1088, 1536, 2048] {
+            crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());
+            let h_conv = crate::convenience::hash(&bytes[..len]);
+            let ran_conv = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
+            assert!(ran_conv.contains(&c1), "convenience::hash({len}) must run rolled c1: {ran_conv:?}");
+            assert!(!ran_conv.contains(&c1u), "convenience::hash({len}) must not touch unrolled c1u: {ran_conv:?}");
+
+            crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());
+            let h_blk = hash_blocks(Mode::Plain, &blocks, len);
+            let ran_blk = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
+            assert!(ran_blk.contains(&c1), "throughput::hash_blocks({len}) keeps rolled c1 for cold OneMessage/mt parity: {ran_blk:?}");
+            assert!(!ran_blk.contains(&c1u), "throughput::hash_blocks({len}) must not pull c1u into cold paths: {ran_blk:?}");
+
+            crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());
+            let h_tree = tree.hash(&bytes[..len]);
+            let ran_tree = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
+            assert!(ran_tree.contains(&c1u), "TreeHasher::hash({len}) must run unrolled c1u: {ran_tree:?}");
+            assert!(!ran_tree.contains(&c1), "TreeHasher::hash({len}) must not fall back to rolled c1: {ran_tree:?}");
+
+            assert_eq!(h_conv, h_blk, "digest mismatch at len={len}");
+            assert_eq!(h_conv, h_tree, "TreeHasher digest mismatch at len={len}");
         }
     }
 

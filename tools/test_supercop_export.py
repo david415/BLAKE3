@@ -116,6 +116,18 @@ class TestSupercopExport(unittest.TestCase):
                 self.assertEqual(ctx.exception.returncode, -9, f"expected SIGKILL (-9) from SECCOMP_MODE_STRICT, got {ctx.exception.returncode}")
                 hash_c.write_text(hash_orig)
 
+    def test_aarch64_export_uses_unrolled_c1u_and_neon_pad(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            se.export_all(out, rev="0" * 40)
+            for impl in ("servil_neon", "servil_neon_sha3", "servil_neon_sha3_wide"):
+                txt = (out / "crypto_hash" / "blake3" / impl / "hash.c").read_text()
+                self.assertIn("blake3_servil_hybrid_c1u(", txt)
+                self.assertIn("blake3_servil_hybrid_k1u", txt)
+                self.assertIn("b3_pad_block_neon(", txt)
+                self.assertNotIn("blake3_servil_hybrid_c1(", txt)
+                self.assertNotIn("b3_pad_block_64(", txt)
+
 
 if __name__ == "__main__":
     unittest.main()
