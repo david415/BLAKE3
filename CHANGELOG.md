@@ -1,3 +1,32 @@
+# blake3-servil 0.20.0+dev, against blake3-servil 0.19.0
+
+No public API changes from `0.19.0`. Drop-in upgrade for callers of `0.19.0`.
+
+## Added
+
+- **Tier 1 Windows x86-64 support (`x86_64-pc-windows-msvc` and `x86_64-pc-windows-gnu`) and Tier 2 Windows AArch64 support (`aarch64-pc-windows-msvc` and `aarch64-pc-windows-gnu`) (`9d5c6957`, `f8c9b910`, `9b4246b0`, `8ea089e7`):**
+  - Runs the exact same Z3-proved x86-64 SSE4.1/AVX2/AVX-512 and AArch64 NEON assembly kernels through `core::arch::global_asm!` with **zero C compiler** and **zero third-party runtime or build dependencies** (Windows x86-64 kernels cross the Rust-to-assembly boundary via `extern "sysv64"` so inner loops add no XMM register spills).
+  - Emits Microsoft x64 COFF `.pdata`/`.xdata` SEH unwind tables for all 52 stack-adjusting x86-64 assembly frames directly in `build.rs`, verified with `llvm-readobj --unwind` and live Windows `RtlLookupFunctionEntry` / `RtlVirtualUnwind` on Windows 11.
+  - Runs the full trailing guard-page `GlobalAlloc` test suites (`VirtualAlloc` + `PAGE_NOACCESS`), detached-stderr startup fail-stop tests, doctests, and `clippy` natively on Windows 11 (`AMD Ryzen 9 3900X`, 451/451 `cargo-nextest` tests passing) alongside full 96-round `bench-hashes` hardware measurements.
+  - Uses `Sleep(1)` during startup initialization wait on Windows so lower-priority initializers cannot be starved by a higher-priority waiter.
+- **Z3-proved AArch64 unrolled single-block `c1u` kernel (`b0c41a0a`):**
+  - Added a Z3-proved unrolled AArch64 NEON single-block compression kernel (`c1u`) for `TreeHasher` and SUPERCOP export, verified with full AArch64 `long-proofs` (`prove_hybrid` 573/573, `cross_check` 89/89, `mutants` 72/72).
+- **`git-bolt` digest-bound release tags by default (`d6f26d12`):**
+  - `tools/gen-ver.py`, `tools/release_artifacts.py`, and CI create and verify digest-bound `vX.Y.Z+blake3-<64-hex>` tags by default.
+
+## Fixed & Hardened
+
+- **Whole-repository two-family security and correctness audit fixes (`c783b86a`, `#672`):**
+  - **Unix post-`fork()` initialization barrier:** tagged the startup initialization sentinel with the active process ID so a child process forked after a parent finished `initialize()` cannot deadlock or skip self-test state on `fork()`.
+  - **Windows fail-stop watchdog:** added a 1-second `CreateThread` watchdog and architecture fail-stop instruction path so Windows self-test abort paths cannot hang even if exception handlers interfere.
+  - **AArch64 SME2 stack-fallback scratch zeroing:** scrubbed the stack-allocated CV scratch buffer before returning from the SME2 fallback path.
+  - **`update_each` preflight and unwind safety:** validated input shapes before dispatching worker chunks and drained in-flight work cleanly if a caller panics during unwind.
+  - **FFI and counter hygiene:** added explicit `_pad` bytes on `Input` for zero uninitialized padding across FFI boundaries, switched Tier-2 scalar counter increments to explicit `wrapping_add`, and cleared stale wakers in `Pipeline`'s `WaitFut`.
+- **Whole-repository simplicity and consistency pass (`3094a39a`, `#673`):**
+  - Replaced scattered object-format booleans in `build.rs` with an explicit `ObjFmt { MachO, Coff, Elf }` enum plus comment stripping, deduplicated `aarch64_parent_compress`, removed `mem::take` from `OutputReader::fill_one_block`, unified `packed_rem_serial_limit` into a single `match`, and removed redundant `is_batch` plumbing in `Pipeline::finish_multi_slot`.
+- **Merkle byte-stride guard (`a887a615`):**
+  - Guarded an unused byte-stride multiplication when `n < 8` in `compress_merkle_paths_trunc16` and tightened docstrings noted during the `0.19.0` audit.
+
 # blake3-servil 0.19.0+e312713f1377cb7fbcfaa8edfc3a3612133d3bf8, against blake3-servil 0.17.0
 
 If you use `throughput::hash`, change the name to `throughput::hash_blocks`.

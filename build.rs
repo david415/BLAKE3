@@ -437,7 +437,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || (ptr_width == "32" && supported_cortex_m));
     assert!(
         supported,
-        "blake3-servil-core runs on 64-bit little-endian x86-64 (Linux GNU/musl, Windows MSVC/GNU [Tier 2], and bare-metal), AArch64 (Linux GNU/musl, macOS, Windows MSVC/GNU [Tier 2], and bare-metal), RISC-V (Tier 2: Linux GNU/musl and bare-metal), and Arm Cortex-M (Tier 2: thumbv8m.main-none-eabi/eabihf); for {target}, use official BLAKE3 (https://github.com/BLAKE3-team/BLAKE3)",
+        "blake3-servil-core runs on 64-bit little-endian x86-64 (Linux GNU/musl, Windows MSVC/GNU, and bare-metal), AArch64 (Linux GNU/musl, macOS, Windows MSVC/GNU [Tier 2], and bare-metal), RISC-V (Tier 2: Linux GNU/musl and bare-metal), and Arm Cortex-M (Tier 2: thumbv8m.main-none-eabi/eabihf); for {target}, use official BLAKE3 (https://github.com/BLAKE3-team/BLAKE3)",
     );
 
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
