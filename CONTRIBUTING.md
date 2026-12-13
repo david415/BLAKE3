@@ -161,9 +161,11 @@ test on, then the kernels and the gates). The Mac runner
 runs, in minutes, the builds the suites above leave out: on
 one CPU without SME2, warnings as errors, and compile checks for x86-64.
 
-The supported targets are 64-bit Arm (Linux, macOS) and x86-64 (Linux),
-with the latest stable Rust (and any nightly feature BLAKE3-Servil chooses to
-use). Official BLAKE3 serves the rest.
+The supported targets are Tier 1 64-bit Arm (Linux, macOS, bare-metal) and x86-64
+(Linux, bare-metal), plus Tier 2 Windows (x86-64 MSVC/GNU and build-verified AArch64
+MSVC/GNU), 64-bit RISC-V (Linux, bare-metal), and Arm Cortex-M (Thumb-2 scalar and
+Helium MVE bare-metal), with the latest stable Rust (and any nightly feature
+BLAKE3-Servil chooses to use). Official BLAKE3 serves the rest.
 
 The generated kernels are committed beside their generators. Edit the
 generator, then run it: `python3 tools/gen_neon_hybrid.py >

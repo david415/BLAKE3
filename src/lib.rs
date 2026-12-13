@@ -231,8 +231,9 @@ pub mod throughput;
 mod platform;
 
 // Platform-specific implementations of the compression function, gated on
-// `target_arch` (build.rs restricts supported targets to x86-64 Linux and
-// AArch64 Linux/macOS).
+// `target_arch` (build.rs restricts supported targets to Tier 1 x86-64 Linux,
+// AArch64 Linux/macOS, and bare-metal, plus Tier 2 Windows x86-64/AArch64,
+// RISC-V 64-bit, and Arm Cortex-M).
 #[cfg(target_arch = "x86_64")]
 #[path = "ffi_avx2.rs"]
 mod avx2;

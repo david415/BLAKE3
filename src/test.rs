@@ -113,6 +113,17 @@ fn test_x86_assembly_and_ffi_meet_win64_abi_invariants() {
     assert!(!ffi_x86_block.contains("extern \"C\""), "src/ffi_packed.rs mod ffi_x86 must not use extern \"C\"");
 }
 
+/// Guard against single-CPU priority-inversion livelock on Windows: `Sleep(0)`
+/// only yields to equal-or-higher-priority threads, so `ensure_slow()` must
+/// block with `Sleep(1)` while waiting for `run()` to finish.
+#[test]
+fn test_windows_init_wait_uses_blocking_sleep_not_yield() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/self_test.rs")).expect("read src/self_test.rs").replace("\r\n", "\n");
+    let (code, _) = src.split_once("#[cfg(test)]\nmod test {").expect("self_test test module");
+    assert!(code.contains("Sleep(1);"), "ensure_slow must use blocking Sleep(1) on Windows");
+    assert!(!code.contains("Sleep(0);"), "ensure_slow must not use Sleep(0) on Windows");
+}
+
 /// The kernels servil shares a name with official BLAKE3 1.8.7, with
 /// official linked into this binary (a dev-dependency): each of servil's
 /// bindings reaches an entry of its own, and both crates hash alike.

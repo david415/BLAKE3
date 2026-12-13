@@ -403,7 +403,8 @@ pub(crate) fn fail_stop_bytes(bytes: &[u8]) -> ! {
     use core::ffi::c_void;
     const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
     const INVALID_HANDLE_VALUE: *mut c_void = (-1isize) as *mut c_void;
-    // STATUS_STACK_BUFFER_OVERRUN: standard Windows uncatchable fail-fast code.
+    // STATUS_STACK_BUFFER_OVERRUN: hard process termination with the Windows
+    // fail-fast-style exit code (uncatchable by Rust unwind/SEH handlers).
     const EXIT_FAIL_FAST: u32 = 0xC000_0409;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -554,11 +555,12 @@ fn ensure_slow() {
     // Pure `no_std` once-barrier: allocates nothing, runs `run()` exactly once
     // on the winning caller (publishing the verified platform before storing
     // state `2`), and holds any concurrent callers until verification completes.
-    // On hosted OSes, contending waiters yield in the kernel (`usleep` on Unix,
-    // `Sleep(0)` on Windows) so a higher-priority waiter cannot starve the
-    // initializer on a single CPU. On bare metal (`target_os = "none"`), callers
-    // must invoke `initialize()` before enabling preemptive scheduling of other
-    // hashing tasks.
+    // On hosted OSes, contending waiters block briefly in the kernel (`usleep`
+    // on Unix, `Sleep(1)` on Windows — not `Sleep(0)`, which only yields to
+    // equal-or-higher-priority threads) so a higher-priority waiter cannot
+    // starve the initializer on a single CPU. On bare metal (`target_os = "none"`),
+    // callers must invoke `initialize()` before enabling preemptive scheduling
+    // of other hashing tasks.
     loop {
         match INIT_STATE.compare_exchange(0, 1, Acquire, Acquire) {
             Ok(_) => {
@@ -577,10 +579,10 @@ fn ensure_slow() {
                     let _ = usleep(50);
                 }
                 #[cfg(target_os = "windows")]
-                // Sound: Win32 `Sleep(0)` yields the calling thread's time slice
-                // with no pointer or lifetime preconditions.
+                // Sound: Win32 `Sleep(1)` blocks for at least 1 ms so lower-priority
+                // threads can run, with no pointer or lifetime preconditions.
                 unsafe {
-                    Sleep(0);
+                    Sleep(1);
                 }
                 #[cfg(not(any(unix, target_os = "windows")))]
                 core::hint::spin_loop();
