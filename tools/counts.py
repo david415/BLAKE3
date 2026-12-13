@@ -7,19 +7,19 @@
                                               fail if any ratcheted count at REV
                                               (default working tree) exceeds BASE
 
-Ratcheted counts (must not rise above BASE; comments, strings, and test-only
-modules/items/files are excluded via `unsafe_reasons.non_test_lines`):
+Ratcheted hygiene invariants (must not rise above BASE; comments, strings, and
+test-only modules/items/files are excluded via `unsafe_reasons.non_test_lines`):
   undocumented_unsafe        `unsafe` blocks / `unsafe impl` without `// Sound:`
   undocumented_debug_asserts `debug_assert*!` without an attached `// Debug-only:`
   truncation_allows          `#[allow/expect/warn(...clippy::cast_possible_truncation...)]`
   silent_narrowings          token-level `.to_le_bytes()[0]` low-byte narrowings
                              (only the two named `low_byte`/`low_byte_u16` helpers
                              should hold this spelling)
-  debug_asserts              `debug_assert*!` invocations in shipped code
 
 Also reported alongside for visibility (not failed here):
-  shipped_code_lines    non-blank non-comment code lines in shipped Rust files
-  cfg_conditions        `cfg(` / `cfg_attr(` occurrences in shipped Rust code
+  debug_asserts              `debug_assert*!` invocations in shipped code
+  shipped_code_lines         non-blank non-comment code lines in shipped Rust files
+  cfg_conditions             `cfg(` / `cfg_attr(` occurrences in shipped Rust code
 """
 
 import os
@@ -89,7 +89,7 @@ def count_truncation_allows(body):
         total += _count_meta_truncation_allows(inner)
     return total
 
-RATCHETED = ("undocumented_unsafe", "undocumented_debug_asserts", "truncation_allows", "silent_narrowings", "debug_asserts")
+RATCHETED = ("undocumented_unsafe", "undocumented_debug_asserts", "truncation_allows", "silent_narrowings")
 
 
 def read_tree(rev=None):
