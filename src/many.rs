@@ -332,23 +332,15 @@ fn hash_packed_expand(input: &[u8], len: usize, key: &CVWords, flags: u8, output
 
 #[inline]
 fn packed_rem_serial_limit(platform: Platform) -> usize {
-    #[cfg(target_arch = "x86_64")]
-    {
-        if matches!(platform, Platform::AVX512 { .. } | Platform::AVX2 { .. }) { 2 } else { 0 }
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        if matches!(platform, Platform::NEON { .. } | Platform::SME2 { .. }) { 2 } else { 0 }
-    }
-    #[cfg(target_arch = "arm")]
-    {
-        let _ = platform;
-        usize::MAX
-    }
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "arm")))]
-    {
-        let _ = platform;
-        0
+    match platform {
+        #[cfg(target_arch = "x86_64")]
+        Platform::AVX512 { .. } | Platform::AVX2 { .. } => 2,
+        #[cfg(target_arch = "aarch64")]
+        Platform::NEON { .. } | Platform::SME2 { .. } => 2,
+        #[cfg(target_arch = "arm")]
+        _ => usize::MAX,
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
+        _ => 0,
     }
 }
 

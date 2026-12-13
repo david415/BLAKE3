@@ -44,10 +44,18 @@ fn defined_label(trimmed: &str) -> Option<&str> {
     if name.bytes().all(is_label_byte) { Some(name) } else { None }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ObjFmt {
+    MachO,
+    Coff,
+    Elf,
+}
+
 /// Parse a callee-saved register push instruction (`push rbp|rbx|r12..r15|rdi|rsi`).
 fn parse_x86_push_reg(trimmed: &str) -> Option<&str> {
-    let rest = trimmed.strip_prefix("push")?.trim_start();
-    if rest.len() == trimmed.len() - 4 {
+    let code = trimmed.split([';', '#']).next()?.split("//").next()?.trim();
+    let rest = code.strip_prefix("push")?.trim_start();
+    if rest.len() == code.len() - 4 {
         return None;
     }
     let reg = rest.split_whitespace().next()?;
@@ -159,7 +167,7 @@ fn emit_win64_seh(asm: &str, globals: &HashSet<&str>, tag: &str) -> String {
 /// rewrite ELF section/metadata directives for COFF on Windows (emitting Win64
 /// `.seh_*` unwind metadata on x86-64, #668), emit `endbr64` for `_CET_ENDBR`
 /// entry pads, and `.purgem` every `.macro` at file end (#487).
-fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, is_windows: bool, is_x86_64: bool, tag: &str) -> String {
+fn preprocess_asm(src_rel: &str, src: &str, fmt: ObjFmt, is_x86_64: bool, tag: &str) -> String {
     #[derive(Clone, Copy)]
     enum Cond {
         Keep,
@@ -183,7 +191,7 @@ fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, is_windows: bool, is
                     stack.push(Cond::Drop);
                 }
                 "#ifdef __APPLE__" => {
-                    stack.push(if is_apple { Cond::Keep } else { Cond::Drop });
+                    stack.push(if fmt == ObjFmt::MachO { Cond::Keep } else { Cond::Drop });
                 }
                 "#else" => {
                     let top = stack.last_mut().unwrap_or_else(|| panic!("{src_rel}:{lineno}: #else without matching #if"));
@@ -207,24 +215,29 @@ fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, is_windows: bool, is
         if trimmed == ".intel_syntax noprefix" || trimmed.starts_with(".section .note.GNU-stack") {
             continue;
         }
-        if is_windows && (trimmed.starts_with(".type ") || trimmed.starts_with(".size ") || trimmed.starts_with(".hidden ") || trimmed.starts_with(".cfi_")) {
+        if fmt == ObjFmt::Coff
+            && (trimmed.starts_with(".type ") || trimmed.starts_with(".size ") || trimmed.starts_with(".hidden ") || trimmed.starts_with(".cfi_"))
+        {
             continue;
         }
         if trimmed == "_CET_ENDBR" {
             filtered.push("        endbr64".to_owned());
             continue;
         }
-        if is_windows && trimmed == ".section .rodata" {
-            filtered.push(".section .rdata,\"dr\"".to_owned());
-            continue;
-        }
-        if !is_apple && !is_windows && (trimmed == ".text" || trimmed == ".section .text") {
-            filtered.push(".section .text.blake3_servil_asm,\"ax\",%progbits".to_owned());
-            continue;
-        }
-        if is_windows && trimmed == ".section .text" {
-            filtered.push(".text".to_owned());
-            continue;
+        match (fmt, trimmed) {
+            (ObjFmt::Coff, ".section .rodata") => {
+                filtered.push(".section .rdata,\"dr\"".to_owned());
+                continue;
+            }
+            (ObjFmt::Coff, ".section .text") => {
+                filtered.push(".text".to_owned());
+                continue;
+            }
+            (ObjFmt::Elf, ".text" | ".section .text") => {
+                filtered.push(".section .text.blake3_servil_asm,\"ax\",%progbits".to_owned());
+                continue;
+            }
+            _ => {}
         }
 
         if let Some(rest) = trimmed.strip_prefix(".global ").or_else(|| trimmed.strip_prefix(".globl ")) {
@@ -255,7 +268,7 @@ fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, is_windows: bool, is
     // and `*_end` prefetch bounds stay glued inside one atom, matching standalone `cc` (#487).
     let mut drop_globals: HashSet<&str> = HashSet::new();
     for &sym in &globals {
-        if is_apple {
+        if fmt == ObjFmt::MachO {
             if !sym.starts_with('_') && globals.contains(format!("_{sym}").as_str()) {
                 drop_globals.insert(sym);
             }
@@ -267,9 +280,9 @@ fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, is_windows: bool, is
     }
 
     // Collect every non-exported label defined in this file so Mach-O local
-    // branch targets (`L...`) and ELF fat-LTO private symbols (`.L...`) are
+    // branch targets (`L...`) and ELF/COFF fat-LTO private symbols (`.L...`) are
     // both unique across the crate and any downstream consumer.
-    let local_prefix = if is_apple { "L_b3s_" } else { ".L_b3s_" };
+    let local_prefix = if fmt == ObjFmt::MachO { "L_b3s_" } else { ".L_b3s_" };
     let mut rewrites: HashMap<String, String> = HashMap::new();
     for line in &filtered {
         if let Some(lbl) = defined_label(line.trim())
@@ -297,7 +310,7 @@ fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, is_windows: bool, is
             if drop_globals.contains(lbl) {
                 continue;
             }
-            if is_apple && globals.contains(lbl) {
+            if fmt == ObjFmt::MachO && globals.contains(lbl) {
                 if emitted_first_global {
                     out.push_str(".alt_entry ");
                     out.push_str(lbl);
@@ -315,11 +328,11 @@ fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, is_windows: bool, is
         out.push('\n');
     }
 
-    if is_apple && emitted_first_global {
+    if fmt == ObjFmt::MachO && emitted_first_global {
         // Keep a trailing `*_end` `.alt_entry` strictly inside the file's atom.
         out.push_str("        brk #0\n");
     }
-    if is_windows && is_x86_64 {
+    if fmt == ObjFmt::Coff && is_x86_64 {
         out = emit_win64_seh(&out, &globals, tag);
     }
     for mac in macros {
@@ -333,10 +346,10 @@ fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, is_windows: bool, is
     out
 }
 
-fn stage_asm(out_dir: &PathBuf, src_rel: &str, out_name: &str, is_apple: bool, is_windows: bool, is_x86_64: bool, tag: &str) {
+fn stage_asm(out_dir: &PathBuf, src_rel: &str, out_name: &str, fmt: ObjFmt, is_x86_64: bool, tag: &str) {
     println!("cargo::rerun-if-changed={src_rel}");
     let src = fs::read_to_string(src_rel).unwrap_or_else(|e| panic!("failed to read {src_rel}: {e}"));
-    let processed = preprocess_asm(src_rel, &src, is_apple, is_windows, is_x86_64, tag);
+    let processed = preprocess_asm(src_rel, &src, fmt, is_x86_64, tag);
     fs::write(out_dir.join(out_name), processed).unwrap_or_else(|e| panic!("failed to write {out_name}: {e}"));
 }
 
@@ -428,13 +441,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
-    let is_apple = os == "macos";
-    let is_windows = os == "windows";
+    let fmt = match os.as_str() {
+        "macos" => ObjFmt::MachO,
+        "windows" => ObjFmt::Coff,
+        _ => ObjFmt::Elf,
+    };
     let is_x86_64 = arch == "x86_64";
     let mut asm_includes = String::new();
     let mut emit_asm = |src: &str, tag: &str| {
         let out_name = format!("blake3_{tag}.s");
-        stage_asm(&out_dir, src, &out_name, is_apple, is_windows, is_x86_64, tag);
+        stage_asm(&out_dir, src, &out_name, fmt, is_x86_64, tag);
         asm_includes.push_str(&format!("core::arch::global_asm!(include_str!(concat!(env!(\"OUT_DIR\"), \"/{out_name}\")), options(raw));\n"));
     };
 

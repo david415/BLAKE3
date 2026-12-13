@@ -696,15 +696,17 @@ impl Job<'_> {
                 unsafe { *cvs.add(index) = cv };
             }
             Work::Messages { batch, tree, pieces, outputs } => {
+                let outputs = *outputs;
                 let piece = pieces[index];
                 // Sound: this range of outputs belongs to piece `index` alone.
-                let digests = unsafe { piece_outputs(*outputs, piece) };
+                let digests = unsafe { piece_outputs(outputs, piece) };
                 tree.hash_many(&batch.part(piece.offset..piece.offset + piece.len), digests);
             }
             Work::Each { items, tree, pieces, outputs } => {
+                let outputs = *outputs;
                 let piece = pieces[index];
                 // Sound: this range of outputs belongs to piece `index` alone.
-                let digests = unsafe { piece_outputs(*outputs, piece) };
+                let digests = unsafe { piece_outputs(outputs, piece) };
                 hash_each_small(tree, &items[piece.offset..][..piece.len], digests);
             }
         }

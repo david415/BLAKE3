@@ -499,6 +499,16 @@ pub struct TreeHasher {
     on_this_core: bool,
 }
 
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn aarch64_parent_compress(key: &crate::CVWords, flags: u8, left: &crate::CVBytes, right: &crate::CVBytes) -> crate::CVBytes {
+    let mut cv = *key;
+    let pair = [*left, *right];
+    let block: &[u8; crate::BLOCK_LEN] = pair.as_flattened().try_into().unwrap();
+    crate::neon_hybrid::compress_in_place_unrolled(&mut cv, block, u8::try_from(crate::BLOCK_LEN).unwrap(), 0, flags);
+    crate::hasher::le_bytes(&cv)
+}
+
 impl TreeHasher {
     /// The tree of messages hashed in `mode`.
     #[inline]
@@ -551,13 +561,7 @@ impl TreeHasher {
         }
         let [left, right] = self.halves_on(platform, first_chunk, input);
         #[cfg(target_arch = "aarch64")]
-        {
-            let mut cv = *self.domain.key();
-            let pair = [left, right];
-            let block: &[u8; crate::BLOCK_LEN] = pair.as_flattened().try_into().unwrap();
-            crate::neon_hybrid::compress_in_place_unrolled(&mut cv, block, u8::try_from(crate::BLOCK_LEN).unwrap(), 0, self.domain.flags() | crate::PARENT);
-            return crate::hasher::le_bytes(&cv);
-        }
+        return aarch64_parent_compress(self.domain.key(), self.domain.flags() | crate::PARENT, &left, &right);
         #[cfg(not(target_arch = "aarch64"))]
         crate::hasher::parent_output(&left, &right, self.domain.key(), self.domain.flags(), platform).chaining_value()
     }
@@ -665,16 +669,7 @@ impl TreeHasher {
         if input.len() <= 2 * CHUNK_LEN {
             let _ = crate::platform::Platform::detect();
             let children = crate::neon_hybrid::hash_two_chunks_unrolled(input, self.domain.key(), 0, self.domain.flags());
-            let mut cv = *self.domain.key();
-            let block: &[u8; crate::BLOCK_LEN] = children.as_flattened().try_into().unwrap();
-            crate::neon_hybrid::compress_in_place_unrolled(
-                &mut cv,
-                block,
-                u8::try_from(crate::BLOCK_LEN).unwrap(),
-                0,
-                self.domain.flags() | crate::PARENT | crate::ROOT,
-            );
-            return Hash(crate::hasher::le_bytes(&cv));
+            return Hash(aarch64_parent_compress(self.domain.key(), self.domain.flags() | crate::PARENT | crate::ROOT, &children[0], &children[1]));
         }
         let turn = self.turn(input.len());
         crate::hash_serial_on(input, self.domain.key(), self.domain.flags(), turn.platform())
@@ -847,11 +842,7 @@ impl TreeHasher {
         #[cfg(target_arch = "aarch64")]
         {
             let _ = self.platform();
-            let mut cv = *self.domain.key();
-            let pair = [*left, *right];
-            let block: &[u8; crate::BLOCK_LEN] = pair.as_flattened().try_into().unwrap();
-            crate::neon_hybrid::compress_in_place_unrolled(&mut cv, block, u8::try_from(crate::BLOCK_LEN).unwrap(), 0, self.domain.flags() | crate::PARENT);
-            return crate::hasher::le_bytes(&cv);
+            return aarch64_parent_compress(self.domain.key(), self.domain.flags() | crate::PARENT, left, right);
         }
         #[cfg(not(target_arch = "aarch64"))]
         crate::hasher::parent_output(left, right, self.domain.key(), self.domain.flags(), self.platform()).chaining_value()
@@ -882,17 +873,7 @@ impl TreeHasher {
         #[cfg(target_arch = "aarch64")]
         {
             let _ = self.platform();
-            let mut cv = *self.domain.key();
-            let pair = [*left, *right];
-            let block: &[u8; crate::BLOCK_LEN] = pair.as_flattened().try_into().unwrap();
-            crate::neon_hybrid::compress_in_place_unrolled(
-                &mut cv,
-                block,
-                u8::try_from(crate::BLOCK_LEN).unwrap(),
-                0,
-                self.domain.flags() | crate::PARENT | crate::ROOT,
-            );
-            return Hash(crate::hasher::le_bytes(&cv));
+            return Hash(aarch64_parent_compress(self.domain.key(), self.domain.flags() | crate::PARENT | crate::ROOT, left, right));
         }
         #[cfg(not(target_arch = "aarch64"))]
         crate::hasher::parent_output(left, right, self.domain.key(), self.domain.flags(), self.platform()).root_hash()
