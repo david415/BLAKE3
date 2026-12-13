@@ -24,7 +24,8 @@ The bundle therefore exports:
   full BLAKE3-256 calling the selected `crypto_core_blake3subtree{8,16,32}` primitives for
   large subtrees, plus zero-stack `chunk_root`, paired two-chunk (`1089..2047 B`, including
   `TUNE_BYTES = 1536`), and partial-chunk SIMD kernels (`blake3_partial_x86-64_unix.S`,
-  AArch64 `k2`/`kn2`+`c1` and `q2..q7`) for short and non-power-of-two inputs.
+  AArch64 `k2`/`kn2`+`c1u` and `q2..q7`) for short and non-power-of-two inputs,
+  matching `blake3_servil_core::throughput::TreeHasher::hash`.
 
 ### Security and binary hygiene
 
@@ -55,23 +56,26 @@ Every exported implementation has:
    sh supercop/check.sh 20261018
    ```
 
-## SUPERCOP `20261018` measurements (BLAKE3-Servil `0.19.0`, `5cc7add0`)
+## SUPERCOP `20261018` measurements (BLAKE3-Servil `b0c41a0a`)
 
-Tarball: `supercop/blake3-servil-supercop-5cc7add.tar.gz`
-- SHA-256: `c41eb36e0e66eebd510385bd914ff21709a9adb62548ab7e146f8c6d78428b62`
-- BLAKE3: `e32dcd372588fba4c38b5e0ebd05b58c6b72d025d7de31e528f4956049ca3f1c`
+Tarball: `supercop/blake3-servil-supercop-b0c41a0.tar.gz`
+- SHA-256: `5e2b010b1cf97f1b5adbe91e231e40d7a19d872df5e82a07b092359953e23cc2`
+- BLAKE3: `5df1b5067b38488001b1cc2f0659292d374592dd0a194e8356c6df6918057003`
 
 All builds matched `checksumsmall`/`checksumbig` (`ok`, 1 distinct value per primitive) with
 zero `servil_*` compiler warnings and zero `servil_*` namespace warnings. Quiet native
 `measure.c` median cycles per call (lower is faster; upstream `crypto_hash/blake3` winner
-vs. `servil_*` winner selected by SUPERCOP):
+vs. `servil_*` winner selected by SUPERCOP; x86-64 kernels are byte-identical to `5cc7add0`,
+AArch64 re-measured at `b0c41a0a` with unrolled `c1u` + NEON zero-pad):
 
 | Machine | Upstream winner | Selected `servil_*` | 64 B | 1536 B (`TUNE_BYTES`) | 8128 B | 16192 B | 32320 B | 64576 B |
 |---|---|---|---:|---:|---:|---:|---:|---:|
 | AMD EPYC 9255 (Zen 5, quiet native) | `avx512` | `servil_avx512` | 248 → **250** (0.99×) | 8412 → **6001** (1.40×) | 22336 → **7264** (3.07×) | 28069 → **8204** (3.42×) | 33318 → **16236** (2.05×) | 43712 → **27224** (1.61×) |
 | Intel Xeon Gold 6330 (Ice Lake, quiet native) | `avx512` | `servil_avx512` | 417 → **400** (1.04×) | 4685 → **3503** (1.34×) | 12143 → **6498** (1.87×) | 17221 → **10613** (1.62×) | 24209 → **18983** (1.28×) | 38268 → **35749** (1.07×) |
 | AMD EPYC 7443 (Zen 3 AVX2-only, quiet native) | `avx2` | `servil_avx2` | 217 → **219** (0.99×) | 5727 → **4140** (1.38×) | 15682 → **7090** (2.21×) | 21405 → **13997** (1.53×) | 32536 → **26989** (1.21×) | 54769 → **52019** (1.05×) |
-| AmpereOne (`arm-vm`, best-effort VM) | `neon` | `servil_neon_sha3` | 200 → **250** (0.80×) | 4700 → **4250** (1.11×) | 18900 → **15200** (1.24×) | 31962 → **27450** (1.16×) | 57987 → **51800** (1.12×) | 109975 → **97762** (1.12×) |
+| AmpereOne (`arm-vm`, best-effort VM) | `neon` | `servil_neon_sha3` | 200 → **225*** (1.02× unquantized) | 4668 → **4050** (1.15×) | 18900 → **15200** (1.24×) | 31962 → **27487** (1.16×) | 57987 → **51862** (1.12×) | 109975 → **97912** (1.12×) |
+
+*\*Note on AmpereOne 64 B timer quantization: `arm-vm` `cntvct_el0` ticks in 20 ns (~50-cycle) quanta; unquantized `CLOCK_MONOTONIC` loops on the same host measure `servil_neon_sha3` at 81.0 ns vs. upstream `neon` 82.6 ns (**1.02×**) at 64 B, 82.5 vs. 82.5 ns (**1.00×**) at 0 B, and 1203.9 vs. 1207.2 ns (**1.00×**) at 1024 B.*
 
 *(Apple M6 512-bit SME2 verified via `tools/supercop_export.py --verify --cc clang`: 18/18
 targets including `crypto_core/blake3subtree{16,32}/servil_sme2` and cross-ISA
