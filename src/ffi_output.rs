@@ -6,7 +6,7 @@ use crate::hasher;
 #[cfg(test)]
 use crate::output_common::self_test_shape;
 pub(crate) use crate::output_common::{Input, input};
-use crate::{BLOCK_LEN, CHUNK_END, CHUNK_LEN, CHUNK_START, Hasher, OUT_LEN, ROOT, platform::Platform};
+use crate::{BLOCK_LEN, CHUNK_END, CHUNK_START, Hasher, OUT_LEN, ROOT, platform::Platform};
 
 #[repr(C, align(64))]
 struct Params8 {
@@ -385,53 +385,33 @@ pub(crate) fn held_groups(hashers: &mut [Hasher], held: &[usize], platform: Plat
 fn held_groups_in(hashers: &mut [Hasher], held: &[usize], platform: Platform) {
     let width = lanes(platform);
     assert!(!held.is_empty() && width != 0, "held_groups_in requires non-empty held slice and SIMD width");
-    const PER: usize = crate::STAGE_LEN / CHUNK_LEN;
-    const { assert!(PER == 16) };
     let n = held.len();
     let mut work = crate::each::HeldWorkspace::<HELD_TILE>::new();
-    let (mut level, mut next) = work.buffers(n);
+    let (level, next) = work.buffers(n);
     crate::each::hash_held_leaves_serial(hashers, held, platform, level);
-    for depth in 0..4 {
-        let per_message = PER >> (depth + 1);
-        let count = n * per_message;
-        let input = |j: usize| {
-            let h = &hashers[held[j / per_message]];
-            let domain = h.domain();
-            Input::new(
-                level.as_flattened()[j * BLOCK_LEN..(j + 1) * BLOCK_LEN].try_into().unwrap(),
-                domain.key(),
-                u8::try_from(BLOCK_LEN).unwrap(),
-                domain.flags() | crate::PARENT,
-            )
-        };
+    crate::output_common::reduce_held_parents(hashers, held, level, next, platform, |parents, out| {
+        let count = parents.len();
         let mut full = count / width * width;
         for base in (0..full).step_by(width) {
             // Sound: width matches the detected ISA. All blocks and keys
-            // are readable; next supplies disjoint complete outputs.
+            // are readable; out supplies disjoint complete outputs.
             if width == 16 {
-                let inputs = core::array::from_fn(|j| input(base + j));
-                unsafe { hash_group::<16>(&inputs, &mut next[base..base + 16]) };
+                let inputs = core::array::from_fn(|j| parents.get(base + j));
+                unsafe { hash_group::<16>(&inputs, &mut out[base..base + 16]) };
             } else {
-                let inputs = core::array::from_fn(|j| input(base + j));
-                unsafe { hash_group::<8>(&inputs, &mut next[base..base + 8]) };
+                let inputs = core::array::from_fn(|j| parents.get(base + j));
+                unsafe { hash_group::<8>(&inputs, &mut out[base..base + 8]) };
             }
         }
         if width == 16 && count - full >= 8 {
-            let inputs = core::array::from_fn(|j| input(full + j));
+            let inputs = core::array::from_fn(|j| parents.get(full + j));
             // Sound: `width == 16` means `Platform::AVX512`, which implies AVX2;
-            // eight real parent blocks and keys remain, and next has disjoint room.
-            unsafe { hash_group::<8>(&inputs, &mut next[full..full + 8]) };
+            // eight real parent blocks and keys remain, and out has disjoint room.
+            unsafe { hash_group::<8>(&inputs, &mut out[full..full + 8]) };
             full += 8;
         }
-        for (j, out) in next.iter_mut().enumerate().take(count).skip(full) {
-            let input = input(j);
-            let mut cv = *input.cv;
-            platform.compress_in_place(&mut cv, input.block, input.len, 0, input.flags);
-            *out = crate::hasher::le_bytes(&cv);
-        }
-        core::mem::swap(&mut level, &mut next);
-    }
-    crate::each::commit_held_groups(hashers, held, level, next);
+        full
+    });
 }
 
 #[cfg(test)]
@@ -466,10 +446,9 @@ unsafe fn hash_on_platform(platform: Platform, inputs: &[Input<'_>; 16], out: &m
 /// empty/singleton `each::finalize_each` keeps a small stack frame.
 #[inline(never)]
 pub(crate) fn finalize_each(hashers: &mut [Hasher], which: &[usize], out: &mut [[u8; OUT_LEN]]) {
-    const FINALIZE_BATCH: usize = 128;
+    use crate::output_common::FINALIZE_BATCH;
     const FULL_CHUNK_BATCH: usize = 32;
     const SHORT_PAIR_MIN_LEN: usize = 2 * BLOCK_LEN;
-    const { assert!(FINALIZE_BATCH <= u8::MAX as usize) };
     let platform = Platform::detect();
     let block_lanes = crate::pair::takes_platform(platform);
     let output_width = lanes(platform);
@@ -528,15 +507,7 @@ pub(crate) fn finalize_each(hashers: &mut [Hasher], which: &[usize], out: &mut [
         // sorting/scattering through `hash_by_blocks`; 4+ or any >= 2-block
         // prefix (`> 128 B`) pays for SIMD prefix batching.
         if short_plain.len() >= 4 || (short_plain.len() >= 2 && short_plain_max_len > SHORT_PAIR_MIN_LEN) {
-            for part in short_plain.as_slice().chunks(crate::each::BY_BLOCKS_AT_ONCE) {
-                let bytes: crate::stack_vec::StackVec<&[u8], { crate::each::BY_BLOCKS_AT_ONCE }> =
-                    part.iter().map(|&k| hashers[w_chunk[usize::from(k)]].staged_bytes()).collect();
-                let mut digests = [[0u8; OUT_LEN]; crate::each::BY_BLOCKS_AT_ONCE];
-                crate::each::hash_by_blocks(&bytes, crate::IV, 0, &mut digests[..part.len()], platform);
-                for (&k, digest) in part.iter().zip(&digests) {
-                    o_chunk[usize::from(k)] = *digest;
-                }
-            }
+            crate::output_common::finalize_staged_plain_by_blocks(hashers, w_chunk, short_plain.as_slice(), o_chunk, platform);
         } else {
             crate::each::finalize_indices_serial(hashers, w_chunk, short_plain.as_slice(), o_chunk);
         }
@@ -570,6 +541,7 @@ pub(crate) fn entry8() -> *const () {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CHUNK_LEN;
     use crate::output_common::SELF_TEST_EXPECTED;
     #[test]
     fn startup_answers_match_independent_compression() {

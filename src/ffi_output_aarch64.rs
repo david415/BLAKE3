@@ -7,7 +7,7 @@ use crate::hasher;
 #[cfg(test)]
 use crate::output_common::self_test_shape;
 pub(crate) use crate::output_common::{Input, input};
-use crate::{BLOCK_LEN, CHUNK_LEN, Hasher, OUT_LEN, platform::Platform};
+use crate::{CHUNK_LEN, Hasher, OUT_LEN, platform::Platform};
 
 unsafe extern "C" {
     fn blake3_servil_neon_output8(inputs: *const Input<'_>, out: *mut u8, groups: u64);
@@ -70,7 +70,7 @@ fn held_groups_in<const S: usize, const MAX_PARENTS: usize>(hashers: &mut [Hashe
     const { assert!(PER == 16 && MAX_PARENTS == S * (PER / 2)) };
     let n = held.len();
     let mut work = crate::each::HeldWorkspace::<S>::new();
-    let (mut level, mut next) = work.buffers(n);
+    let (level, next) = work.buffers(n);
 
     // 1. Leaf chunks: on SME2, one multi-group kernel entry hashes all `n`
     //    keyed/mixed stages together with zero key comparisons; on NEON (or if
@@ -120,31 +120,13 @@ fn held_groups_in<const S: usize, const MAX_PARENTS: usize>(hashers: &mut [Hashe
     }
 
     // 2. Four parent levels across all `n` stages (<= 128 parents per level) on NEON output8.
-    for depth in 0..4 {
-        let per_message = PER >> (depth + 1);
-        let count = n * per_message;
+    crate::output_common::reduce_held_parents(hashers, held, level, next, Platform::NEON, |parents, out| {
         let mut inputs = crate::stack_vec::StackVec::<Input<'_>, MAX_PARENTS>::new();
-        for j in 0..count {
-            let h = &hashers[held[j / per_message]];
-            let domain = h.domain();
-            inputs.push(Input::new(
-                level.as_flattened()[j * BLOCK_LEN..(j + 1) * BLOCK_LEN].try_into().unwrap(),
-                domain.key(),
-                u8::try_from(BLOCK_LEN).unwrap(),
-                domain.flags() | crate::PARENT,
-            ));
+        for j in 0..parents.len() {
+            inputs.push(parents.get(j));
         }
-        let done = hash_groups_arm(inputs.as_slice(), &mut next[..count]);
-        for j in done..count {
-            let inp = inputs.as_slice()[j];
-            let mut cv = *inp.cv;
-            Platform::NEON.compress_in_place(&mut cv, inp.block, inp.len, 0, inp.flags);
-            next[j] = crate::hasher::le_bytes(&cv);
-        }
-        core::mem::swap(&mut level, &mut next);
-    }
-
-    crate::each::commit_held_groups(hashers, held, level, next);
+        hash_groups_arm(inputs.as_slice(), out)
+    });
 }
 
 /// Out-of-line AArch64 batch finalizer called by `each::finalize_each` for
@@ -152,8 +134,7 @@ fn held_groups_in<const S: usize, const MAX_PARENTS: usize>(hashers: &mut [Hashe
 /// batch stack frame.
 #[inline(never)]
 pub(crate) fn finalize_each(hashers: &mut [Hasher], which: &[usize], out: &mut [[u8; OUT_LEN]]) {
-    const FINALIZE_BATCH: usize = 128;
-    const { assert!(FINALIZE_BATCH <= u8::MAX as usize) };
+    use crate::output_common::FINALIZE_BATCH;
     let platform = Platform::detect();
     for (w_chunk, o_chunk) in which.chunks(FINALIZE_BATCH).zip(out.chunks_mut(FINALIZE_BATCH)) {
         let mut plain = crate::stack_vec::StackVec::<u8, FINALIZE_BATCH>::new();
@@ -170,15 +151,7 @@ pub(crate) fn finalize_each(hashers: &mut [Hasher], which: &[usize], out: &mut [
             }
         }
         if plain.len() >= 2 {
-            for part in plain.as_slice().chunks(crate::each::BY_BLOCKS_AT_ONCE) {
-                let bytes: crate::stack_vec::StackVec<&[u8], { crate::each::BY_BLOCKS_AT_ONCE }> =
-                    part.iter().map(|&k| hashers[w_chunk[usize::from(k)]].staged_bytes()).collect();
-                let mut digests = [[0u8; OUT_LEN]; crate::each::BY_BLOCKS_AT_ONCE];
-                crate::each::hash_by_blocks(&bytes, crate::IV, 0, &mut digests[..part.len()], platform);
-                for (&k, digest) in part.iter().zip(&digests) {
-                    o_chunk[usize::from(k)] = *digest;
-                }
-            }
+            crate::output_common::finalize_staged_plain_by_blocks(hashers, w_chunk, plain.as_slice(), o_chunk, platform);
         } else {
             crate::each::finalize_indices_serial(hashers, w_chunk, plain.as_slice(), o_chunk);
         }
@@ -258,7 +231,7 @@ pub(crate) unsafe fn call_sme2_chunks_keyed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CHUNK_END, CHUNK_START, output_common::SELF_TEST_EXPECTED};
+    use crate::{BLOCK_LEN, CHUNK_END, CHUNK_START, output_common::SELF_TEST_EXPECTED};
 
     #[test]
     fn startup_answers_match_independent_compression() {
