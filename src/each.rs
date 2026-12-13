@@ -233,28 +233,32 @@ fn update_turn(hashers: &mut [Hasher], pieces: &[(usize, &[u8])]) {
     /// next turn would wait for ever for a pass to hash it. `flush_held`
     /// detaches the list before hashing so an unwind out of `hash_held`
     /// itself cannot make `Drop` retry the failing call.
-    struct Held<'h> {
+    struct Held<'h, 'a> {
         hashers: &'h mut [Hasher],
         held: crate::stack_vec::StackVec<usize, TABLE>,
+        waiting: crate::stack_vec::StackVec<(usize, &'a [u8]), TABLE>,
     }
-    impl Drop for Held<'_> {
+    impl Drop for Held<'_, '_> {
         fn drop(&mut self) {
-            flush_held(self.hashers, &mut self.held);
+            drain(self.hashers, &mut self.held, &mut self.waiting);
         }
     }
-    let mut turn = Held { hashers, held: crate::stack_vec::StackVec::new() };
-    let mut waiting = crate::stack_vec::StackVec::<(usize, &[u8]), TABLE>::new();
+    let hashers_len = hashers.len();
+    for &(i, _) in pieces {
+        assert!(i < hashers_len, "update_each piece index {i} out of bounds for {hashers_len} hashers");
+    }
+    let mut turn = Held { hashers, held: crate::stack_vec::StackVec::new(), waiting: crate::stack_vec::StackVec::new() };
     for &(i, bytes) in pieces {
-        if waiting.is_full() || turn.held.is_full() {
-            drain(turn.hashers, &mut turn.held, &mut waiting);
+        if turn.waiting.is_full() || turn.held.is_full() {
+            drain(turn.hashers, &mut turn.held, &mut turn.waiting);
         }
         if turn.hashers[i].held_group().is_some() {
-            waiting.push((i, bytes));
+            turn.waiting.push((i, bytes));
             continue;
         }
-        gather(turn.hashers, i, bytes, &mut turn.held, &mut waiting);
+        gather(turn.hashers, i, bytes, &mut turn.held, &mut turn.waiting);
     }
-    drain(turn.hashers, &mut turn.held, &mut waiting);
+    drain(turn.hashers, &mut turn.held, &mut turn.waiting);
 }
 
 /// `bytes` into hasher `i`, which is not held: as much as fills its stage;
@@ -1471,8 +1475,9 @@ mod test {
         }
     }
 
-    /// A turn that panics part-way leaves no hasher holding a full stage:
-    /// the hasher's next update has room, and its next turn ends.
+    /// A turn with an out-of-range index panics before mutating any hasher or
+    /// splitting any piece into held/waiting suffixes (matching `finalize_each`'s
+    /// preflight contract): every hasher stays unmutated and holds no full stage.
     #[test]
     fn a_turn_that_unwinds_leaves_no_stage_held() {
         crate::initialize();
@@ -1480,19 +1485,16 @@ mod test {
         let half = crate::STAGE_LEN / 2;
         let then = |hashers: &mut [Hasher; 2], after: &str| {
             assert!(hashers[0].held_group().is_none(), "{after}: hasher 0 is left holding a full stage");
-            // What the turn fed hasher 0 before it stopped is in: the
-            // stage that filled, and not the byte that waited behind it.
-            assert_eq!(hashers[0].count(), crate::STAGE_LEN as u64, "{after}");
+            assert_eq!(hashers[0].count(), 0, "{after}: preflight must reject out-of-range index before mutating hashers");
             hashers[0].update(b"y");
             hashers[1].reset();
             update_each(hashers, &[(0, b"z"), (1, b"abc")]);
-            let mut fed = bytes[..crate::STAGE_LEN].to_vec();
-            fed.extend_from_slice(b"yz");
-            assert_eq!(hashers[0].finalize(), crate::convenience::hash(&fed), "{after}");
+            assert_eq!(hashers[0].finalize(), crate::convenience::hash(b"yz"), "{after}");
             assert_eq!(hashers[1].finalize(), crate::convenience::hash(b"abc"), "{after}");
         };
 
-        // An index that names no hasher, after hasher 0's stage has filled.
+        // An index that names no hasher, after a piece that would otherwise fill
+        // hasher 0's stage and leave a trailing byte waiting behind it.
         let mut hashers = [Hasher::new(Mode::Plain, None), Hasher::new(Mode::Plain, None)];
         let turn = [(0, &bytes[..half]), (0, &bytes[half..2 * half + 1]), (7, &bytes[..1])];
         let call = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| update_each(&mut hashers, &turn)));
@@ -2610,5 +2612,19 @@ mod test {
         let got_calls = crate::COUNTED.with(|c| c[crate::Counted::ByBlocksCall as usize].get());
         let want_over_full = if block_lanes { (BY_BLOCKS_AT_ONCE as u64 / 16) + 1 } else { 0 };
         assert_eq!(got_calls, want_over_full, "BY_BLOCKS_AT_ONCE + 1 same-counter partial tails flush exactly");
+    }
+
+    #[test]
+    fn update_each_out_of_range_panic_does_not_lose_suffix_or_mutate_prior_hashers() {
+        crate::initialize();
+        let mut hs = [Hasher::new(Mode::Plain, None)];
+        let msg = std::vec![7u8; crate::STAGE_LEN + 1];
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::throughput::update_each(&mut hs, &[(0, msg.as_slice()), (1, b"x")]);
+        }));
+        assert!(res.is_err(), "out-of-range piece index must panic");
+        let mut out = [[0u8; OUT_LEN]; 1];
+        crate::throughput::finalize_each(&mut hs, &[0], &mut out);
+        assert_eq!(out[0], crate::test::official::hash(Mode::Plain, b""), "prior hasher must not suffer partial suffix loss on out-of-range panic");
     }
 }

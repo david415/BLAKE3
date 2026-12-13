@@ -168,7 +168,7 @@ pub(crate) unsafe fn hash_many_rvv<const N: usize>(
     while inputs.len() - start >= 2 {
         let vl = (inputs.len() - start).min(lanes);
         for l in 0..vl {
-            let input_counter = if increment_counter.yes() { counter.checked_add((start + l) as u64).expect("chunk counter overflow") } else { counter };
+            let input_counter = if increment_counter.yes() { counter.wrapping_add((start + l) as u64) } else { counter };
             let (lo, hi) = lo_hi_u32(input_counter);
             meta_soa[0][l] = lo;
             meta_soa[1][l] = hi;
@@ -211,7 +211,7 @@ pub(crate) unsafe fn hash_many_rvv<const N: usize>(
     }
 
     if start < inputs.len() {
-        let input_counter = if increment_counter.yes() { counter.checked_add(start as u64).expect("chunk counter overflow") } else { counter };
+        let input_counter = if increment_counter.yes() { counter.wrapping_add(start as u64) } else { counter };
         hash_many(&inputs[start..], key, input_counter, increment_counter, flags, flags_start, flags_end, &mut out[start * OUT_LEN..]);
     }
 }

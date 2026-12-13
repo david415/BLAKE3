@@ -466,7 +466,7 @@ fn hash4_mve<const N: usize>(
     let mut c_lo = [0u32; 4];
     let mut c_hi = [0u32; 4];
     for lane in 0..4 {
-        let lane_counter = if increment_counter.yes() { counter.checked_add(lane as u64).expect("chunk counter overflow") } else { counter };
+        let lane_counter = if increment_counter.yes() { counter.wrapping_add(lane as u64) } else { counter };
         let cb = lane_counter.to_le_bytes();
         c_lo[lane] = u32::from_le_bytes([cb[0], cb[1], cb[2], cb[3]]);
         c_hi[lane] = u32::from_le_bytes([cb[4], cb[5], cb[6], cb[7]]);

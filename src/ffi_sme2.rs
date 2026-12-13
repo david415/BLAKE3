@@ -661,6 +661,20 @@ std::thread_local! {
     static LAST_STACK_SCRATCH_BYTES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
+/// Zero the two CV buffers (`cvs_at` and `half_at`) inside a cold stack-backed
+/// `MaybeUninit` scratch frame before calling [`walk_in`], so padded 16-parent
+/// SME2 calls (`count < 32`) never read uninitialized spare CV lanes.
+#[inline]
+unsafe fn zero_stack_cv_scratch(base: *mut u8, n: usize, scratch_len: usize) {
+    let (cvs_at, half_at) = scratch_layout(n, scratch_len);
+    // Sound: `scratch_layout` proved both CV buffers (`OUT_LEN * n.max(32)` at
+    // `cvs_at` and `16 * n.max(64)` at `half_at`) fit inside `base[..scratch_len]`.
+    unsafe {
+        core::ptr::write_bytes(base.add(cvs_at), 0, OUT_LEN * n.max(32));
+        core::ptr::write_bytes(base.add(half_at), 0, 16 * n.max(64));
+    }
+}
+
 /// [`walk_in`] on an 8 KiB stack scratch for small subtrees (`n <= 64` chunks),
 /// out of line so the 64 KiB frame stays off the small-walk path.
 #[inline(never)]
@@ -668,9 +682,13 @@ unsafe fn walk_on_stack_small(input: &[u8], key: &CVWords, chunk_counter: u64, f
     #[cfg(test)]
     LAST_STACK_SCRATCH_BYTES.with(|b| b.set(SMALL_SCRATCH));
     let mut block = SmallScratch([core::mem::MaybeUninit::<u8>::uninit(); SMALL_SCRATCH]);
-    // Sound: `walk_in` checks `scratch_layout(n, SMALL_SCRATCH)` against this frame's
-    // actual 4 KiB-aligned `SMALL_SCRATCH`-byte buffer before any write.
-    unsafe { walk_in(input, key, chunk_counter, flags, keep, out, n, block.0.as_mut_ptr() as *mut u8, SMALL_SCRATCH) }
+    let base = block.0.as_mut_ptr() as *mut u8;
+    // Sound: `base` points to `SMALL_SCRATCH` writable bytes; zeroing both CV
+    // buffers ensures padded SME2 parent lanes never read uninitialized bytes.
+    unsafe {
+        zero_stack_cv_scratch(base, n, SMALL_SCRATCH);
+        walk_in(input, key, chunk_counter, flags, keep, out, n, base, SMALL_SCRATCH)
+    }
 }
 
 /// [`walk_in`] on the full 64 KiB stack scratch (`n > 64` chunks), out of line
@@ -680,9 +698,13 @@ unsafe fn walk_on_stack_large(input: &[u8], key: &CVWords, chunk_counter: u64, f
     #[cfg(test)]
     LAST_STACK_SCRATCH_BYTES.with(|b| b.set(SCRATCH));
     let mut block = Scratch([core::mem::MaybeUninit::<u8>::uninit(); SCRATCH]);
-    // Sound: `walk_in` checks `scratch_layout(n, SCRATCH)` against this frame's
-    // actual 4 KiB-aligned `SCRATCH`-byte buffer before any write.
-    unsafe { walk_in(input, key, chunk_counter, flags, keep, out, n, block.0.as_mut_ptr() as *mut u8, SCRATCH) }
+    let base = block.0.as_mut_ptr() as *mut u8;
+    // Sound: `base` points to `SCRATCH` writable bytes; zeroing both CV buffers
+    // ensures padded SME2 parent lanes never read uninitialized bytes.
+    unsafe {
+        zero_stack_cv_scratch(base, n, SCRATCH);
+        walk_in(input, key, chunk_counter, flags, keep, out, n, base, SCRATCH)
+    }
 }
 
 /// [`walk_in`] with the scratch on the stack, selecting the 8 KiB tier for

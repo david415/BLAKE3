@@ -127,12 +127,12 @@ fn held_groups_in<const S: usize, const MAX_PARENTS: usize>(hashers: &mut [Hashe
         for j in 0..count {
             let h = &hashers[held[j / per_message]];
             let domain = h.domain();
-            inputs.push(Input {
-                block: level.as_flattened()[j * BLOCK_LEN..(j + 1) * BLOCK_LEN].try_into().unwrap(),
-                cv: domain.key(),
-                len: u8::try_from(BLOCK_LEN).unwrap(),
-                flags: domain.flags() | crate::PARENT,
-            });
+            inputs.push(Input::new(
+                level.as_flattened()[j * BLOCK_LEN..(j + 1) * BLOCK_LEN].try_into().unwrap(),
+                domain.key(),
+                u8::try_from(BLOCK_LEN).unwrap(),
+                domain.flags() | crate::PARENT,
+            ));
         }
         let done = hash_groups_arm(inputs.as_slice(), &mut next[..count]);
         for j in done..count {
@@ -335,7 +335,7 @@ mod tests {
                 for i in 0..16 {
                     let block: &[u8; 64] = blocks[i].as_bytes().try_into().unwrap();
                     let cv = unsafe { &*cvs[i].as_bytes().as_ptr().cast::<[u32; 8]>() };
-                    unsafe { table_ptr.add(i).write(Input { block, cv, len: inputs[i].len, flags: inputs[i].flags }) };
+                    unsafe { table_ptr.add(i).write(Input::new(block, cv, inputs[i].len, inputs[i].flags)) };
                 }
                 let table = table.read_only();
                 let descriptors = unsafe { &*table.as_ptr().cast::<[Input<'_>; 16]>() };

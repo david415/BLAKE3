@@ -397,6 +397,36 @@ pub(crate) fn fail_stop_bytes(bytes: &[u8]) -> ! {
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "none"))]
+#[cold]
+fn arch_fail_stop() -> ! {
+    #[cfg(target_arch = "x86_64")]
+    // Sound: fail-stop loops over an architectural trap instruction so even an
+    // exception handler that advances PC retraps and can never fall through.
+    unsafe {
+        core::arch::asm!("2:", "ud2", "jmp 2b", options(noreturn, nomem, nostack));
+    }
+    #[cfg(target_arch = "aarch64")]
+    // Sound: fail-stop loops over an architectural trap instruction so even an
+    // exception handler that advances PC retraps and can never fall through.
+    unsafe {
+        core::arch::asm!("2:", "brk #1", "b 2b", options(noreturn, nomem, nostack));
+    }
+    #[cfg(target_arch = "riscv64")]
+    // Sound: fail-stop loops over an uncompressed 4-byte `ebreak`
+    // (`.option norvc` prevents compressing `ebreak` + `j` into 4 total bytes)
+    // so an exception handler advancing `mepc` by 2 or 4 retraps and never falls through.
+    unsafe {
+        core::arch::asm!(".option push", ".option norvc", "2:", "ebreak", "j 2b", ".option pop", options(noreturn, nomem, nostack));
+    }
+    #[cfg(target_arch = "arm")]
+    // Sound: fail-stop loops over an architectural undefined-instruction trap
+    // (`udf #0`) so even a fault handler advancing PC retraps and never falls through.
+    unsafe {
+        core::arch::asm!("2:", "udf #0", "b 2b", options(noreturn, nomem, nostack));
+    }
+}
+
 #[cfg(target_os = "windows")]
 #[cold]
 pub(crate) fn fail_stop_bytes(bytes: &[u8]) -> ! {
@@ -410,64 +440,51 @@ pub(crate) fn fail_stop_bytes(bytes: &[u8]) -> ! {
     unsafe extern "system" {
         fn GetStdHandle(n_std_handle: u32) -> *mut c_void;
         fn WriteFile(h_file: *mut c_void, lp_buffer: *const c_void, n_bytes: u32, lp_written: *mut u32, lp_overlapped: *mut c_void) -> i32;
+        fn CreateThread(
+            lp_thread_attributes: *mut c_void,
+            dw_stack_size: usize,
+            lp_start_address: unsafe extern "system" fn(*mut c_void) -> u32,
+            lp_parameter: *mut c_void,
+            dw_creation_flags: u32,
+            lp_thread_id: *mut u32,
+        ) -> *mut c_void;
+        fn Sleep(dw_milliseconds: u32);
         fn GetCurrentProcess() -> *mut c_void;
         fn TerminateProcess(h_process: *mut c_void, u_exit_code: u32) -> i32;
+    }
+    /// Bounded 1-second fail-stop watchdog (Windows equivalent of Unix `alarm(1)`):
+    /// ensures a stalled or full `STD_ERROR_HANDLE` pipe can never block termination.
+    unsafe extern "system" fn fail_stop_watchdog(_: *mut c_void) -> u32 {
+        // Sound: sleeps 1 second then unconditionally terminates the current process.
+        unsafe {
+            Sleep(1000);
+            let _ = TerminateProcess(GetCurrentProcess(), EXIT_FAIL_FAST);
+        }
+        0
     }
     let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
     let mut written: u32 = 0;
     // Sound: `bytes` is a valid readable slice of at least `len` bytes, `written`
-    // is live writable stack storage, and `TerminateProcess` terminates this process.
+    // is live writable stack storage, `fail_stop_watchdog` bounds any blocking
+    // `WriteFile` to 1 second (skipping `WriteFile` if watchdog creation fails),
+    // and `TerminateProcess` terminates this process.
     unsafe {
         let h = GetStdHandle(STD_ERROR_HANDLE);
         if !h.is_null() && h != INVALID_HANDLE_VALUE {
-            let _ = WriteFile(h, bytes.as_ptr().cast(), len, &raw mut written, core::ptr::null_mut());
+            let wd = CreateThread(core::ptr::null_mut(), 0, fail_stop_watchdog, core::ptr::null_mut(), 0, core::ptr::null_mut());
+            if !wd.is_null() {
+                let _ = WriteFile(h, bytes.as_ptr().cast(), len, &raw mut written, core::ptr::null_mut());
+            }
         }
         let _ = TerminateProcess(GetCurrentProcess(), EXIT_FAIL_FAST);
     }
-    #[cfg(target_arch = "x86_64")]
-    // Sound: fallback architectural trap loop if TerminateProcess ever returned.
-    unsafe {
-        core::arch::asm!("2:", "ud2", "jmp 2b", options(noreturn, nomem, nostack));
-    }
-    #[cfg(target_arch = "aarch64")]
-    // Sound: fallback architectural trap loop if TerminateProcess ever returned.
-    unsafe {
-        core::arch::asm!("2:", "brk #1", "b 2b", options(noreturn, nomem, nostack));
-    }
+    arch_fail_stop()
 }
 
 #[cfg(target_os = "none")]
 #[cold]
 pub(crate) fn fail_stop_bytes(_bytes: &[u8]) -> ! {
-    #[cfg(target_arch = "x86_64")]
-    // Sound: bare-metal fail-stop loops over an architectural trap instruction
-    // so even an exception handler that advances PC retraps and can never fall
-    // through the `noreturn` assembly block.
-    unsafe {
-        core::arch::asm!("2:", "ud2", "jmp 2b", options(noreturn, nomem, nostack));
-    }
-    #[cfg(target_arch = "aarch64")]
-    // Sound: bare-metal fail-stop loops over an architectural trap instruction
-    // so even an exception handler that advances PC retraps and can never fall
-    // through the `noreturn` assembly block.
-    unsafe {
-        core::arch::asm!("2:", "brk #1", "b 2b", options(noreturn, nomem, nostack));
-    }
-    #[cfg(target_arch = "riscv64")]
-    // Sound: bare-metal fail-stop loops over an uncompressed 4-byte `ebreak`
-    // (`.option norvc` prevents compressing `ebreak` + `j` into 4 total bytes)
-    // so an exception handler advancing `mepc` by 2 or 4 retraps and can never
-    // fall through the `noreturn` assembly block.
-    unsafe {
-        core::arch::asm!(".option push", ".option norvc", "2:", "ebreak", "j 2b", ".option pop", options(noreturn, nomem, nostack));
-    }
-    #[cfg(target_arch = "arm")]
-    // Sound: bare-metal fail-stop loops over an architectural undefined-
-    // instruction trap (`udf #0`) so even a fault handler advancing PC retraps
-    // and can never fall through the `noreturn` assembly block.
-    unsafe {
-        core::arch::asm!("2:", "udf #0", "b 2b", options(noreturn, nomem, nostack));
-    }
+    arch_fail_stop()
 }
 
 #[cold]
@@ -495,9 +512,22 @@ fn stop(why: core::fmt::Arguments) -> ! {
     fail_stop_bytes(&buf.bytes[..buf.len])
 }
 
+#[cfg(unix)]
+type InitAtomic = core::sync::atomic::AtomicU64;
+#[cfg(unix)]
+type InitVal = u64;
+#[cfg(not(unix))]
+type InitAtomic = core::sync::atomic::AtomicU8;
+#[cfg(not(unix))]
+type InitVal = u8;
+
 /// Process-wide initialization state for `ensure_slow()`:
-/// 0 = uninitialized, 1 = running, 2 = initialized.
-static INIT_STATE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// `0` = uninitialized, `2` = initialized, `(1u64 << 32) | pid` (on Unix) or `1`
+/// (on non-Unix) = currently running in that process. Packing the owning Unix
+/// PID atomically into the running tag prevents a post-`fork()` child from
+/// deadlocking forever if `fork()` happened while another thread held the
+/// barrier; non-Unix targets (including 32-bit Cortex-M) stay on `AtomicU8`.
+static INIT_STATE: InitAtomic = InitAtomic::new(0);
 
 /// Test-only rendezvous hooks so a subprocess test can hold the real winner
 /// inside `run()` while real contending callers park in `INIT.call_once`.
@@ -544,6 +574,7 @@ fn ensure_slow() {
     #[cfg_attr(all(target_os = "linux", target_env = "musl", target_feature = "crt-static"), link(name = "c", kind = "static", modifiers = "-bundle"))]
     #[cfg_attr(not(all(target_os = "linux", target_env = "musl", target_feature = "crt-static")), link(name = "c"))]
     unsafe extern "C" {
+        fn getpid() -> core::ffi::c_int;
         fn usleep(usec: u32) -> core::ffi::c_int;
     }
     #[cfg(target_os = "windows")]
@@ -552,17 +583,27 @@ fn ensure_slow() {
         fn Sleep(dw_milliseconds: u32);
     }
 
-    // Pure `no_std` once-barrier: allocates nothing, runs `run()` exactly once
-    // on the winning caller (publishing the verified platform before storing
-    // state `2`), and holds any concurrent callers until verification completes.
-    // On hosted OSes, contending waiters block briefly in the kernel (`usleep`
-    // on Unix, `Sleep(1)` on Windows — not `Sleep(0)`, which only yields to
+    #[cfg(unix)]
+    // Sound: POSIX `getpid()` takes no arguments and cannot fail.
+    let running_tag: InitVal = (1u64 << 32) | u64::from(unsafe { getpid() }.cast_unsigned());
+    #[cfg(not(unix))]
+    let running_tag: InitVal = 1;
+
+    // Pure `no_std` once-barrier: allocates nothing, runs `run()` once per
+    // process (publishing the verified platform before storing state `2`), and
+    // holds any concurrent callers until verification completes. On Unix, if a
+    // `fork()` child observes a running tag owned by a different (parent) PID,
+    // it reclaims the barrier atomically so the child never deadlocks waiting
+    // on a parent thread that does not exist after `fork()`. On hosted OSes,
+    // contending waiters block briefly in the kernel (`usleep` on Unix,
+    // `Sleep(1)` on Windows — not `Sleep(0)`, which only yields to
     // equal-or-higher-priority threads) so a higher-priority waiter cannot
     // starve the initializer on a single CPU. On bare metal (`target_os = "none"`),
     // callers must invoke `initialize()` before enabling preemptive scheduling
     // of other hashing tasks.
+    let mut expected: InitVal = 0;
     loop {
-        match INIT_STATE.compare_exchange(0, 1, Acquire, Acquire) {
+        match INIT_STATE.compare_exchange(expected, running_tag, Acquire, Acquire) {
             Ok(_) => {
                 let failed = Failed;
                 run();
@@ -571,7 +612,8 @@ fn ensure_slow() {
                 return;
             }
             Err(2) => return,
-            Err(_) => {
+            Err(cur) if cur == running_tag => {
+                expected = 0;
                 #[cfg(unix)]
                 // Sound: POSIX `usleep(50)` takes a plain `u32` microsecond count
                 // and has no pointer or lifetime preconditions.
@@ -586,6 +628,11 @@ fn ensure_slow() {
                 }
                 #[cfg(not(any(unix, target_os = "windows")))]
                 core::hint::spin_loop();
+            }
+            Err(cur) => {
+                // Either `cur == 0` (reset) or a stale parent-PID running tag
+                // inherited across `fork()`: attempt to claim `cur -> running_tag`.
+                expected = cur;
             }
         }
     }
@@ -1150,5 +1197,92 @@ mod windows_stops {
                 .expect("spawn child");
             assert_eq!(out.status.code(), Some(0xC000_0409u32 as i32), "{mode}: expected Windows fail-fast exit code: {:?}", out.status);
         }
+    }
+
+    #[test]
+    fn test_windows_fail_stop_with_full_stderr_pipe_terminates_bounded() {
+        use core::ffi::c_void;
+        const CHILD: &str = "BLAKE3_WIN_STOP_FULL_PIPE_CHILD";
+        const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
+        if std::env::var_os(CHILD).is_some() {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn CreatePipe(h_read: *mut *mut c_void, h_write: *mut *mut c_void, lp_sec: *mut c_void, n_size: u32) -> i32;
+                fn WriteFile(h_file: *mut c_void, lp_buffer: *const c_void, n_bytes: u32, lp_written: *mut u32, lp_overlapped: *mut c_void) -> i32;
+                fn SetStdHandle(n_std_handle: u32, h_handle: *mut c_void) -> i32;
+            }
+            let mut h_read: *mut c_void = core::ptr::null_mut();
+            let mut h_write: *mut c_void = core::ptr::null_mut();
+            // Sound: valid out-pointers for creating an anonymous test pipe of 4096 bytes.
+            assert_ne!(unsafe { CreatePipe(&raw mut h_read, &raw mut h_write, core::ptr::null_mut(), 4096) }, 0, "CreatePipe");
+            let filler = [b'X'; 4096];
+            let mut written: u32 = 0;
+            // Sound: fills the 4096-byte anonymous pipe so any subsequent `WriteFile` blocks.
+            assert_ne!(unsafe { WriteFile(h_write, filler.as_ptr().cast(), 4096, &raw mut written, core::ptr::null_mut()) }, 0, "fill pipe");
+            // Sound: redirects this test child's stderr to the full, undrained pipe write handle.
+            assert_ne!(unsafe { SetStdHandle(STD_ERROR_HANDLE, h_write) }, 0, "SetStdHandle");
+            PLANTED_WRONG_CASE.store(0, core::sync::atomic::Ordering::Relaxed);
+            run();
+            std::process::exit(0);
+        }
+        let start = std::time::Instant::now();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "self_test::windows_stops::test_windows_fail_stop_with_full_stderr_pipe_terminates_bounded",
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
+            .env(CHILD, "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .expect("spawn child");
+        assert_eq!(out.status.code(), Some(0xC000_0409u32 as i32), "expected Windows fail-fast exit code: {:?}", out.status);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "fail-stop hung on full stderr pipe: {:?}", start.elapsed());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_fork_init {
+    use super::*;
+
+    #[test]
+    fn test_initialize_does_not_deadlock_in_child_forked_during_init() {
+        // Under `cargo nextest` (required by `aaa_require_nextest`), each test runs
+        // in a fresh process where `INIT_STATE == 0`; using `libc::fork()` directly
+        // avoids `Command::new(current_exe())` so this also runs under QEMU user-mode.
+        assert!(!crate::platform::is_initialized(), "requires a fresh uninitialized test process");
+        HOLD_RUN.store(true, core::sync::atomic::Ordering::Release);
+        let t = std::thread::spawn(|| {
+            crate::initialize();
+        });
+        while !IN_RUN.load(core::sync::atomic::Ordering::Acquire) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Sound: fork while thread `t` holds `INIT_STATE == running_tag(parent_pid)`.
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0, "fork failed");
+        if pid == 0 {
+            // Sound: bound child to 5 seconds (allows QEMU/SDE startup) so an unfixed deadlock fails fast.
+            unsafe {
+                libc::alarm(5);
+            }
+            HOLD_RUN.store(false, core::sync::atomic::Ordering::Release);
+            crate::initialize();
+            let h = crate::convenience::hash(b"fork-ok");
+            // Sound: `_exit` terminates the forked test child without running parent destructors.
+            unsafe {
+                libc::_exit(if *h.as_bytes() == crate::test::official::hash(crate::Mode::Plain, b"fork-ok") { 0 } else { 2 });
+            }
+        }
+        HOLD_RUN.store(false, core::sync::atomic::Ordering::Release);
+        t.join().unwrap();
+        let mut status: libc::c_int = 0;
+        // Sound: waits for the child PID just returned by `fork()`.
+        let waited = unsafe { libc::waitpid(pid, &raw mut status, 0) };
+        assert_eq!(waited, pid);
+        assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0, "forked child failed or deadlocked: status={status:#x}");
     }
 }

@@ -31,19 +31,19 @@ unsafe extern "sysv64" {
 /// flags of a whole one-chunk root (CHUNK_START, CHUNK_END and ROOT with
 /// the mode's). The caller checks `len <= BLOCK_LEN` for the batch.
 pub(crate) fn packed<'a>(block: &'a [u8; BLOCK_LEN], key: &'a [u32; 8], len: u8, flags: u8) -> Input<'a> {
-    Input { block, cv: key, len, flags: flags | CHUNK_START | CHUNK_END | ROOT }
+    Input::new(block, key, len, flags | CHUNK_START | CHUNK_END | ROOT)
 }
 
 /// Final block descriptor for a multi-block message inside chunk 0 whose
 /// preceding full blocks already compressed into `cv`.
 pub(crate) fn final_block<'a>(block: &'a [u8; BLOCK_LEN], cv: &'a [u32; 8], len: u8, flags: u8) -> Input<'a> {
-    Input { block, cv, len, flags: flags | CHUNK_END | ROOT }
+    Input::new(block, cv, len, flags | CHUNK_END | ROOT)
 }
 
 /// Arbitrary counter-zero final block descriptor (for variable-length items in
 /// `hash_each`, where `k == 0` includes `CHUNK_START` and `k > 0` does not).
 pub(crate) fn item_last<'a>(block: &'a [u8; BLOCK_LEN], cv: &'a [u32; 8], len: u8, flags: u8) -> Input<'a> {
-    Input { block, cv, len, flags }
+    Input::new(block, cv, len, flags)
 }
 
 /// Minimum remaining one-block or short-last-block messages to pad a 16-lane
@@ -397,12 +397,12 @@ fn held_groups_in(hashers: &mut [Hasher], held: &[usize], platform: Platform) {
         let input = |j: usize| {
             let h = &hashers[held[j / per_message]];
             let domain = h.domain();
-            Input {
-                block: level.as_flattened()[j * BLOCK_LEN..(j + 1) * BLOCK_LEN].try_into().unwrap(),
-                cv: domain.key(),
-                len: u8::try_from(BLOCK_LEN).unwrap(),
-                flags: domain.flags() | crate::PARENT,
-            }
+            Input::new(
+                level.as_flattened()[j * BLOCK_LEN..(j + 1) * BLOCK_LEN].try_into().unwrap(),
+                domain.key(),
+                u8::try_from(BLOCK_LEN).unwrap(),
+                domain.flags() | crate::PARENT,
+            )
         };
         let mut full = count / width * width;
         for base in (0..full).step_by(width) {
@@ -616,7 +616,7 @@ mod tests {
                     // Input. The read-only guarded mappings outlive every view.
                     let block: &[u8; 64] = blocks[i].as_bytes().try_into().unwrap();
                     let cv = unsafe { &*cvs[i].as_bytes().as_ptr().cast::<[u32; 8]>() };
-                    unsafe { table_ptr.add(i).write(Input { block, cv, len: inputs[i].len, flags: inputs[i].flags }) };
+                    unsafe { table_ptr.add(i).write(Input::new(block, cv, inputs[i].len, inputs[i].flags)) };
                 }
                 let table = table.read_only();
                 let descriptors = unsafe { &*table.as_ptr().cast::<[Input<'_>; 16]>() };

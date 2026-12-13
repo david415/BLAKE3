@@ -34,7 +34,7 @@ pub fn hash_many<const N: usize>(
     let start = {
         let mut start = 0usize;
         while start + 4 <= inputs.len() {
-            let batch_counter = if increment_counter.yes() { counter.checked_add(start as u64).expect("chunk counter overflow") } else { counter };
+            let batch_counter = if increment_counter.yes() { counter.wrapping_add(start as u64) } else { counter };
             hash4_mve(
                 [inputs[start], inputs[start + 1], inputs[start + 2], inputs[start + 3]],
                 key,
@@ -56,7 +56,7 @@ pub fn hash_many<const N: usize>(
     let blen = u8::try_from(BLOCK_LEN).expect("BLOCK_LEN <= 255");
     for (rel, input) in inputs[start..].iter().enumerate() {
         let idx = start + rel;
-        let input_counter = if increment_counter.yes() { counter.checked_add(idx as u64).expect("chunk counter overflow") } else { counter };
+        let input_counter = if increment_counter.yes() { counter.wrapping_add(idx as u64) } else { counter };
         let mut cv = *key;
         for (j, block) in input.chunks_exact(BLOCK_LEN).enumerate() {
             let mut block_flags = flags;

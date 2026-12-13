@@ -2763,7 +2763,10 @@ impl<T, B, P, S: WaitKind<T, B, P>> Future for WaitFut<'_, T, B, P, S> {
         let this = &mut *self;
         match this.state.poll_kind(this.pipe, cx) {
             Poll::Ready(out) => {
-                this.registered = false;
+                if this.registered {
+                    this.pipe.pipe_slot.waker.clear();
+                    this.registered = false;
+                }
                 Poll::Ready(out)
             }
             Poll::Pending => {
@@ -6778,5 +6781,45 @@ mod test {
         };
         let Event::Hashed { tag: 5, hash, .. } = ev else { panic!("expected Hashed(5)") };
         assert_eq!(*hash.as_bytes(), *blake3::keyed_hash(&key, &data64).as_bytes());
+    }
+
+    #[test]
+    fn completed_wait_future_clears_registered_waker_before_ready() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::task::{Context, Poll, Wake, Waker};
+
+        struct CountingWaker(AtomicUsize);
+        impl Wake for CountingWaker {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+            fn wake_by_ref(self: &Arc<Self>) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let mut pipe = Pipeline::<u32>::new(Mode::Plain, Limits { messages: 1, rooms: 1 });
+        let first_room = block_on(pipe.room());
+
+        let counter = Arc::new(CountingWaker(AtomicUsize::new(0)));
+        let waker = Waker::from(Arc::clone(&counter));
+        let mut cx = Context::from_waker(&waker);
+
+        let second_room = {
+            let mut fut = std::pin::pin!(pipe.room());
+            assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Pending), "room future must pend while sole room is held");
+            drop(first_room);
+            assert_eq!(counter.0.load(Ordering::SeqCst), 1, "dropping held room wakes pending future once");
+            match fut.as_mut().poll(&mut cx) {
+                Poll::Ready(r) => r,
+                Poll::Pending => panic!("room future must be ready after held room was dropped"),
+            }
+        };
+
+        // Dropping the newly acquired room after the wait future completed must
+        // NOT spuriously wake the completed future's stale waker.
+        drop(second_room);
+        assert_eq!(counter.0.load(Ordering::SeqCst), 1, "completed WaitFut must not leave a stale waker registered");
     }
 }
