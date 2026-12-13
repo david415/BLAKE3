@@ -16,7 +16,7 @@
 # the index holds all of it (git commit -a).
 #
 # Install: sh tools/install-git-hooks.sh (the VM's vm/setup.sh does it).
-code=$(git diff --cached --name-only -- src c tests build.rs Cargo.toml Cargo.lock .config)
+code=$(git diff --cached --name-only -- src c tests build.rs build Cargo.toml Cargo.lock .config)
 [ -z "$code" ] && exit 0
 top=$(git rev-parse --show-toplevel)
 if [ -e "$top/tmp/tests-map/latest" ]; then
@@ -24,7 +24,7 @@ if [ -e "$top/tmp/tests-map/latest" ]; then
 else
     echo "pre-commit: no map of the tests' lines yet (python3 tools/tests/reach.py map, a minute); the tests are not run here."
 fi
-code=$(git diff --cached --name-only -- src c build.rs Cargo.toml Cargo.lock)
+code=$(git diff --cached --name-only -- src c build.rs build Cargo.toml Cargo.lock)
 [ -z "$code" ] && exit 0
 # The bench's checkout: beside this one (../bench-hashes), or where
 # BENCH_HASHES_DIR names. git hands a hook GIT_DIR and GIT_INDEX_FILE,

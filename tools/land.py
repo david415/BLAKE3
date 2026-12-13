@@ -70,7 +70,7 @@ LOCAL = ("check-builds", "causal")
 ELSEWHERE = ("tests aarch64", "tests arm64")
 RECORDABLE = ELSEWHERE + LOCAL + ("cells", "review", "long proofs")
 PERF_CODE = (
-    "src/", "c/", "build.rs", "Cargo.toml", "Cargo.lock",
+    "src/", "c/", "build.rs", "build/", "Cargo.toml", "Cargo.lock",
     "threads/src/", "threads/build.rs", "threads/Cargo.toml",
     "version/src/", "version/Cargo.toml",
 )
@@ -79,7 +79,7 @@ PERF_CODE = (
 # Token-bounded so unrelated filenames cannot accidentally match.
 NON_MAC_ASM_RE = re.compile(r"(?:^|[_-])(?:x86|avx\d*|sse\d*|riscv\d*|thumb\w*|mve|output8|output16)(?:[_.-]|$)", re.I)
 SHIPPED_CODE = (
-    "src/", "c/", "build.rs", "Cargo.toml",
+    "src/", "c/", "build.rs", "build/", "Cargo.toml",
     "threads/src/", "threads/build.rs", "threads/Cargo.toml",
     "version/src/", "version/Cargo.toml",
 )

@@ -51,6 +51,9 @@ class Reasons(unittest.TestCase):
             "threads/src/pipeline.rs",
             "version/src/lib.rs",
             "build.rs",
+            "build/asm.rs",
+            "build/stage.rs",
+            "build/target.rs",
             "version/build.rs",
             "version/build_version.rs",
         ):

@@ -128,7 +128,7 @@ def test_only(texts):
 
 def lines_of(rev):
     out = {"library code": 0, "library comments": 0, "unit tests": 0, "build conditions": 0}
-    sources = [f for c in crates(rev) for f in files(rev, c + "src", c + "build.rs") if f.endswith(".rs")]
+    sources = [f for c in crates(rev) for f in files(rev, c + "src", c + "build", c + "build.rs") if f.endswith(".rs")]
     sources += [f for f in files(rev, "version") if f.endswith(".rs")]
     texts = {f: git("show", f"{rev}:{f}") for f in sources}
     tests = test_only(texts)

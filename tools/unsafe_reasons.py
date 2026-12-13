@@ -25,11 +25,13 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SHIPPED_GLOBS = (
-    "src/**/*.rs",
-    "threads/src/**/*.rs",
-    "version/src/**/*.rs",
+SHIPPED_DIRS = (
+    "src/",
+    "build/",
+    "threads/src/",
+    "version/src/",
 )
+SHIPPED_GLOBS = tuple(f"{d}**/*.rs" for d in SHIPPED_DIRS)
 SHIPPED_SINGLE = (
     "build.rs",
     "threads/build.rs",
@@ -71,7 +73,7 @@ def is_shipped_path(rel):
         return True
     if not rel.endswith(".rs"):
         return False
-    if not any(rel.startswith(p) for p in ("src/", "threads/src/", "version/src/")):
+    if not any(rel.startswith(p) for p in SHIPPED_DIRS):
         return False
     return not is_test_file(rel)
 

@@ -17,7 +17,7 @@ class Gates(unittest.TestCase):
         base = ("CI", "check-builds", "causal", "tests aarch64", "tests arm64")
         shipped_perf = base + ("cells", "review")
         self.assertEqual(land.required(["src/lib.rs", "README.md"]), shipped_perf)
-        for path in ("threads/src/pipeline.rs", "build.rs", "Cargo.toml", "threads/Cargo.toml", "version/src/lib.rs"):
+        for path in ("threads/src/pipeline.rs", "build.rs", "build/target.rs", "Cargo.toml", "threads/Cargo.toml", "version/src/lib.rs"):
             self.assertEqual(land.required([path]), shipped_perf, path)
         self.assertEqual(land.required(["Cargo.lock"]), base + ("cells",), "perf lockfile only: Cargo.lock")
         for path in ("tools/land.py", "tools/runner/runner.py", ".github/workflows/ci.yml", "tests/lifecycle.rs"):
