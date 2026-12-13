@@ -301,7 +301,11 @@ pub(crate) fn hash_over_pool(tree: &TreeHasher, input: &[u8]) -> Hash {
 /// available; the same budget cuts the pieces and asks for the wakes.
 /// Other kernels and work kinds keep their policy (experiment, #125).
 fn tree_threads(len: usize, available: usize, degree: usize) -> usize {
-    if cfg!(all(target_arch = "x86_64", target_os = "linux")) && degree >= 16 { len.div_ceil(MAX_PIECE_LEN).max(2).min(available) } else { available }
+    if cfg!(all(target_arch = "x86_64", any(target_os = "linux", target_os = "windows"))) && degree >= 16 {
+        len.div_ceil(MAX_PIECE_LEN).max(2).min(available)
+    } else {
+        available
+    }
 }
 
 fn spare_pool() -> Option<(&'static Pool, Caller<'static>)> {
@@ -4581,7 +4585,7 @@ mod test {
 
     #[test]
     fn test_tree_thread_budget() {
-        let enabled = cfg!(all(target_arch = "x86_64", target_os = "linux"));
+        let enabled = cfg!(all(target_arch = "x86_64", any(target_os = "linux", target_os = "windows")));
         for degree in [1, 8, 16, 32] {
             for (len, available, budget) in [
                 (512 * CHUNK_LEN, 48, 4),

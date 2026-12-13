@@ -4,7 +4,7 @@
 //! pool-split threshold plus an odd tail) and `Pipeline` (`owned`, `lent`,
 //! streamed `Room` commits, and `batch`) with every heap allocation placed
 //! right-aligned before a mapped `PROT_NONE` trailing guard page.
-#![cfg(unix)]
+#![cfg(any(unix, target_os = "windows"))]
 
 #[path = "../../tools/guard_alloc_common.rs"]
 mod guard_alloc_common;
@@ -25,7 +25,7 @@ fn low_byte(v: usize) -> u8 {
 fn threads_pipeline_and_pool_never_overread_under_guard_pages() {
     // Verify the allocator's trailing guard page actually faults on a 1-byte overread
     // BEFORE spawning pool worker threads (so fork runs single-threaded).
-    verify_guard_page_faults_on_overread();
+    verify_guard_page_faults_on_overread("threads_pipeline_and_pool_never_overread_under_guard_pages");
 
     initialize_multithreaded(NonZeroUsize::new(4));
 

@@ -1112,4 +1112,43 @@ mod windows_stops {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("blake3-servil startup self-test failed"), "missing diagnostic on stderr: {stderr:?}");
     }
+
+    #[test]
+    fn test_windows_fail_stop_with_null_and_invalid_stderr_terminates_cleanly() {
+        use core::ffi::c_void;
+        const CHILD: &str = "BLAKE3_WIN_STOP_DETACHED_CHILD";
+        const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
+        const INVALID_HANDLE_VALUE: *mut c_void = (-1isize) as *mut c_void;
+        if let Ok(mode) = std::env::var(CHILD) {
+            if mode == "invalid" {
+                #[link(name = "kernel32")]
+                unsafe extern "system" {
+                    fn SetStdHandle(n_std_handle: u32, h_handle: *mut c_void) -> i32;
+                }
+                // Sound: test child clears its own standard error handle before fail-stop.
+                unsafe {
+                    let _ = SetStdHandle(STD_ERROR_HANDLE, INVALID_HANDLE_VALUE);
+                }
+            }
+            PLANTED_WRONG_CASE.store(0, core::sync::atomic::Ordering::Relaxed);
+            run();
+            std::process::exit(0);
+        }
+        for mode in ["null", "invalid"] {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "self_test::windows_stops::test_windows_fail_stop_with_null_and_invalid_stderr_terminates_cleanly",
+                    "--nocapture",
+                    "--test-threads",
+                    "1",
+                ])
+                .env(CHILD, mode)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+                .expect("spawn child");
+            assert_eq!(out.status.code(), Some(0xC000_0409u32 as i32), "{mode}: expected Windows fail-fast exit code: {:?}", out.status);
+        }
+    }
 }
