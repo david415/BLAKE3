@@ -1,4 +1,4 @@
-# blake3-servil 0.20.0+dev, against blake3-servil 0.19.0
+# blake3-servil 0.20.0+5d7c17810c5c5d1cd4ccf6d8df2e6f29d504d822, against blake3-servil 0.19.0
 
 No public API changes from `0.19.0`. Drop-in upgrade for callers of `0.19.0`.
 
