@@ -44,12 +44,122 @@ fn defined_label(trimmed: &str) -> Option<&str> {
     if name.bytes().all(is_label_byte) { Some(name) } else { None }
 }
 
+/// Parse a callee-saved register push instruction (`push rbp|rbx|r12..r15|rdi|rsi`).
+fn parse_x86_push_reg(trimmed: &str) -> Option<&str> {
+    let rest = trimmed.strip_prefix("push")?.trim_start();
+    if rest.len() == trimmed.len() - 4 {
+        return None;
+    }
+    let reg = rest.split_whitespace().next()?;
+    if matches!(reg, "rbp" | "rbx" | "r12" | "r13" | "r14" | "r15" | "rdi" | "rsi") && rest == reg { Some(reg) } else { None }
+}
+
+/// True iff `trimmed` is the canonical frame-pointer setup `mov rbp, rsp`.
+fn is_x86_mov_rbp_rsp(trimmed: &str) -> bool {
+    let Some(rest) = trimmed.strip_prefix("mov") else {
+        return false;
+    };
+    if !rest.starts_with(char::is_whitespace) {
+        return false;
+    }
+    let mut parts = rest.split(',');
+    let Some(dst) = parts.next() else { return false };
+    let Some(src) = parts.next() else { return false };
+    parts.next().is_none() && dst.trim() == "rbp" && src.trim() == "rsp"
+}
+
+/// Wrap every stack-adjusting x86-64 kernel frame in Microsoft x64 COFF SEH
+/// unwind directives (`.seh_proc`, `.seh_pushreg`, `.seh_setframe`,
+/// `.seh_endprologue`, `.seh_endproc`) so Windows `.pdata`/`.xdata` covers all
+/// non-leaf routines cleanly (#668). Pure leaf code (before a frame's first
+/// `push`, after a frame's `ret` on `_done:` early exits, and push-free
+/// kernels) needs no `.pdata` entry under the Microsoft x64 ABI.
+fn emit_win64_seh(asm: &str, globals: &HashSet<&str>, tag: &str) -> String {
+    let mut out = String::with_capacity(asm.len() + 2048);
+    let mut in_seh_proc = false;
+    let mut in_prologue = false;
+    let mut seh_idx = 0usize;
+    let mut prev_was_ret = false;
+
+    for line in asm.lines() {
+        let trimmed = line.trim();
+        let closes_proc = in_seh_proc
+            && (trimmed.starts_with(".section ")
+                || trimmed == ".text"
+                || defined_label(trimmed).is_some_and(|lbl| globals.contains(lbl) || (prev_was_ret && trimmed == format!("{lbl}:") && lbl.ends_with("_done"))));
+        if closes_proc {
+            if in_prologue {
+                out.push_str(".seh_endprologue\n");
+                in_prologue = false;
+            }
+            out.push_str(".seh_endproc\n");
+            in_seh_proc = false;
+        }
+
+        if in_prologue {
+            if let Some(reg) = parse_x86_push_reg(trimmed) {
+                out.push_str(line);
+                out.push('\n');
+                out.push_str(".seh_pushreg ");
+                out.push_str(reg);
+                out.push('\n');
+                prev_was_ret = false;
+                continue;
+            }
+            if is_x86_mov_rbp_rsp(trimmed) {
+                out.push_str(line);
+                out.push('\n');
+                out.push_str(".seh_setframe rbp, 0\n");
+                out.push_str(".seh_endprologue\n");
+                in_prologue = false;
+                prev_was_ret = false;
+                continue;
+            }
+            out.push_str(".seh_endprologue\n");
+            in_prologue = false;
+        }
+
+        if !in_seh_proc && let Some(reg) = parse_x86_push_reg(trimmed) {
+            let lbl = format!(".L_b3s_seh_{tag}_{seh_idx}");
+            seh_idx += 1;
+            out.push_str(&lbl);
+            out.push_str(":\n.seh_proc ");
+            out.push_str(&lbl);
+            out.push('\n');
+            out.push_str(line);
+            out.push('\n');
+            out.push_str(".seh_pushreg ");
+            out.push_str(reg);
+            out.push('\n');
+            in_seh_proc = true;
+            in_prologue = true;
+            prev_was_ret = false;
+            continue;
+        }
+
+        out.push_str(line);
+        out.push('\n');
+        if !trimmed.is_empty() && !trimmed.starts_with("//") && !trimmed.starts_with('.') {
+            prev_was_ret = trimmed == "ret";
+        }
+    }
+
+    if in_seh_proc {
+        if in_prologue {
+            out.push_str(".seh_endprologue\n");
+        }
+        out.push_str(".seh_endproc\n");
+    }
+    out
+}
+
 /// Validate and strip only the exact approved C-preprocessor lines in `c/*.S`,
 /// namespace every private label per file (Mach-O `L...` on macOS, ELF/COFF
 /// `.L...` on Linux/Windows) so fat-LTO and Mach-O relocations never collide,
-/// rewrite ELF section/metadata directives for COFF on Windows, emit `endbr64`
-/// for `_CET_ENDBR` entry pads, and `.purgem` every `.macro` at file end (#487).
-fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, is_windows: bool, tag: &str) -> String {
+/// rewrite ELF section/metadata directives for COFF on Windows (emitting Win64
+/// `.seh_*` unwind metadata on x86-64, #668), emit `endbr64` for `_CET_ENDBR`
+/// entry pads, and `.purgem` every `.macro` at file end (#487).
+fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, is_windows: bool, is_x86_64: bool, tag: &str) -> String {
     #[derive(Clone, Copy)]
     enum Cond {
         Keep,
@@ -209,6 +319,9 @@ fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, is_windows: bool, ta
         // Keep a trailing `*_end` `.alt_entry` strictly inside the file's atom.
         out.push_str("        brk #0\n");
     }
+    if is_windows && is_x86_64 {
+        out = emit_win64_seh(&out, &globals, tag);
+    }
     for mac in macros {
         out.push_str(".purgem ");
         out.push_str(mac);
@@ -220,10 +333,10 @@ fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, is_windows: bool, ta
     out
 }
 
-fn stage_asm(out_dir: &PathBuf, src_rel: &str, out_name: &str, is_apple: bool, is_windows: bool, tag: &str) {
+fn stage_asm(out_dir: &PathBuf, src_rel: &str, out_name: &str, is_apple: bool, is_windows: bool, is_x86_64: bool, tag: &str) {
     println!("cargo::rerun-if-changed={src_rel}");
     let src = fs::read_to_string(src_rel).unwrap_or_else(|e| panic!("failed to read {src_rel}: {e}"));
-    let processed = preprocess_asm(src_rel, &src, is_apple, is_windows, tag);
+    let processed = preprocess_asm(src_rel, &src, is_apple, is_windows, is_x86_64, tag);
     fs::write(out_dir.join(out_name), processed).unwrap_or_else(|e| panic!("failed to write {out_name}: {e}"));
 }
 
@@ -317,10 +430,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
     let is_apple = os == "macos";
     let is_windows = os == "windows";
+    let is_x86_64 = arch == "x86_64";
     let mut asm_includes = String::new();
     let mut emit_asm = |src: &str, tag: &str| {
         let out_name = format!("blake3_{tag}.s");
-        stage_asm(&out_dir, src, &out_name, is_apple, is_windows, tag);
+        stage_asm(&out_dir, src, &out_name, is_apple, is_windows, is_x86_64, tag);
         asm_includes.push_str(&format!("core::arch::global_asm!(include_str!(concat!(env!(\"OUT_DIR\"), \"/{out_name}\")), options(raw));\n"));
     };
 

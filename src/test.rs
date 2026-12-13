@@ -111,6 +111,213 @@ fn test_x86_assembly_and_ffi_meet_win64_abi_invariants() {
     let ffi_x86_block = packed.split("mod ffi_x86 {").nth(1).expect("mod ffi_x86").split("mod ffi_sme2 {").next().unwrap();
     assert!(ffi_x86_block.contains("extern \"sysv64\""), "src/ffi_packed.rs mod ffi_x86 must use extern \"sysv64\"");
     assert!(!ffi_x86_block.contains("extern \"C\""), "src/ffi_packed.rs mod ffi_x86 must not use extern \"C\"");
+
+    // Canonical Win64 SEH frame invariant (#668): every non-leaf x86-64 `.S`
+    // frame must push callee-saved registers BEFORE `mov rbp, rsp` and restore
+    // `rsp` with canonical `mov rsp, rbp` (never `lea rsp, [rbp - ...]`) so
+    // `build.rs` emits exact `.pdata`/`.xdata` SEH unwind records.
+    for entry in std::fs::read_dir(&c_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("S") {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if name.contains("aarch64") || name.contains("riscv") || name.contains("thumb") {
+            continue;
+        }
+        let mut saw_mov_rbp_rsp = false;
+        for (idx, raw) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
+            let line = raw.split("//").next().unwrap_or("").split('#').next().unwrap_or("").trim();
+            assert!(!line.contains("lea rsp, [rbp"), "{}:{}: non-canonical epilogue breaks Win64 SEH: {raw}", name, idx + 1);
+            if line.starts_with("blake3_servil_") && line.ends_with(':') {
+                saw_mov_rbp_rsp = false;
+            } else if line.starts_with("mov") && line.replace("  ", " ").contains("rbp, rsp") {
+                saw_mov_rbp_rsp = true;
+            } else if saw_mov_rbp_rsp && line.starts_with("push ") {
+                panic!("{}:{}: callee-saved push after mov rbp, rsp breaks Win64 SEH: {raw}", name, idx + 1);
+            } else if !saw_mov_rbp_rsp && (line.starts_with("sub rsp,") || line.starts_with("and rsp,")) {
+                panic!("{}:{}: rsp adjustment without mov rbp, rsp frame pointer breaks Win64 SEH: {raw}", name, idx + 1);
+            } else if line == "ret" {
+                saw_mov_rbp_rsp = false;
+            }
+        }
+    }
+}
+
+/// Live Windows x64 runtime verification of COFF `.pdata`/`.xdata` SEH unwind
+/// tables emitted by `build.rs` (#668):
+/// 1. `RtlLookupFunctionEntry` locates valid `.pdata`/`.xdata` metadata for
+///    every non-leaf x86-64 assembly kernel family and returns null for pure
+///    leaf kernels.
+/// 2. `RtlVirtualUnwind` executes Windows' real OS unwinder over a synthetic
+///    dynamically-aligned frame inside `blake3_servil_hash_many_avx2` and
+///    recovers the exact caller `Rip`, `Rsp`, and all six callee-saved GPRs.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "windows"))]
+fn test_win64_seh_unwind_metadata_registered_for_non_leaf_kernels() {
+    #[repr(C)]
+    struct RuntimeFunction {
+        begin_address: u32,
+        end_address: u32,
+        unwind_info_address: u32,
+    }
+    /// Raw 16-byte-aligned Win64 `CONTEXT` buffer (1,232 bytes, `winnt.h`).
+    #[repr(C, align(16))]
+    struct Win64Context([u8; 1232]);
+    impl Win64Context {
+        fn set_u64(&mut self, offset: usize, val: u64) {
+            self.0[offset..offset + 8].copy_from_slice(&val.to_le_bytes());
+        }
+        fn get_u64(&self, offset: usize) -> u64 {
+            u64::from_le_bytes(self.0[offset..offset + 8].try_into().unwrap())
+        }
+    }
+    // Immutable Microsoft x64 `CONTEXT` register byte offsets (`winnt.h`).
+    const OFF_RBX: usize = 0x90;
+    const OFF_RSP: usize = 0x98;
+    const OFF_RBP: usize = 0xA0;
+    const OFF_R12: usize = 0xD8;
+    const OFF_R13: usize = 0xE0;
+    const OFF_R14: usize = 0xE8;
+    const OFF_R15: usize = 0xF0;
+    const OFF_RIP: usize = 0xF8;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn RtlLookupFunctionEntry(control_pc: u64, image_base: *mut u64, history_table: *mut core::ffi::c_void) -> *const RuntimeFunction;
+        fn RtlVirtualUnwind(
+            handler_type: u32,
+            image_base: u64,
+            control_pc: u64,
+            function_entry: *const RuntimeFunction,
+            context_record: *mut Win64Context,
+            handler_data: *mut *mut core::ffi::c_void,
+            establisher_frame: *mut u64,
+            context_pointers: *mut core::ffi::c_void,
+        ) -> *mut core::ffi::c_void;
+    }
+
+    // (name, entry_addr, body_offset, expected_frame_reg: 5 = RBP, 0 = none)
+    let avx512_32 = crate::avx512_32::entries();
+    let partials_512 = crate::ffi_partial::entries_avx512();
+    let non_leaf: &[(&str, usize, usize, u8)] = &[
+        ("hash_many_sse41", crate::sse41::ffi::blake3_servil_hash_many_sse41 as *const () as usize, 0x20, 5),
+        ("hash_many_avx2", crate::avx2::ffi::blake3_servil_hash_many_avx2 as *const () as usize, 0x20, 5),
+        ("hash_many_avx512", crate::avx512::ffi::blake3_servil_hash_many_avx512 as *const () as usize, 0x20, 5),
+        ("avx512_p32", avx512_32[0].1 as usize, 0x20, 5),
+        ("avx512_p16", avx512_32[1].1 as usize, 0x20, 5),
+        ("output16", crate::ffi_output::entry() as usize, 0x20, 5),
+        ("output8", crate::ffi_output::entry8() as usize, 0x20, 5),
+        ("partial_sse41", crate::ffi_partial::entry_sse41() as usize, 0x20, 5),
+        ("partial_avx2", crate::ffi_partial::entry_avx2() as usize, 0x20, 5),
+        ("partial_avx512_4", partials_512[0].1 as usize, 0x20, 0),
+        ("partial_avx512_8", partials_512[1].1 as usize, 0x20, 0),
+        ("partial_avx512_16", partials_512[2].1 as usize, 0x20, 0),
+        ("avx2_packed16", crate::ffi_packed::entries_avx2()[0].1 as usize, 0x20, 5),
+        ("avx512_packed16_x32", crate::ffi_packed::entries_avx512()[3].1 as usize, 0x20, 5),
+    ];
+    for &(name, base_addr, off, expected_frame_reg) in non_leaf {
+        let pc = (base_addr + off) as u64;
+        let mut image_base: u64 = 0;
+        // Sound: `RtlLookupFunctionEntry` queries read-only PE `.pdata` for `pc`
+        // and writes the loaded module base into `image_base`.
+        let rf = unsafe { RtlLookupFunctionEntry(pc, &raw mut image_base, core::ptr::null_mut()) };
+        assert!(!rf.is_null(), "missing Win64 SEH RUNTIME_FUNCTION for non-leaf kernel {name} at {pc:#x}");
+        // Sound: `rf` points to a valid `RUNTIME_FUNCTION` in the loaded image's `.pdata`.
+        let entry = unsafe { &*rf };
+        let start = image_base + u64::from(entry.begin_address);
+        let end = image_base + u64::from(entry.end_address);
+        assert!(start <= pc && pc < end, "{name}: RUNTIME_FUNCTION [{start:#x}..{end:#x}) does not cover {pc:#x}");
+        assert!(entry.unwind_info_address != 0, "{name}: missing .xdata UnwindInfoAddress");
+        // Sound: `image_base + unwind_info_address` is the 4-byte `UNWIND_INFO`
+        // header in the loaded image's read-only `.xdata` section.
+        let hdr = unsafe { core::slice::from_raw_parts((image_base + u64::from(entry.unwind_info_address)) as *const u8, 4) };
+        assert_eq!(hdr[0] & 0x07, 1, "{name}: UNWIND_INFO version must be 1");
+        assert!(hdr[1] > 0, "{name}: UNWIND_INFO SizeOfProlog must be > 0");
+        assert!(hdr[2] > 0, "{name}: UNWIND_INFO CountOfCodes must be > 0");
+        assert_eq!(hdr[3] & 0x0F, expected_frame_reg, "{name}: unexpected UNWIND_INFO FrameRegister");
+        assert_eq!(hdr[3] >> 4, 0, "{name}: UNWIND_INFO FrameOffset must be 0");
+    }
+
+    // Negative controls: pure leaf kernels (`sse41_chunk_root` and
+    // `avx512_packed16`, zero pushes / zero stack ops) need no `.pdata` entry.
+    for &(name, addr) in &[
+        ("sse41_chunk_root", crate::chunk_root::ffi::blake3_servil_sse41_chunk_root as *const () as usize),
+        ("avx512_packed16", crate::ffi_packed::entries_avx512()[0].1 as usize),
+    ] {
+        let leaf_pc = (addr + 4) as u64;
+        let mut leaf_base: u64 = 0;
+        // Sound: read-only `.pdata` query for a pure leaf kernel PC.
+        let leaf_rf = unsafe { RtlLookupFunctionEntry(leaf_pc, &raw mut leaf_base, core::ptr::null_mut()) };
+        assert!(leaf_rf.is_null(), "pure leaf kernel {name} should not carry a .pdata entry");
+    }
+
+    // End-to-end OS unwind test via `RtlVirtualUnwind`: build a synthetic stack
+    // matching `blake3_servil_hash_many_avx2`'s prologue (`push r15..r12, rbx, rbp;
+    // mov rbp, rsp`) with an arbitrarily aligned body `Rsp = rbp - 512` and
+    // verify Windows recovers the exact caller `Rip`, `Rsp`, and all 6 GPRs.
+    let avx2_pc = (crate::avx2::ffi::blake3_servil_hash_many_avx2 as *const () as usize + 0x40) as u64;
+    let mut image_base: u64 = 0;
+    // Sound: read-only `.pdata` query for `blake3_servil_hash_many_avx2`.
+    let rf = unsafe { RtlLookupFunctionEntry(avx2_pc, &raw mut image_base, core::ptr::null_mut()) };
+    assert!(!rf.is_null());
+
+    // Synthetic stack: slots 64..71 hold `[rbp, rbx, r12, r13, r14, r15, ret_rip]`.
+    let mut stack = [0u64; 80];
+    let saved_rbp = 0x1111_2222_3333_4444u64;
+    let saved_rbx = 0x2222_3333_4444_5555u64;
+    let saved_r12 = 0x3333_4444_5555_6666u64;
+    let saved_r13 = 0x4444_5555_6666_7777u64;
+    let saved_r14 = 0x5555_6666_7777_8888u64;
+    let saved_r15 = 0x6666_7777_8888_9999u64;
+    let saved_rip = 0x0000_7FF6_1234_5678u64;
+    stack[64] = saved_rbp;
+    stack[65] = saved_rbx;
+    stack[66] = saved_r12;
+    stack[67] = saved_r13;
+    stack[68] = saved_r14;
+    stack[69] = saved_r15;
+    stack[70] = saved_rip;
+
+    let frame_rbp = (&raw const stack[64]) as u64;
+    let body_rsp = (&raw const stack[0]) as u64; // 512 bytes below `rbp`
+    let expected_caller_rsp = (&raw const stack[71]) as u64;
+
+    let mut ctx = Win64Context([0u8; 1232]);
+    ctx.set_u64(OFF_RIP, avx2_pc);
+    ctx.set_u64(OFF_RSP, body_rsp);
+    ctx.set_u64(OFF_RBP, frame_rbp);
+    // Clobber GPRs inside the active frame to prove `RtlVirtualUnwind` restores them.
+    ctx.set_u64(OFF_RBX, 0xAAAA);
+    ctx.set_u64(OFF_R12, 0xBBBB);
+    ctx.set_u64(OFF_R13, 0xCCCC);
+    ctx.set_u64(OFF_R14, 0xDDDD);
+    ctx.set_u64(OFF_R15, 0xEEEE);
+
+    let mut handler_data: *mut core::ffi::c_void = core::ptr::null_mut();
+    let mut establisher_frame: u64 = 0;
+    // Sound: `ctx` is a valid 16-byte-aligned `CONTEXT` whose `Rbp` points into
+    // `stack[64..71]`, and `rf` is a valid `RUNTIME_FUNCTION` from `.pdata`.
+    let _handler = unsafe {
+        RtlVirtualUnwind(
+            0, // UNW_FLAG_NHANDLER
+            image_base,
+            avx2_pc,
+            rf,
+            &raw mut ctx,
+            &raw mut handler_data,
+            &raw mut establisher_frame,
+            core::ptr::null_mut(),
+        )
+    };
+    assert_eq!(ctx.get_u64(OFF_RIP), saved_rip, "RtlVirtualUnwind recovered wrong caller Rip");
+    assert_eq!(ctx.get_u64(OFF_RSP), expected_caller_rsp, "RtlVirtualUnwind recovered wrong caller Rsp");
+    assert_eq!(ctx.get_u64(OFF_RBP), saved_rbp, "RtlVirtualUnwind recovered wrong Rbp");
+    assert_eq!(ctx.get_u64(OFF_RBX), saved_rbx, "RtlVirtualUnwind recovered wrong Rbx");
+    assert_eq!(ctx.get_u64(OFF_R12), saved_r12, "RtlVirtualUnwind recovered wrong R12");
+    assert_eq!(ctx.get_u64(OFF_R13), saved_r13, "RtlVirtualUnwind recovered wrong R13");
+    assert_eq!(ctx.get_u64(OFF_R14), saved_r14, "RtlVirtualUnwind recovered wrong R14");
+    assert_eq!(ctx.get_u64(OFF_R15), saved_r15, "RtlVirtualUnwind recovered wrong R15");
 }
 
 /// Guard against single-CPU priority-inversion livelock on Windows: `Sleep(0)`

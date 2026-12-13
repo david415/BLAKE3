@@ -1646,9 +1646,11 @@ blake3_servil_avx512_packed16_x32:
     jnz .L_blake3_servil_avx512_packed16_x32_loop
     vzeroupper
     mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_packed16_x32_done:
     ret
 .cfi_endproc
@@ -3399,9 +3401,11 @@ blake3_servil_avx512_packed32_x32:
     jnz .L_blake3_servil_avx512_packed32_x32_loop
     vzeroupper
     mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_packed32_x32_done:
     ret
 .cfi_endproc
@@ -5376,9 +5380,11 @@ blake3_servil_avx512_packed64_x32:
     jnz .L_blake3_servil_avx512_packed64_x32_loop
     vzeroupper
     mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_packed64_x32_done:
     ret
 .cfi_endproc
@@ -9242,9 +9248,11 @@ blake3_servil_avx2_packed16:
     jnz .L_blake3_servil_avx2_packed16_loop
     vzeroupper
     mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_packed16_done:
     ret
 .cfi_endproc
@@ -10482,9 +10490,11 @@ blake3_servil_avx2_packed32:
     jnz .L_blake3_servil_avx2_packed32_loop
     vzeroupper
     mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_packed32_done:
     ret
 .cfi_endproc
@@ -12156,9 +12166,11 @@ blake3_servil_avx512_packed_tweak16_x32:
     jnz .L_blake3_servil_avx512_packed_tweak16_x32_loop
     vzeroupper
     mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_packed_tweak16_x32_done:
     ret
 .cfi_endproc
@@ -13934,9 +13946,11 @@ blake3_servil_avx512_packed_tweak32_x32:
     jnz .L_blake3_servil_avx512_packed_tweak32_x32_loop
     vzeroupper
     mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_packed_tweak32_x32_done:
     ret
 .cfi_endproc
@@ -15936,9 +15950,11 @@ blake3_servil_avx512_packed_tweak64_x32:
     jnz .L_blake3_servil_avx512_packed_tweak64_x32_loop
     vzeroupper
     mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_packed_tweak64_x32_done:
     ret
 .cfi_endproc
@@ -19853,9 +19869,11 @@ blake3_servil_avx2_packed_tweak16:
     jnz .L_blake3_servil_avx2_packed_tweak16_loop
     vzeroupper
     mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_packed_tweak16_done:
     ret
 .cfi_endproc
@@ -19873,18 +19891,23 @@ blake3_servil_avx2_packed_tweak16_p9:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
-    mov rbp, rsp
-.cfi_def_cfa_register rbp
     push rbx
+.cfi_def_cfa_offset 24
 .cfi_offset rbx, -24
     push r12
+.cfi_def_cfa_offset 32
 .cfi_offset r12, -32
     push r13
+.cfi_def_cfa_offset 40
 .cfi_offset r13, -40
     push r14
+.cfi_def_cfa_offset 48
 .cfi_offset r14, -48
     push r15
+.cfi_def_cfa_offset 56
 .cfi_offset r15, -56
+    mov rbp, rsp
+.cfi_def_cfa_register rbp
     and rsp, -32
     sub rsp, 1248
     mov qword ptr [rsp + 1200], rdi
@@ -21952,20 +21975,27 @@ blake3_servil_avx2_packed_tweak16_p9:
     mov qword ptr [rsp + 1208], rsi
     jnz .L_blake3_servil_avx2_packed_tweak16_p9_grp
     vzeroupper
-    lea rsp, [rbp - 40]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r15
+.cfi_def_cfa_offset 48
 .cfi_restore r15
     pop r14
+.cfi_def_cfa_offset 40
 .cfi_restore r14
     pop r13
+.cfi_def_cfa_offset 32
 .cfi_restore r13
     pop r12
+.cfi_def_cfa_offset 24
 .cfi_restore r12
     pop rbx
+.cfi_def_cfa_offset 16
 .cfi_restore rbx
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_packed_tweak16_p9_done:
     ret
 .cfi_endproc
@@ -23215,9 +23245,11 @@ blake3_servil_avx2_packed_tweak32:
     jnz .L_blake3_servil_avx2_packed_tweak32_loop
     vzeroupper
     mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_packed_tweak32_done:
     ret
 .cfi_endproc
@@ -23235,18 +23267,23 @@ blake3_servil_avx2_packed_tweak32_p9:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
-    mov rbp, rsp
-.cfi_def_cfa_register rbp
     push rbx
+.cfi_def_cfa_offset 24
 .cfi_offset rbx, -24
     push r12
+.cfi_def_cfa_offset 32
 .cfi_offset r12, -32
     push r13
+.cfi_def_cfa_offset 40
 .cfi_offset r13, -40
     push r14
+.cfi_def_cfa_offset 48
 .cfi_offset r14, -48
     push r15
+.cfi_def_cfa_offset 56
 .cfi_offset r15, -56
+    mov rbp, rsp
+.cfi_def_cfa_register rbp
     and rsp, -32
     sub rsp, 1248
     mov qword ptr [rsp + 1200], rdi
@@ -25394,20 +25431,27 @@ blake3_servil_avx2_packed_tweak32_p9:
     mov qword ptr [rsp + 1208], rsi
     jnz .L_blake3_servil_avx2_packed_tweak32_p9_grp
     vzeroupper
-    lea rsp, [rbp - 40]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r15
+.cfi_def_cfa_offset 48
 .cfi_restore r15
     pop r14
+.cfi_def_cfa_offset 40
 .cfi_restore r14
     pop r13
+.cfi_def_cfa_offset 32
 .cfi_restore r13
     pop r12
+.cfi_def_cfa_offset 24
 .cfi_restore r12
     pop rbx
+.cfi_def_cfa_offset 16
 .cfi_restore rbx
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_packed_tweak32_p9_done:
     ret
 .cfi_endproc
@@ -26753,9 +26797,11 @@ blake3_servil_avx2_packed_tweak64:
     jnz .L_blake3_servil_avx2_packed_tweak64_loop
     vzeroupper
     mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_packed_tweak64_done:
     ret
 .cfi_endproc
@@ -26773,18 +26819,23 @@ blake3_servil_avx2_packed_tweak64_p9:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
-    mov rbp, rsp
-.cfi_def_cfa_register rbp
     push rbx
+.cfi_def_cfa_offset 24
 .cfi_offset rbx, -24
     push r12
+.cfi_def_cfa_offset 32
 .cfi_offset r12, -32
     push r13
+.cfi_def_cfa_offset 40
 .cfi_offset r13, -40
     push r14
+.cfi_def_cfa_offset 48
 .cfi_offset r14, -48
     push r15
+.cfi_def_cfa_offset 56
 .cfi_offset r15, -56
+    mov rbp, rsp
+.cfi_def_cfa_register rbp
     and rsp, -32
     sub rsp, 1248
     mov qword ptr [rsp + 1200], rdi
@@ -29086,20 +29137,27 @@ blake3_servil_avx2_packed_tweak64_p9:
     mov qword ptr [rsp + 1208], rsi
     jnz .L_blake3_servil_avx2_packed_tweak64_p9_grp
     vzeroupper
-    lea rsp, [rbp - 40]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r15
+.cfi_def_cfa_offset 48
 .cfi_restore r15
     pop r14
+.cfi_def_cfa_offset 40
 .cfi_restore r14
     pop r13
+.cfi_def_cfa_offset 32
 .cfi_restore r13
     pop r12
+.cfi_def_cfa_offset 24
 .cfi_restore r12
     pop rbx
+.cfi_def_cfa_offset 16
 .cfi_restore rbx
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_packed_tweak64_p9_done:
     ret
 .cfi_endproc
@@ -29121,12 +29179,14 @@ blake3_servil_avx512_tweak_chain16_x32:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
-    mov rbp, rsp
-.cfi_def_cfa_register rbp
     push r12
+.cfi_def_cfa_offset 24
 .cfi_offset r12, -24
     push r13
+.cfi_def_cfa_offset 32
 .cfi_offset r13, -32
+    mov rbp, rsp
+.cfi_def_cfa_register rbp
     mov r13d, eax
     and rsp, -64
     sub rsp, 1792
@@ -30717,14 +30777,18 @@ blake3_servil_avx512_tweak_chain16_x32:
     dec rsi
     jnz .L_blake3_servil_avx512_tweak_chain16_x32_grp
     vzeroupper
-    lea rsp, [rbp - 16]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r13
+.cfi_def_cfa_offset 24
 .cfi_restore r13
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_tweak_chain16_x32_done:
     ret
 .cfi_endproc
@@ -31575,12 +31639,14 @@ blake3_servil_avx2_tweak_chain16:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
-    mov rbp, rsp
-.cfi_def_cfa_register rbp
     push r12
+.cfi_def_cfa_offset 24
 .cfi_offset r12, -24
     push r13
+.cfi_def_cfa_offset 32
 .cfi_offset r13, -32
+    mov rbp, rsp
+.cfi_def_cfa_register rbp
     mov r13d, eax
     and rsp, -32
     sub rsp, 864
@@ -32769,14 +32835,18 @@ blake3_servil_avx2_tweak_chain16:
     dec rsi
     jnz .L_blake3_servil_avx2_tweak_chain16_grp
     vzeroupper
-    lea rsp, [rbp - 16]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r13
+.cfi_def_cfa_offset 24
 .cfi_restore r13
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_tweak_chain16_done:
     ret
 .cfi_endproc
@@ -32798,12 +32868,14 @@ blake3_servil_avx512_tweak_chain16_strided_x32:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
-    mov rbp, rsp
-.cfi_def_cfa_register rbp
     push r12
+.cfi_def_cfa_offset 24
 .cfi_offset r12, -24
     push r13
+.cfi_def_cfa_offset 32
 .cfi_offset r13, -32
+    mov rbp, rsp
+.cfi_def_cfa_register rbp
     mov r13d, eax
     and rsp, -64
     sub rsp, 1856
@@ -34430,14 +34502,18 @@ blake3_servil_avx512_tweak_chain16_strided_x32:
     dec rsi
     jnz .L_blake3_servil_avx512_tweak_chain16_strided_x32_grp
     vzeroupper
-    lea rsp, [rbp - 16]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r13
+.cfi_def_cfa_offset 24
 .cfi_restore r13
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_tweak_chain16_strided_x32_done:
     ret
 .cfi_endproc
@@ -34459,12 +34535,14 @@ blake3_servil_avx512_tweak_chain16_strided:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
-    mov rbp, rsp
-.cfi_def_cfa_register rbp
     push r12
+.cfi_def_cfa_offset 24
 .cfi_offset r12, -24
     push r13
+.cfi_def_cfa_offset 32
 .cfi_offset r13, -32
+    mov rbp, rsp
+.cfi_def_cfa_register rbp
     mov r13d, eax
     and rsp, -64
     sub rsp, 1856
@@ -35324,14 +35402,18 @@ blake3_servil_avx512_tweak_chain16_strided:
     dec rsi
     jnz .L_blake3_servil_avx512_tweak_chain16_strided_grp
     vzeroupper
-    lea rsp, [rbp - 16]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r13
+.cfi_def_cfa_offset 24
 .cfi_restore r13
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_tweak_chain16_strided_done:
     ret
 .cfi_endproc
@@ -35353,18 +35435,23 @@ blake3_servil_avx2_tweak_chain16_strided_p9:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
-    mov rbp, rsp
-.cfi_def_cfa_register rbp
     push rbx
+.cfi_def_cfa_offset 24
 .cfi_offset rbx, -24
     push r12
+.cfi_def_cfa_offset 32
 .cfi_offset r12, -32
     push r13
+.cfi_def_cfa_offset 40
 .cfi_offset r13, -40
     push r14
+.cfi_def_cfa_offset 48
 .cfi_offset r14, -48
     push r15
+.cfi_def_cfa_offset 56
 .cfi_offset r15, -56
+    mov rbp, rsp
+.cfi_def_cfa_register rbp
     and rsp, -32
     sub rsp, 960
     mov qword ptr [rsp + 912], rdi
@@ -37384,15 +37471,27 @@ blake3_servil_avx2_tweak_chain16_strided_p9:
     mov qword ptr [rsp + 920], rsi
     jnz .L_blake3_servil_avx2_tweak_chain16_strided_p9_grp
     vzeroupper
-    lea rsp, [rbp - 40]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r15
+.cfi_def_cfa_offset 48
+.cfi_restore r15
     pop r14
+.cfi_def_cfa_offset 40
+.cfi_restore r14
     pop r13
+.cfi_def_cfa_offset 32
+.cfi_restore r13
     pop r12
+.cfi_def_cfa_offset 24
+.cfi_restore r12
     pop rbx
+.cfi_def_cfa_offset 16
+.cfi_restore rbx
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_tweak_chain16_strided_p9_done:
     ret
 .cfi_endproc
@@ -37414,12 +37513,14 @@ blake3_servil_avx2_tweak_chain16_strided:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
-    mov rbp, rsp
-.cfi_def_cfa_register rbp
     push r12
+.cfi_def_cfa_offset 24
 .cfi_offset r12, -24
     push r13
+.cfi_def_cfa_offset 32
 .cfi_offset r13, -32
+    mov rbp, rsp
+.cfi_def_cfa_register rbp
     mov r13d, eax
     and rsp, -32
     sub rsp, 864
@@ -38614,14 +38715,18 @@ blake3_servil_avx2_tweak_chain16_strided:
     dec rsi
     jnz .L_blake3_servil_avx2_tweak_chain16_strided_grp
     vzeroupper
-    lea rsp, [rbp - 16]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r13
+.cfi_def_cfa_offset 24
 .cfi_restore r13
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_tweak_chain16_strided_done:
     ret
 .cfi_endproc
@@ -38639,10 +38744,11 @@ blake3_servil_avx512_xof0_x32:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
+    push r12
+.cfi_def_cfa_offset 24
+.cfi_offset r12, -24
     mov rbp, rsp
 .cfi_def_cfa_register rbp
-    push r12
-.cfi_offset r12, -24
     and rsp, -64
     sub rsp, 1408
     mov eax, dword ptr [rdx + 4]
@@ -40316,12 +40422,15 @@ blake3_servil_avx512_xof0_x32:
     dec rsi
     jnz .L_blake3_servil_avx512_xof0_x32_grp
     vzeroupper
-    lea rsp, [rbp - 8]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_xof0_x32_done:
     ret
 .cfi_endproc
@@ -40339,10 +40448,11 @@ blake3_servil_avx512_xof0:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
+    push r12
+.cfi_def_cfa_offset 24
+.cfi_offset r12, -24
     mov rbp, rsp
 .cfi_def_cfa_register rbp
-    push r12
-.cfi_offset r12, -24
     and rsp, -64
     sub rsp, 1152
     mov eax, dword ptr [rdx + 4]
@@ -41229,12 +41339,15 @@ blake3_servil_avx512_xof0:
     dec rsi
     jnz .L_blake3_servil_avx512_xof0_grp
     vzeroupper
-    lea rsp, [rbp - 8]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_xof0_done:
     ret
 .cfi_endproc
@@ -41252,10 +41365,11 @@ blake3_servil_avx2_xof0:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
+    push r12
+.cfi_def_cfa_offset 24
+.cfi_offset r12, -24
     mov rbp, rsp
 .cfi_def_cfa_register rbp
-    push r12
-.cfi_offset r12, -24
     and rsp, -32
     sub rsp, 832
     mov eax, dword ptr [rdx + 4]
@@ -42453,12 +42567,15 @@ blake3_servil_avx2_xof0:
     dec rsi
     jnz .L_blake3_servil_avx2_xof0_grp
     vzeroupper
-    lea rsp, [rbp - 8]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_xof0_done:
     ret
 .cfi_endproc
@@ -42476,10 +42593,11 @@ blake3_servil_avx512_tweak_range0_x32:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
+    push r12
+.cfi_def_cfa_offset 24
+.cfi_offset r12, -24
     mov rbp, rsp
 .cfi_def_cfa_register rbp
-    push r12
-.cfi_offset r12, -24
     and rsp, -64
     sub rsp, 1408
     mov eax, dword ptr [rdx + 4]
@@ -44031,12 +44149,15 @@ blake3_servil_avx512_tweak_range0_x32:
     dec rsi
     jnz .L_blake3_servil_avx512_tweak_range0_x32_grp
     vzeroupper
-    lea rsp, [rbp - 8]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_tweak_range0_x32_done:
     ret
 .cfi_endproc
@@ -44054,10 +44175,11 @@ blake3_servil_avx512_tweak_range0:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
+    push r12
+.cfi_def_cfa_offset 24
+.cfi_offset r12, -24
     mov rbp, rsp
 .cfi_def_cfa_register rbp
-    push r12
-.cfi_offset r12, -24
     and rsp, -64
     sub rsp, 1152
     mov eax, dword ptr [rdx + 4]
@@ -44890,12 +45012,15 @@ blake3_servil_avx512_tweak_range0:
     dec rsi
     jnz .L_blake3_servil_avx512_tweak_range0_grp
     vzeroupper
-    lea rsp, [rbp - 8]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_tweak_range0_done:
     ret
 .cfi_endproc
@@ -44913,18 +45038,23 @@ blake3_servil_avx2_tweak_range0_p9:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
-    mov rbp, rsp
-.cfi_def_cfa_register rbp
     push rbx
+.cfi_def_cfa_offset 24
 .cfi_offset rbx, -24
     push r12
+.cfi_def_cfa_offset 32
 .cfi_offset r12, -32
     push r13
+.cfi_def_cfa_offset 40
 .cfi_offset r13, -40
     push r14
+.cfi_def_cfa_offset 48
 .cfi_offset r14, -48
     push r15
+.cfi_def_cfa_offset 56
 .cfi_offset r15, -56
+    mov rbp, rsp
+.cfi_def_cfa_register rbp
     and rsp, -32
     sub rsp, 800
     mov qword ptr [rsp + 752], rsi
@@ -46884,20 +47014,27 @@ blake3_servil_avx2_tweak_range0_p9:
     mov qword ptr [rsp + 752], rsi
     jnz .L_blake3_servil_avx2_tweak_range0_p9_grp
     vzeroupper
-    lea rsp, [rbp - 40]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r15
+.cfi_def_cfa_offset 48
 .cfi_restore r15
     pop r14
+.cfi_def_cfa_offset 40
 .cfi_restore r14
     pop r13
+.cfi_def_cfa_offset 32
 .cfi_restore r13
     pop r12
+.cfi_def_cfa_offset 24
 .cfi_restore r12
     pop rbx
+.cfi_def_cfa_offset 16
 .cfi_restore rbx
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_tweak_range0_p9_done:
     ret
 .cfi_endproc
@@ -46915,10 +47052,11 @@ blake3_servil_avx2_tweak_range0:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
+    push r12
+.cfi_def_cfa_offset 24
+.cfi_offset r12, -24
     mov rbp, rsp
 .cfi_def_cfa_register rbp
-    push r12
-.cfi_offset r12, -24
     and rsp, -32
     sub rsp, 832
     mov eax, dword ptr [rdx + 4]
@@ -48082,12 +48220,15 @@ blake3_servil_avx2_tweak_range0:
     dec rsi
     jnz .L_blake3_servil_avx2_tweak_range0_grp
     vzeroupper
-    lea rsp, [rbp - 8]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_tweak_range0_done:
     ret
 .cfi_endproc
@@ -48105,10 +48246,11 @@ blake3_servil_avx512_tweak_range16_x32:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
+    push r12
+.cfi_def_cfa_offset 24
+.cfi_offset r12, -24
     mov rbp, rsp
 .cfi_def_cfa_register rbp
-    push r12
-.cfi_offset r12, -24
     and rsp, -64
     sub rsp, 1152
     mov eax, dword ptr [rcx + 4]
@@ -49716,12 +49858,15 @@ blake3_servil_avx512_tweak_range16_x32:
     dec rdx
     jnz .L_blake3_servil_avx512_tweak_range16_x32_grp
     vzeroupper
-    lea rsp, [rbp - 8]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_tweak_range16_x32_done:
     ret
 .cfi_endproc
@@ -49739,10 +49884,11 @@ blake3_servil_avx512_tweak_range16:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
+    push r12
+.cfi_def_cfa_offset 24
+.cfi_offset r12, -24
     mov rbp, rsp
 .cfi_def_cfa_register rbp
-    push r12
-.cfi_offset r12, -24
     and rsp, -64
     sub rsp, 1152
     mov eax, dword ptr [rcx + 4]
@@ -50605,12 +50751,15 @@ blake3_servil_avx512_tweak_range16:
     dec rdx
     jnz .L_blake3_servil_avx512_tweak_range16_grp
     vzeroupper
-    lea rsp, [rbp - 8]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_tweak_range16_done:
     ret
 .cfi_endproc
@@ -50628,10 +50777,11 @@ blake3_servil_avx2_tweak_range16:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
+    push r12
+.cfi_def_cfa_offset 24
+.cfi_offset r12, -24
     mov rbp, rsp
 .cfi_def_cfa_register rbp
-    push r12
-.cfi_offset r12, -24
     and rsp, -32
     sub rsp, 800
     mov rax, 361421592464458498
@@ -51833,12 +51983,15 @@ blake3_servil_avx2_tweak_range16:
     dec rdx
     jnz .L_blake3_servil_avx2_tweak_range16_grp
     vzeroupper
-    lea rsp, [rbp - 8]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_tweak_range16_done:
     ret
 .cfi_endproc
@@ -51856,10 +52009,11 @@ blake3_servil_avx512_tweak_seq32_x32:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
+    push r12
+.cfi_def_cfa_offset 24
+.cfi_offset r12, -24
     mov rbp, rsp
 .cfi_def_cfa_register rbp
-    push r12
-.cfi_offset r12, -24
     and rsp, -64
     sub rsp, 2176
     mov r12d, r8d
@@ -53636,12 +53790,15 @@ blake3_servil_avx512_tweak_seq32_x32:
     dec rdx
     jnz .L_blake3_servil_avx512_tweak_seq32_x32_grp
     vzeroupper
-    lea rsp, [rbp - 8]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_tweak_seq32_x32_done:
     ret
 .cfi_endproc
@@ -53659,10 +53816,11 @@ blake3_servil_avx512_tweak_seq32:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
+    push r12
+.cfi_def_cfa_offset 24
+.cfi_offset r12, -24
     mov rbp, rsp
 .cfi_def_cfa_register rbp
-    push r12
-.cfi_offset r12, -24
     and rsp, -64
     sub rsp, 2176
     mov r12d, r8d
@@ -54588,12 +54746,15 @@ blake3_servil_avx512_tweak_seq32:
     dec rdx
     jnz .L_blake3_servil_avx512_tweak_seq32_grp
     vzeroupper
-    lea rsp, [rbp - 8]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_tweak_seq32_done:
     ret
 .cfi_endproc
@@ -54611,18 +54772,23 @@ blake3_servil_avx2_tweak_seq32_p9:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
-    mov rbp, rsp
-.cfi_def_cfa_register rbp
     push rbx
+.cfi_def_cfa_offset 24
 .cfi_offset rbx, -24
     push r12
+.cfi_def_cfa_offset 32
 .cfi_offset r12, -32
     push r13
+.cfi_def_cfa_offset 40
 .cfi_offset r13, -40
     push r14
+.cfi_def_cfa_offset 48
 .cfi_offset r14, -48
     push r15
+.cfi_def_cfa_offset 56
 .cfi_offset r15, -56
+    mov rbp, rsp
+.cfi_def_cfa_register rbp
     and rsp, -32
     sub rsp, 1056
     mov qword ptr [rsp + 1008], rdi
@@ -56788,20 +56954,27 @@ blake3_servil_avx2_tweak_seq32_p9:
     mov qword ptr [rsp + 1016], rdx
     jnz .L_blake3_servil_avx2_tweak_seq32_p9_grp
     vzeroupper
-    lea rsp, [rbp - 40]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r15
+.cfi_def_cfa_offset 48
 .cfi_restore r15
     pop r14
+.cfi_def_cfa_offset 40
 .cfi_restore r14
     pop r13
+.cfi_def_cfa_offset 32
 .cfi_restore r13
     pop r12
+.cfi_def_cfa_offset 24
 .cfi_restore r12
     pop rbx
+.cfi_def_cfa_offset 16
 .cfi_restore rbx
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_tweak_seq32_p9_done:
     ret
 .cfi_endproc
@@ -56819,10 +56992,11 @@ blake3_servil_avx2_tweak_seq32:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
+    push r12
+.cfi_def_cfa_offset 24
+.cfi_offset r12, -24
     mov rbp, rsp
 .cfi_def_cfa_register rbp
-    push r12
-.cfi_offset r12, -24
     and rsp, -32
     sub rsp, 928
     mov r12d, r8d
@@ -58091,12 +58265,15 @@ blake3_servil_avx2_tweak_seq32:
     dec rdx
     jnz .L_blake3_servil_avx2_tweak_seq32_grp
     vzeroupper
-    lea rsp, [rbp - 8]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r12
+.cfi_def_cfa_offset 16
 .cfi_restore r12
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_tweak_seq32_done:
     ret
 .cfi_endproc
@@ -59457,9 +59634,11 @@ blake3_servil_xof_many_avx2:
     jnz .L_blake3_servil_xof_many_avx2_loop
     vzeroupper
     mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_xof_many_avx2_done:
     ret
 .cfi_endproc
@@ -59477,18 +59656,23 @@ blake3_servil_avx512_tweak_merkle16:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
-    mov rbp, rsp
-.cfi_def_cfa_register rbp
     push rbx
+.cfi_def_cfa_offset 24
 .cfi_offset rbx, -24
     push r12
+.cfi_def_cfa_offset 32
 .cfi_offset r12, -32
     push r13
+.cfi_def_cfa_offset 40
 .cfi_offset r13, -40
     push r14
+.cfi_def_cfa_offset 48
 .cfi_offset r14, -48
     push r15
+.cfi_def_cfa_offset 56
 .cfi_offset r15, -56
+    mov rbp, rsp
+.cfi_def_cfa_register rbp
     and rsp, -64
     sub rsp, 960
     mov rax, qword ptr [rdi + 0]
@@ -61241,20 +61425,27 @@ blake3_servil_avx512_tweak_merkle16:
     mov qword ptr [rsp + 888], rsi
     jnz .L_blake3_servil_avx512_tweak_merkle16_grp
     vzeroupper
-    lea rsp, [rbp - 40]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r15
+.cfi_def_cfa_offset 48
 .cfi_restore r15
     pop r14
+.cfi_def_cfa_offset 40
 .cfi_restore r14
     pop r13
+.cfi_def_cfa_offset 32
 .cfi_restore r13
     pop r12
+.cfi_def_cfa_offset 24
 .cfi_restore r12
     pop rbx
+.cfi_def_cfa_offset 16
 .cfi_restore rbx
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx512_tweak_merkle16_done:
     ret
 .cfi_endproc
@@ -61272,18 +61463,23 @@ blake3_servil_avx2_tweak_merkle8:
     push rbp
 .cfi_def_cfa_offset 16
 .cfi_offset rbp, -16
-    mov rbp, rsp
-.cfi_def_cfa_register rbp
     push rbx
+.cfi_def_cfa_offset 24
 .cfi_offset rbx, -24
     push r12
+.cfi_def_cfa_offset 32
 .cfi_offset r12, -32
     push r13
+.cfi_def_cfa_offset 40
 .cfi_offset r13, -40
     push r14
+.cfi_def_cfa_offset 48
 .cfi_offset r14, -48
     push r15
+.cfi_def_cfa_offset 56
 .cfi_offset r15, -56
+    mov rbp, rsp
+.cfi_def_cfa_register rbp
     and rsp, -32
     sub rsp, 1248
     mov rax, qword ptr [rdi + 0]
@@ -63721,20 +63917,27 @@ blake3_servil_avx2_tweak_merkle8:
     mov qword ptr [rsp + 1208], rsi
     jnz .L_blake3_servil_avx2_tweak_merkle8_grp
     vzeroupper
-    lea rsp, [rbp - 40]
+    mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop r15
+.cfi_def_cfa_offset 48
 .cfi_restore r15
     pop r14
+.cfi_def_cfa_offset 40
 .cfi_restore r14
     pop r13
+.cfi_def_cfa_offset 32
 .cfi_restore r13
     pop r12
+.cfi_def_cfa_offset 24
 .cfi_restore r12
     pop rbx
+.cfi_def_cfa_offset 16
 .cfi_restore rbx
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_avx2_tweak_merkle8_done:
     ret
 .cfi_endproc
@@ -64237,9 +64440,11 @@ blake3_servil_sse41_merkle_path:
     jnz .L_blake3_servil_sse41_merkle_path_h
     movdqu xmmword ptr [r10], xmm9
     mov rsp, rbp
+.cfi_def_cfa_register rsp
     pop rbp
-.cfi_def_cfa rsp, 8
+.cfi_def_cfa_offset 8
 .cfi_restore rbp
+    ret
 .L_blake3_servil_sse41_merkle_path_done:
     ret
 .cfi_endproc
