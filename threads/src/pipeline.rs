@@ -194,14 +194,64 @@ impl<T> Drop for RawSlots<T> {
     }
 }
 
+/// Typed view of a `Rooms::refs[i]` atomic word, encapsulating the high
+/// `ROOM_CLOSING_BIT` flag and the remaining live credit count so callers
+/// never mix raw bitmasks with credit arithmetic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RoomRefword(usize);
+
+impl RoomRefword {
+    #[inline(always)]
+    const fn is_closing(self) -> bool {
+        (self.0 & ROOM_CLOSING_BIT) != 0
+    }
+
+    #[inline(always)]
+    const fn credits(self) -> usize {
+        self.0 & !ROOM_CLOSING_BIT
+    }
+}
+
+/// Correlated execution-mode flags carried by [`ActionArg::RoomPiece`] and
+/// [`ActionArg::Multi`], replacing two separate booleans (`custom`, `sme2`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionExec {
+    Default,
+    Custom,
+    Sme2Default,
+    Sme2Custom,
+}
+
+impl ActionExec {
+    #[inline(always)]
+    const fn from_flags(custom: bool, sme2: bool) -> Self {
+        match (custom, sme2) {
+            (false, false) => Self::Default,
+            (true, false) => Self::Custom,
+            (false, true) => Self::Sme2Default,
+            (true, true) => Self::Sme2Custom,
+        }
+    }
+
+    #[inline(always)]
+    const fn is_custom(self) -> bool {
+        matches!(self, Self::Custom | Self::Sme2Custom)
+    }
+
+    #[inline(always)]
+    const fn is_sme2(self) -> bool {
+        matches!(self, Self::Sme2Default | Self::Sme2Custom)
+    }
+}
+
 /// Typed representation of a 64-bit action ticket payload carried through
 /// `Source::publish_actions`. Makes invalid kind tags unwriteable and enforces
 /// bitfield bounds in every build (release included).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActionArg {
     Group { group: u32, custom_slot: u32 },
-    RoomPiece { pnode: u32, custom: bool, sme2: bool },
-    Multi { slot: u32, piece: u32, custom: bool, sme2: bool },
+    RoomPiece { pnode: u32, exec: ActionExec },
+    Multi { slot: u32, piece: u32, exec: ActionExec },
 }
 
 impl ActionArg {
@@ -211,11 +261,11 @@ impl ActionArg {
     fn encode(self) -> u64 {
         let (kind, a, b, sme2): (u64, u32, u32, bool) = match self {
             ActionArg::Group { group, custom_slot } => (0, group, custom_slot, false),
-            ActionArg::RoomPiece { pnode, custom, sme2 } => (1, pnode, u32::from(custom), sme2),
-            ActionArg::Multi { slot, piece, custom, sme2 } => {
+            ActionArg::RoomPiece { pnode, exec } => (1, pnode, u32::from(exec.is_custom()), exec.is_sme2()),
+            ActionArg::Multi { slot, piece, exec } => {
                 assert!(piece < MULTI_CUSTOM_BIT, "multi piece index overlaps custom flag");
-                let custom_bit = if custom { MULTI_CUSTOM_BIT } else { 0 };
-                (2, slot, custom_bit + piece, sme2)
+                let custom_bit = if exec.is_custom() { MULTI_CUSTOM_BIT } else { 0 };
+                (2, slot, custom_bit + piece, exec.is_sme2())
             }
         };
         assert!(a <= Self::MAX_A, "action index exceeds 29-bit field");
@@ -234,8 +284,8 @@ impl ActionArg {
         let b = u32::from_le_bytes(clean.to_le_bytes()[..4].try_into().unwrap());
         match kind {
             0 => ActionArg::Group { group: a, custom_slot: b },
-            1 => ActionArg::RoomPiece { pnode: a, custom: b != 0, sme2 },
-            2 => ActionArg::Multi { slot: a, piece: b & !MULTI_CUSTOM_BIT, custom: (b & MULTI_CUSTOM_BIT) != 0, sme2 },
+            1 => ActionArg::RoomPiece { pnode: a, exec: ActionExec::from_flags(b != 0, sme2) },
+            2 => ActionArg::Multi { slot: a, piece: b & !MULTI_CUSTOM_BIT, exec: ActionExec::from_flags((b & MULTI_CUSTOM_BIT) != 0, sme2) },
             _ => unreachable!("invalid ActionArg kind tag"),
         }
     }
@@ -509,15 +559,22 @@ process_static! {
 #[path = "../tests/model/storages.rs"]
 pub(crate) mod model_storages;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DispatchMode {
+    Pooled,
+    CallerOnly,
+}
+
 impl PipeSlot {
-    fn acquire(actions: usize, messages: usize) -> (&'static PipeSlot, u64, u64) {
-        let has_workers = crate::lanes::pool_has_workers();
-        let need = if has_workers { actions } else { messages * MAX_SLOT_PIECES };
-        let cap = need.max(1024).checked_next_power_of_two().expect("admitted action capacity fits power of two");
-        let tier = slot_tier(cap);
-        if let Some(FreeSlot { slot, next_group_epoch, next_loan_epoch }) = FREE_PIPE_SLOTS.lock().unwrap()[tier..].iter_mut().find_map(Vec::pop) {
-            return (slot, next_group_epoch, next_loan_epoch);
-        }
+    fn required_action_capacity(actions: usize, messages: usize, mode: DispatchMode) -> usize {
+        let need = match mode {
+            DispatchMode::Pooled => actions,
+            DispatchMode::CallerOnly => messages * MAX_SLOT_PIECES,
+        };
+        need.max(1024).checked_next_power_of_two().expect("admitted action capacity fits power of two")
+    }
+
+    fn alloc_slot(cap: usize, mode: DispatchMode) -> &'static PipeSlot {
         let max_slots = cap / MAX_SLOT_PIECES;
         let max_groups = max_slots.clamp(4, 256);
         #[cfg(any(test, shuttle))]
@@ -525,7 +582,10 @@ impl PipeSlot {
         // A one-thread pool never registers a `Source` or dispatches tickets to
         // workers, so keep its ticket ring empty while retaining stable waker
         // and group/loan completion lines for synchronous execution.
-        let source = if has_workers { Source::with_actions(cap, PipeStorage::run_action) } else { Source::new() };
+        let source = match mode {
+            DispatchMode::Pooled => Source::with_actions(cap, PipeStorage::run_action),
+            DispatchMode::CallerOnly => Source::new(),
+        };
         let raw = Box::into_raw(Box::new(PipeSlot {
             source,
             waker: WakerSlot::new(),
@@ -536,7 +596,17 @@ impl PipeSlot {
         MODEL_OWNED_PIPE_SLOTS.lock().unwrap().push(OwnedPipeSlotPtr(raw));
         // Sound: `raw` stays live for the process (freed only after all Shuttle
         // worker threads join in `model_storages::free_storages_for_model`).
-        (unsafe { &*raw }, 1, 1)
+        unsafe { &*raw }
+    }
+
+    fn acquire(actions: usize, messages: usize) -> (&'static PipeSlot, u64, u64) {
+        let mode = if crate::lanes::pool_has_workers() { DispatchMode::Pooled } else { DispatchMode::CallerOnly };
+        let cap = Self::required_action_capacity(actions, messages, mode);
+        let tier = slot_tier(cap);
+        if let Some(FreeSlot { slot, next_group_epoch, next_loan_epoch }) = FREE_PIPE_SLOTS.lock().unwrap()[tier..].iter_mut().find_map(Vec::pop) {
+            return (slot, next_group_epoch, next_loan_epoch);
+        }
+        (Self::alloc_slot(cap, mode), 1, 1)
     }
 
     fn release(slot: &'static PipeSlot, next_group_epoch: u64, next_loan_epoch: u64) {
@@ -753,18 +823,18 @@ impl Drop for Room {
         };
         // Sound: `ref_ptr` points to `rooms.refs[self.index]` inside `*self.storage`,
         // which stays live until this `SeqCst` subtraction completes.
-        let prev = unsafe { (*ref_ptr).fetch_sub(unused, Ordering::SeqCst) };
-        if prev & ROOM_CLOSING_BIT != 0 {
+        let prev = RoomRefword(unsafe { (*ref_ptr).fetch_sub(unused, Ordering::SeqCst) });
+        if prev.is_closing() {
             // `Pipeline::drop` stamped `ROOM_CLOSING_BIT` after all worker
             // tasks finished and reserved a `holders` ref for this Room; drop
             // that hold so the last survivor frees `PipeStorage` cleanly.
-            assert_eq!(prev & !ROOM_CLOSING_BIT, unused, "surviving room ref count");
+            assert_eq!(prev.credits(), unused, "surviving room ref count");
             // Sound: `Pipeline::drop` reserved one hold in `holders` for every
             // room that saw `prev != 0` when stamping `ROOM_CLOSING_BIT`, and
             // this `Room::drop` consumes that unique hold once and never reads
             // `self.storage` again.
             unsafe { PipeStorage::release_n(self.storage.as_ptr(), 1) };
-        } else if prev == unused {
+        } else if prev.credits() == unused {
             // Even if `Pipeline::drop` raced right after `fetch_sub` and freed
             // `PipeStorage`, `waker` lives in `&'static PipeSlot` and waking it
             // is benign.
@@ -874,17 +944,18 @@ impl PipeStorage {
                     completed.swap(epoch, Ordering::SeqCst);
                 });
             }
-            ActionArg::RoomPiece { pnode, custom, .. } => {
+            ActionArg::RoomPiece { pnode, exec } => {
                 // Sound: `*st` stays live until `pnode.done.swap(SeqCst)` below.
-                let (waker, done_ptr) = unsafe { &*st }.run_room_piece(pnode as usize, custom, use_sme2);
+                let (waker, done_ptr) = unsafe { &*st }.run_room_piece(pnode as usize, exec.is_custom(), use_sme2);
                 finished(waker, || {
                     // Sound: `done_ptr` points to `pieces[pnode].done` inside `*st`,
                     // live until this `SeqCst` swap completes.
                     unsafe { (*done_ptr).swap(true, Ordering::SeqCst) };
                 });
             }
-            ActionArg::Multi { slot, piece, custom, .. } => {
+            ActionArg::Multi { slot, piece, exec } => {
                 let slot = slot as usize;
+                let custom = exec.is_custom();
                 // Sound: `*st` stays live until `tasks_left.fetch_sub(AcqRel)` below.
                 let tasks_left_ptr = unsafe { &*st }.run_multi_piece(slot, piece as usize, custom, use_sme2);
                 // `&*st` borrow has ended; non-last pieces touch nothing in `*st`
@@ -1992,7 +2063,7 @@ impl<T, B, P> Pipeline<T, B, P> {
         }
         rs.tail_piece = pnode;
 
-        let arg = ActionArg::RoomPiece { pnode, custom: self.slots[s].mode != SlotMode::Default, sme2: written >= SME2_MIN_LEN }.encode();
+        let arg = ActionArg::RoomPiece { pnode, exec: ActionExec::from_flags(self.slots[s].mode != SlotMode::Default, written >= SME2_MIN_LEN) }.encode();
         self.dispatch_one(arg);
     }
 
@@ -2213,7 +2284,8 @@ impl<T, B, P> Pipeline<T, B, P> {
         let s32 = u32::try_from(s).expect("slot fits u32");
         let custom = self.slots[s].mode != SlotMode::Default;
         for p in 0..pieces {
-            self.bufs.action_buf[p] = ActionArg::Multi { slot: s32, piece: u32::try_from(p).expect("piece fits u32"), custom, sme2: sme2_for(p) }.encode();
+            self.bufs.action_buf[p] =
+                ActionArg::Multi { slot: s32, piece: u32::try_from(p).expect("piece fits u32"), exec: ActionExec::from_flags(custom, sme2_for(p)) }.encode();
         }
     }
 
@@ -4345,10 +4417,10 @@ mod test {
         let cases = [
             ActionArg::Group { group: 0, custom_slot: 0 },
             ActionArg::Group { group: ActionArg::MAX_A, custom_slot: u32::MAX },
-            ActionArg::RoomPiece { pnode: 7, custom: false, sme2: false },
-            ActionArg::RoomPiece { pnode: ActionArg::MAX_A, custom: true, sme2: true },
-            ActionArg::Multi { slot: 12345, piece: 67890, custom: false, sme2: false },
-            ActionArg::Multi { slot: ActionArg::MAX_A, piece: MULTI_CUSTOM_BIT - 1, custom: true, sme2: true },
+            ActionArg::RoomPiece { pnode: 7, exec: ActionExec::Default },
+            ActionArg::RoomPiece { pnode: ActionArg::MAX_A, exec: ActionExec::Sme2Custom },
+            ActionArg::Multi { slot: 12345, piece: 67890, exec: ActionExec::Default },
+            ActionArg::Multi { slot: ActionArg::MAX_A, piece: MULTI_CUSTOM_BIT - 1, exec: ActionExec::Sme2Custom },
         ];
         for arg in cases {
             let encoded = arg.encode();
@@ -4365,7 +4437,7 @@ mod test {
     #[test]
     #[should_panic(expected = "multi piece index overlaps custom flag")]
     fn action_arg_rejects_piece_overlapping_custom_bit() {
-        let _ = ActionArg::Multi { slot: 0, piece: MULTI_CUSTOM_BIT, custom: false, sme2: false }.encode();
+        let _ = ActionArg::Multi { slot: 0, piece: MULTI_CUSTOM_BIT, exec: ActionExec::Default }.encode();
     }
 
     /// Dropping a cancelled `room()`, `message()`, or `ready()` future must
@@ -5111,10 +5183,10 @@ mod test {
 
         for arg in [
             ActionArg::Group { group: 0x1234_5678, custom_slot: 0x9abc_def0 },
-            ActionArg::RoomPiece { pnode: 0x1234_5678, custom: true, sme2: false },
-            ActionArg::RoomPiece { pnode: 0x1234_5678, custom: false, sme2: true },
-            ActionArg::Multi { slot: 0x1234_5678, piece: 0x1abc_def0, custom: true, sme2: true },
-            ActionArg::Multi { slot: 0x1234_5678, piece: 0x1abc_def0, custom: false, sme2: false },
+            ActionArg::RoomPiece { pnode: 0x1234_5678, exec: ActionExec::Custom },
+            ActionArg::RoomPiece { pnode: 0x1234_5678, exec: ActionExec::Sme2Default },
+            ActionArg::Multi { slot: 0x1234_5678, piece: 0x1abc_def0, exec: ActionExec::Sme2Custom },
+            ActionArg::Multi { slot: 0x1234_5678, piece: 0x1abc_def0, exec: ActionExec::Default },
         ] {
             let raw = arg.encode();
             assert_eq!(ActionArg::decode(raw), arg);

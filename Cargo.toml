@@ -23,7 +23,7 @@ name = "blake3-servil-core"
 # tools/gen-ver.py sets X.Y.Z+<commit> here and tags vX.Y.Z+<commit>.
 version = "0.20.0+dev"
 authors = ["Jack O'Connor <oconnor663@gmail.com>", "Samuel Neves", "John Servil"]
-description = "the BLAKE3 hash function, on one thread: proved SME2 and integer + NEON kernels for AArch64, and x86-64 kernels"
+description = "the BLAKE3 hash function, on one thread: proved assembly kernels for AArch64, x86-64 (Linux/Windows), RISC-V 64, and Arm Cortex-M"
 repository = "https://github.com/servil-software-factory/BLAKE3"
 license = "MIT OR Apache-2.0 OR TGPPL-1.0" # OR BOSL-1.0, see LICENSE-BOSL.txt
 readme = "README.md"
@@ -34,7 +34,7 @@ edition = "2024"
 links = "blake3_servil_core"
 # What a build from crates.io needs: the library, its assembly and build
 # script, the pages users read, the licences, and the files the unit tests include.
-include = ["/src", "/c", "/build.rs", "/README.md", "/CHANGELOG.md", "/QUALITY.md", "/LICENSE-*", "/tools/require_nextest.rs", "/tests/common/golden.rs"]
+include = ["/src", "/c", "/build.rs", "/build", "/README.md", "/CHANGELOG.md", "/QUALITY.md", "/SECURITY.md", "/LICENSE-*", "/tools/require_nextest.rs", "/tests/common/golden.rs"]
 
 [dependencies]
 # BUILD_VERSION, in a crate of its own: its build script reruns on every

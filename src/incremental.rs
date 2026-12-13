@@ -5,43 +5,89 @@
 use super::*;
 use crate::throughput::{Cv, TreeHasher};
 
-/// One-byte operational state and page-quantized length hint of a [`Hasher`],
-/// occupying the exact same byte as the former `HasherState` enum so `Hasher`'s
-/// 3-field layout and AArch64 RVO in `Hasher::new` stay unchanged:
-/// - `0`: ready, no hint (`None` or `< 8 KiB`, stack buffer path)
-/// - `1..=252`: ready, hinted heap buffer of `code * 4096` bytes (`8..=1008 KiB`)
-/// - `253`: ready, hinted heap buffer saturated at `1 MiB`
-/// - `254`: `Finishing` (set during `finalize_each`)
-/// - `255`: `Poisoned` (set if `update_with` unwinds)
+/// Page-quantized length hint stored inside [`HasherState`] when ready.
+/// - `0`: no hint (`None` or `< 8 KiB`, stack buffer path)
+/// - `1..=252`: hinted heap buffer of `code * 4096` bytes (`8..=1008 KiB`)
+/// - `253`: hinted heap buffer saturated at `1 MiB`
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(transparent)]
-struct HasherState(u8);
+struct HintCode(u8);
 
-impl HasherState {
-    const READY_NONE: Self = Self(0);
-    const HINT_1MIB: Self = Self(253);
-    const FINISHING: Self = Self(254);
-    const POISONED: Self = Self(255);
+impl HintCode {
+    const NONE: Self = Self(0);
+    const SATURATED_1MIB: Self = Self(253);
 
     #[inline(always)]
     fn from_hint(hint: Option<u64>) -> Self {
         match hint {
-            None => Self::READY_NONE,
-            Some(n) if n < 8 * 1024 => Self::READY_NONE,
+            None => Self::NONE,
+            Some(n) if n < 8 * 1024 => Self::NONE,
             Some(n) => {
-                // Page-rounded `(n + 1)` in 4 KiB pages, saturated to `HINT_1MIB` (1 MiB).
+                // Page-rounded `(n + 1)` in 4 KiB pages, saturated to `SATURATED_1MIB` (1 MiB).
                 let pages = (n / 4096).saturating_add(1);
-                if pages >= u64::from(Self::HINT_1MIB.0) { Self::HINT_1MIB } else { Self(u8::try_from(pages).expect("bounded by HINT_1MIB")) }
+                if pages >= u64::from(Self::SATURATED_1MIB.0) { Self::SATURATED_1MIB } else { Self(u8::try_from(pages).expect("bounded by SATURATED_1MIB")) }
             }
         }
     }
 
     #[inline(always)]
-    const fn hint_buffer_cap(self) -> Option<usize> {
+    const fn buffer_cap(self) -> Option<usize> {
         match self.0 {
-            0 | 254 | 255 => None,
+            0 => None,
             253 => Some(1 << 20),
             pages => Some((pages as usize) * 4096),
+        }
+    }
+}
+
+/// Decoded operational state of a [`Hasher`], making `(Finishing|Poisoned) + hint`
+/// unrepresentable in Rust code while [`HasherState`] stays packed into 1 byte.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PackedState {
+    Ready(HintCode),
+    Finishing,
+    Poisoned,
+}
+
+/// One-byte operational state and page-quantized length hint of a [`Hasher`],
+/// occupying the exact same byte as the former `HasherState` enum so `Hasher`'s
+/// 3-field layout and AArch64 RVO in `Hasher::new` stay unchanged.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+struct HasherState(u8);
+
+impl HasherState {
+    const READY_NONE: Self = Self::encode(PackedState::Ready(HintCode::NONE));
+    const FINISHING: Self = Self::encode(PackedState::Finishing);
+    const POISONED: Self = Self::encode(PackedState::Poisoned);
+
+    #[inline(always)]
+    const fn encode(state: PackedState) -> Self {
+        match state {
+            PackedState::Ready(code) => Self(code.0),
+            PackedState::Finishing => Self(254),
+            PackedState::Poisoned => Self(255),
+        }
+    }
+
+    #[inline(always)]
+    const fn decode(self) -> PackedState {
+        match self.0 {
+            254 => PackedState::Finishing,
+            255 => PackedState::Poisoned,
+            code => PackedState::Ready(HintCode(code)),
+        }
+    }
+
+    #[inline(always)]
+    fn from_hint(hint: Option<u64>) -> Self {
+        Self::encode(PackedState::Ready(HintCode::from_hint(hint)))
+    }
+
+    #[inline(always)]
+    const fn hint_buffer_cap(self) -> Option<usize> {
+        match self.decode() {
+            PackedState::Ready(code) => code.buffer_cap(),
+            PackedState::Finishing | PackedState::Poisoned => None,
         }
     }
 }

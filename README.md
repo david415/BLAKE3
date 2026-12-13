@@ -1,6 +1,8 @@
 # blake3-servil
 
-A fast [BLAKE3](https://blake3.io) implementation for 64-bit Arm and x86-64, from the
+A fast [BLAKE3](https://blake3.io) implementation with machine-checked assembly kernels for
+AArch64 (macOS, Linux, Windows, bare-metal), x86-64 (Linux, Windows, bare-metal), RISC-V 64
+(Tier 2: RVV 1.0 + Zvkb), and Arm Cortex-M (Tier 2: Armv8-M / Helium MVE), from the
 [Servil Software Factory](https://github.com/servil-software-factory).
 
 **Before 1.0.** The Servil Software Factory aims at software that serves its users reliably

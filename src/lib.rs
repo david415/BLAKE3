@@ -1,7 +1,8 @@
 //! `blake3-servil-core` is BLAKE3-Servil on one thread: a fast [BLAKE3]
-//! implementation for 64-bit Arm and x86-64, its assembly kernels (each
-//! proved against the specification) and every call that hashes on the
-//! thread that makes it. It produces the same digests as official BLAKE3.
+//! implementation with machine-checked assembly kernels for AArch64, x86-64
+//! (Linux, Windows, bare-metal), RISC-V 64 (Tier 2), and Arm Cortex-M (Tier 2),
+//! and every call that hashes on the thread that makes it. It produces the same
+//! digests as official BLAKE3.
 //! It starts no thread and uses no other core: the crate `blake3-servil`
 //! is this one, whole, with the calls that do.
 //!
