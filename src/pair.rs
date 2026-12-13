@@ -97,7 +97,7 @@ pub(crate) unsafe fn hash_many_blocks(
     #[cfg(test)]
     let _ = BLOCKS_CALLS.try_with(|c| c.borrow_mut().push((blocks, inputs.len())));
     let (n, input, key_ptr, out_ptr) = (inputs.len(), inputs.as_ptr(), key.as_ptr(), out.as_mut_ptr());
-    type HashManyFn = unsafe extern "C" fn(*const *const u8, usize, usize, *const u32, u64, bool, u8, u8, u8, *mut u8);
+    type HashManyFn = unsafe extern "sysv64" fn(*const *const u8, usize, usize, *const u32, u64, bool, u8, u8, u8, *mut u8);
     // Select the assembly entry point once so the test kernel-identity
     // record and the actual FFI call cannot diverge (#570).
     let entry: HashManyFn = match platform {

@@ -555,7 +555,7 @@ pub(crate) fn stop(why: &str) -> ! {
     blake3_servil_core::__private::fail_stop(why)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn fail_worker_start_for_test() {
     started::<()>(Err(std::io::Error::from(std::io::ErrorKind::WouldBlock)));
 }
@@ -563,7 +563,7 @@ pub(crate) fn fail_worker_start_for_test() {
 /// For the tests: descriptor 2 becomes the writing end of a pipe that is
 /// full and that nobody reads, as a caller's stderr is while its reader
 /// waits for the caller.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn fill_stderr_for_test() {
     unsafe extern "C" {
         fn pipe(ends: *mut i32) -> i32;
@@ -603,7 +603,7 @@ impl Drop for AbortOnUnwind {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn drop_abort_on_unwind_for_test() {
     let _g = AbortOnUnwind;
 }
@@ -969,6 +969,7 @@ pub(crate) fn initialize(requested: Option<core::num::NonZeroUsize>) -> usize {
     // With one thread, none beside the caller: no SME2 thread either.
     let sme2 = threads > 1 && cfg!(target_arch = "aarch64") && crate::has_sme2();
     let pool = Pool { callers: AtomicUsize::new(0), threads, sme2, park: crate::park::Park::new(Pool::workers_of(threads), crate::park::FANOUT) };
+    #[cfg(unix)]
     if threads > 1 {
         // Before any thread starts: a child forked from here on has none
         // of them, and its multithreaded calls stop at `pool` (FORKED).
@@ -1023,7 +1024,7 @@ pub(crate) fn initialize(requested: Option<core::num::NonZeroUsize>) -> usize {
     threads
 }
 
-#[cfg(all(test, not(shuttle), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(test, not(shuttle)))]
 pub(crate) use self::places::test::TempDir;
 
 /// The workers' places. On a machine with more than one last-level cache
@@ -1755,6 +1756,7 @@ pub(crate) mod places {
         /// The CPUs a test has the pool read in place of the machine's
         /// (set before the test's first pool call: each test is a process
         /// of its own under nextest).
+        #[cfg(target_os = "linux")]
         pub(crate) static PRETENDED: OnceLock<Vec<Cpu>> = OnceLock::new();
 
         /// A memory node a test has `Node::current()` return in place of
@@ -1938,15 +1940,14 @@ pub(crate) mod places {
             assert!(online_nodes(Ok("garbage\n".into())).is_none());
         }
 
-        /// Private 0o700 temporary directory with exclusive file creation and
-        /// RAII cleanup, shared across crate test modules.
-        #[cfg(any(target_os = "linux", all(target_os = "macos", not(shuttle))))]
+        /// Private temporary directory (0o700 on Unix) with exclusive file
+        /// creation and RAII cleanup, shared across crate test modules.
+        #[cfg(any(target_os = "linux", not(shuttle)))]
         pub(crate) struct TempDir(std::path::PathBuf);
 
-        #[cfg(any(target_os = "linux", all(target_os = "macos", not(shuttle))))]
+        #[cfg(any(target_os = "linux", not(shuttle)))]
         impl TempDir {
             pub(crate) fn new(tag: &str) -> Self {
-                use std::os::unix::fs::DirBuilderExt;
                 static NEXT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
                 let base = std::env::temp_dir();
                 let base = if base.is_absolute() { base } else { std::env::current_dir().unwrap().join(base) };
@@ -1954,7 +1955,14 @@ pub(crate) mod places {
                 for _ in 0..1024 {
                     let id = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                     let path = base.join(format!("blake3-servil-{tag}-{pid}-{id}"));
-                    match std::fs::DirBuilder::new().mode(0o700).create(&path) {
+                    #[cfg(unix)]
+                    let created = {
+                        use std::os::unix::fs::DirBuilderExt;
+                        std::fs::DirBuilder::new().mode(0o700).create(&path)
+                    };
+                    #[cfg(not(unix))]
+                    let created = std::fs::DirBuilder::new().create(&path);
+                    match created {
                         Ok(()) => return Self(path),
                         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                         Err(e) => panic!("TempDir::new failed for {}: {e}", path.display()),
@@ -1963,6 +1971,7 @@ pub(crate) mod places {
                 panic!("TempDir::new exhausted unique directory attempts for {tag}");
             }
 
+            #[allow(dead_code)]
             pub(crate) fn path(&self) -> &std::path::Path {
                 &self.0
             }
@@ -1975,7 +1984,7 @@ pub(crate) mod places {
             }
         }
 
-        #[cfg(any(target_os = "linux", all(target_os = "macos", not(shuttle))))]
+        #[cfg(any(target_os = "linux", not(shuttle)))]
         impl Drop for TempDir {
             fn drop(&mut self) {
                 let _ = std::fs::remove_dir_all(&self.0);
@@ -3015,6 +3024,7 @@ static POOL: OnceLock<Pool> = OnceLock::new();
 /// handler, `pthread_atfork`'s child): the child has none of them.
 static FORKED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+#[cfg(unix)]
 extern "C" fn mark_forked() {
     FORKED.store(true, Ordering::Relaxed);
 }
@@ -5095,7 +5105,8 @@ mod test {
         // Read at run time, not embedded (include_str!): an embedded copy put
         // lanes.rs's text in the test binary, so every mutant of the file
         // changed it, and code_hash.py found none of them same code (#219).
-        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lanes.rs")).expect("lanes.rs, beside the crate's manifest");
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lanes.rs")).expect("lanes.rs, beside the crate's manifest").replace("\r\n", "\n");
         let (code, _tests) = source.split_once("#[cfg(test)]\nmod test {").expect("the tests' module");
         assert_eq!(code.matches("Instant::now()").count(), 1, "one read of the real clock, in now()");
         assert_eq!(code.matches(".elapsed()").count(), 0, "no elapsed: a wait subtracts now() from its start");
@@ -5109,7 +5120,8 @@ mod test {
     /// refused before the pool is published, the fork handler, is.
     #[test]
     fn every_pool_thread_starts_through_started() {
-        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lanes.rs")).expect("lanes.rs, beside the crate's manifest");
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lanes.rs")).expect("lanes.rs, beside the crate's manifest").replace("\r\n", "\n");
         let (code, _tests) = source.split_once("#[cfg(test)]\nmod test {").expect("the tests' module");
         assert_eq!(code.matches(".spawn(").count(), 3, "the SME2 thread, worker 1, and the workers that worker 1 starts");
         assert_eq!(code.matches("started(std::thread::Builder::new()").count(), 3, "each spawn's result goes to `started`");

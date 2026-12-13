@@ -21,7 +21,7 @@ const _: () = {
     assert!(core::mem::offset_of!(Params8, lens) == 320);
     assert!(core::mem::offset_of!(Params8, flags) == 352);
 };
-unsafe extern "C" {
+unsafe extern "sysv64" {
     fn blake3_servil_output16(inputs: *const Input<'_>, out: *mut u8);
     fn blake3_servil_output8(params: *const Params8, out: *mut u8);
 }

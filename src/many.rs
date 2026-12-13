@@ -1305,7 +1305,7 @@ mod test {
 
             // 4. 1024 B (16 blocks) via `hash_many_on`: routes through `sse41::hash_blocks_x86` -> `hash_many_rounded` (Zen 5 wide 32 on 19/31).
             let m1k = messages(CHUNK_LEN, 31);
-            let wide = is_512 && cfg!(target_os = "linux") && crate::platform::wide_avx512();
+            let wide = is_512 && crate::platform::wide_avx512();
             for count in [9usize, 15, 19, 31] {
                 let mut out = vec![[0u8; OUT_LEN]; count];
                 let got = calls(&mut || hash_many_on(&m1k[..count * CHUNK_LEN], CHUNK_LEN, CHUNK_LEN, crate::IV, 0, &mut out, platform));
@@ -1472,8 +1472,12 @@ mod test {
     #[cfg(target_arch = "x86_64")]
     fn test_hash_many_stack_backed_64kib_worker() {
         crate::initialize();
+        // On Windows, CreateThread counts guard pages and OS thread-init frames
+        // (~16 KiB) inside the requested stack reservation, while this test's
+        // local `[Block; 768]` input buffer already takes 48 KiB.
+        let stack_bytes = if cfg!(target_os = "windows") { 96 * 1024 } else { 64 * 1024 };
         let h = std::thread::Builder::new()
-            .stack_size(64 * 1024)
+            .stack_size(stack_bytes)
             .spawn(|| {
                 let mut blocks = [crate::block::Block::ZERO; 768];
                 for (i, b) in crate::block::Block::bytes_mut(&mut blocks).iter_mut().enumerate() {

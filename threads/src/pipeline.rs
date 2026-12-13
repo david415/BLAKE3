@@ -4724,6 +4724,7 @@ mod test {
     }
 
     #[test]
+    #[cfg(unix)]
     fn active_loan_drop_and_active_pipeline_drop_abort_the_process() {
         use std::os::unix::process::ExitStatusExt as _;
         const ENV: &str = "BLAKE3_PIPELINE_ABORT_CASE";
@@ -5007,6 +5008,31 @@ mod test {
             let _ = reader.read_to_string(&mut msg);
             assert!(msg.contains("Lent guard was dropped before its message finished"), "socketpair stop missing reason: {msg:?}");
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn active_loan_drop_aborts_on_windows() {
+        const ENV: &str = "BLAKE3_PIPELINE_WIN_ABORT_CASE";
+        if std::env::var_os(ENV).is_some() {
+            let mut p = Pipeline::<u32>::new(Mode::Plain, Limits { messages: 1, rooms: 0 });
+            let m = block_on(p.message(1, None));
+            let data = [1u8; 8];
+            let guard = unsafe { p.lent(m, &data) };
+            core::mem::forget(p);
+            drop(guard);
+            std::process::exit(0);
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "pipeline::test::active_loan_drop_aborts_on_windows", "--nocapture"])
+            .env(ENV, "lent")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .expect("spawn child");
+        assert_eq!(out.status.code(), Some(0xC000_0409u32 as i32), "expected Windows fail-fast exit code: {:?}", out.status);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("Lent guard was dropped before its message finished"), "missing reason on stderr: {stderr:?}");
     }
 
     /// A stop says why where a person reads it: on a terminal, via the shared

@@ -4,6 +4,8 @@
 //! counts what each call asks for on its calling thread, and on the
 //! library's worker threads where the call uses them.
 
+#![cfg(unix)]
+
 #[path = "../../tools/require_nextest.rs"]
 mod require_nextest;
 

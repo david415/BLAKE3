@@ -133,7 +133,7 @@ fn call(platform: Platform, prefix: &[[u8; BLOCK_LEN]], key: &CVWords, last: &[u
 }
 
 pub(crate) mod ffi {
-    unsafe extern "C" {
+    unsafe extern "sysv64" {
         pub fn blake3_servil_sse41_chunk_root(input: *const u8, key: *const u32, last: *const u8, packed: u64, out: *mut u8);
         pub fn blake3_servil_avx512_chunk_root(input: *const u8, key: *const u32, last: *const u8, packed: u64, out: *mut u8);
     }

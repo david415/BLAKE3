@@ -397,6 +397,44 @@ pub(crate) fn fail_stop_bytes(bytes: &[u8]) -> ! {
     }
 }
 
+#[cfg(target_os = "windows")]
+#[cold]
+pub(crate) fn fail_stop_bytes(bytes: &[u8]) -> ! {
+    use core::ffi::c_void;
+    const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
+    const INVALID_HANDLE_VALUE: *mut c_void = (-1isize) as *mut c_void;
+    // STATUS_STACK_BUFFER_OVERRUN: standard Windows uncatchable fail-fast code.
+    const EXIT_FAIL_FAST: u32 = 0xC000_0409;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(n_std_handle: u32) -> *mut c_void;
+        fn WriteFile(h_file: *mut c_void, lp_buffer: *const c_void, n_bytes: u32, lp_written: *mut u32, lp_overlapped: *mut c_void) -> i32;
+        fn GetCurrentProcess() -> *mut c_void;
+        fn TerminateProcess(h_process: *mut c_void, u_exit_code: u32) -> i32;
+    }
+    let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+    let mut written: u32 = 0;
+    // Sound: `bytes` is a valid readable slice of at least `len` bytes, `written`
+    // is live writable stack storage, and `TerminateProcess` terminates this process.
+    unsafe {
+        let h = GetStdHandle(STD_ERROR_HANDLE);
+        if !h.is_null() && h != INVALID_HANDLE_VALUE {
+            let _ = WriteFile(h, bytes.as_ptr().cast(), len, &raw mut written, core::ptr::null_mut());
+        }
+        let _ = TerminateProcess(GetCurrentProcess(), EXIT_FAIL_FAST);
+    }
+    #[cfg(target_arch = "x86_64")]
+    // Sound: fallback architectural trap loop if TerminateProcess ever returned.
+    unsafe {
+        core::arch::asm!("2:", "ud2", "jmp 2b", options(noreturn, nomem, nostack));
+    }
+    #[cfg(target_arch = "aarch64")]
+    // Sound: fallback architectural trap loop if TerminateProcess ever returned.
+    unsafe {
+        core::arch::asm!("2:", "brk #1", "b 2b", options(noreturn, nomem, nostack));
+    }
+}
+
 #[cfg(target_os = "none")]
 #[cold]
 pub(crate) fn fail_stop_bytes(_bytes: &[u8]) -> ! {
@@ -507,14 +545,20 @@ fn ensure_slow() {
     unsafe extern "C" {
         fn usleep(usec: u32) -> core::ffi::c_int;
     }
+    #[cfg(target_os = "windows")]
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn Sleep(dw_milliseconds: u32);
+    }
 
     // Pure `no_std` once-barrier: allocates nothing, runs `run()` exactly once
     // on the winning caller (publishing the verified platform before storing
     // state `2`), and holds any concurrent callers until verification completes.
-    // On hosted Unix, contending waiters sleep briefly in the kernel (`usleep`)
-    // so a higher-priority `SCHED_FIFO` waiter cannot starve the initializer on
-    // a single CPU. On bare metal (`target_os = "none"`), callers must invoke
-    // `initialize()` before enabling preemptive scheduling of other hashing tasks.
+    // On hosted OSes, contending waiters yield in the kernel (`usleep` on Unix,
+    // `Sleep(0)` on Windows) so a higher-priority waiter cannot starve the
+    // initializer on a single CPU. On bare metal (`target_os = "none"`), callers
+    // must invoke `initialize()` before enabling preemptive scheduling of other
+    // hashing tasks.
     loop {
         match INIT_STATE.compare_exchange(0, 1, Acquire, Acquire) {
             Ok(_) => {
@@ -532,7 +576,13 @@ fn ensure_slow() {
                 unsafe {
                     let _ = usleep(50);
                 }
-                #[cfg(not(unix))]
+                #[cfg(target_os = "windows")]
+                // Sound: Win32 `Sleep(0)` yields the calling thread's time slice
+                // with no pointer or lifetime preconditions.
+                unsafe {
+                    Sleep(0);
+                }
+                #[cfg(not(any(unix, target_os = "windows")))]
                 core::hint::spin_loop();
             }
         }
@@ -567,6 +617,7 @@ mod test {
             }
         }};
     }
+    #[cfg(unix)]
     pub(super) use under_emulator;
 
     /// The startup run checks only the minimal six-case table and exercises
@@ -1033,5 +1084,30 @@ mod stops {
             .join()
             .expect("startup self-test must not overflow a 128 KiB thread stack");
         assert!(checked >= CASES.len(), "self-test ran fewer than CASES.len() checks");
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod windows_stops {
+    use super::*;
+
+    #[test]
+    fn test_windows_fail_stop_writes_stderr_and_terminates_nonzero() {
+        const CHILD: &str = "BLAKE3_WIN_STOP_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            PLANTED_WRONG_CASE.store(0, core::sync::atomic::Ordering::Relaxed);
+            run();
+            std::process::exit(0);
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "self_test::windows_stops::test_windows_fail_stop_writes_stderr_and_terminates_nonzero", "--nocapture", "--test-threads", "1"])
+            .env(CHILD, "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .expect("spawn child");
+        assert_eq!(out.status.code(), Some(0xC000_0409u32 as i32), "expected Windows fail-fast exit code: {:?}", out.status);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("blake3-servil startup self-test failed"), "missing diagnostic on stderr: {stderr:?}");
     }
 }

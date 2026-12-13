@@ -8,9 +8,12 @@
 //! runner thread and the process is genuinely single-threaded at `fork()`
 //! (verified on Linux via `/proc/self/status`).
 
+#[cfg(unix)]
 use blake3_servil::throughput::{self, Block};
+#[cfg(unix)]
 use blake3_servil::{Mode, convenience};
 
+#[cfg(unix)]
 fn run_test() {
     blake3_servil::initialize_multithreaded(core::num::NonZeroUsize::new(1));
     // Under QEMU user-mode emulation (`BLAKE3_EMULATED=1`), QEMU maintains its
@@ -58,6 +61,10 @@ fn run_test() {
     assert_eq!(throughput::hash_multithreaded(Mode::Plain, &blocks, bytes.len()), want, "the parent, after the fork");
 }
 
+#[cfg(not(unix))]
+fn main() {}
+
+#[cfg(unix)]
 fn main() {
     // Minimal libtest protocol so `cargo-nextest` discovers and runs this
     // single-threaded (`harness = false`) test cleanly without running the

@@ -31,6 +31,88 @@ fn test_every_assembly_symbol_carries_the_crate_prefix() {
     assert!(files >= 8, "the assembly files in {}: {files}", dir.display());
 }
 
+/// Every x86-64 assembly kernel runs on Windows x86-64 via `extern "sysv64"`,
+/// so two Windows ABI invariants must hold permanently across all x86-64 `.S`
+/// files and their FFI declarations:
+/// 1. Zero SysV red-zone accesses (Windows has no red zone below `rsp`).
+/// 2. Every stack-frame allocation (`sub rsp, IMM`) stays strictly under one
+///    4096-byte page so kernels never skip Windows' `__chkstk` guard page.
+/// 3. Every x86-64 assembly FFI module binds via `extern "sysv64"`, never
+///    `extern "C"` (which uses Win64 registers on Windows).
+#[test]
+fn test_x86_assembly_and_ffi_meet_win64_abi_invariants() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let c_dir = root.join("c");
+    let mut x86_files = 0usize;
+    for entry in std::fs::read_dir(&c_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("S") {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if name.contains("aarch64") || name.contains("riscv") || name.contains("thumb") {
+            continue;
+        }
+        x86_files += 1;
+        for (idx, raw) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
+            let line = raw.split("//").next().unwrap_or("").split('#').next().unwrap_or("").trim();
+            // Reject red-zone accesses like `[rsp - 8]` or `-8(%rsp)`.
+            assert!(
+                !line.contains("[rsp -") && !line.contains("[rsp-") && !line.contains("-(%rsp)"),
+                "{}:{}: SysV red-zone access breaks Windows ABI: {raw}",
+                name,
+                idx + 1
+            );
+            if let Some(pos) = line.find("(%rsp)") {
+                let prefix = line[..pos].trim_end();
+                assert!(
+                    !prefix.ends_with(|c: char| c.is_ascii_hexdigit())
+                        || !prefix.trim_end_matches(|c: char| c.is_ascii_hexdigit() || c == 'x' || c == 'X').ends_with('-'),
+                    "{}:{}: negative (%rsp) red-zone access breaks Windows ABI: {raw}",
+                    name,
+                    idx + 1,
+                );
+            }
+            // Reject single stack probe >= 4096 bytes (`sub rsp, IMM`).
+            if let Some(rest) = line.strip_prefix("sub ").or_else(|| line.strip_prefix("subq ")) {
+                let rest = rest.trim();
+                if let Some(imm_str) = rest.strip_prefix("rsp,").or_else(|| rest.strip_prefix("rsp ,")) {
+                    let imm_tok = imm_str.trim().split_whitespace().next().unwrap_or("");
+                    let bytes = if let Some(hex) = imm_tok.strip_prefix("0x").or_else(|| imm_tok.strip_prefix("0X")) {
+                        u64::from_str_radix(hex, 16).ok()
+                    } else {
+                        imm_tok.parse::<u64>().ok()
+                    };
+                    if let Some(n) = bytes {
+                        assert!(n < 4096, "{}:{}: stack allocation {n} >= 4096 requires Windows __chkstk: {raw}", name, idx + 1);
+                    }
+                }
+            }
+        }
+    }
+    assert!(x86_files >= 9, "expected >= 9 x86-64 assembly files in {}, found {x86_files}", c_dir.display());
+
+    // Every x86-64 assembly FFI file must use `extern "sysv64"`, never `extern "C"`.
+    for rel in [
+        "src/ffi_sse41.rs",
+        "src/ffi_avx2.rs",
+        "src/ffi_avx512.rs",
+        "src/ffi_avx512_32.rs",
+        "src/ffi_chunk_root.rs",
+        "src/ffi_output.rs",
+        "src/ffi_partial.rs",
+        "src/pair.rs",
+    ] {
+        let txt = std::fs::read_to_string(root.join(rel)).unwrap();
+        assert!(txt.contains("extern \"sysv64\""), "{rel} must declare x86-64 kernels with extern \"sysv64\"");
+        assert!(!txt.contains("extern \"C\""), "{rel} must not use extern \"C\" for x86-64 SysV kernels");
+    }
+    let packed = std::fs::read_to_string(root.join("src/ffi_packed.rs")).unwrap();
+    let ffi_x86_block = packed.split("mod ffi_x86 {").nth(1).expect("mod ffi_x86").split("mod ffi_sme2 {").next().unwrap();
+    assert!(ffi_x86_block.contains("extern \"sysv64\""), "src/ffi_packed.rs mod ffi_x86 must use extern \"sysv64\"");
+    assert!(!ffi_x86_block.contains("extern \"C\""), "src/ffi_packed.rs mod ffi_x86 must not use extern \"C\"");
+}
+
 /// The kernels servil shares a name with official BLAKE3 1.8.7, with
 /// official linked into this binary (a dev-dependency): each of servil's
 /// bindings reaches an entry of its own, and both crates hash alike.
@@ -194,7 +276,7 @@ fn test_whole_chunks_round_up_to_the_lanes() {
         // parent blocks: on 4.
         assert_eq!(ran(11 * CHUNK_LEN), (true, 16 | 8 | 4), "11 whole chunks on AVX-512: 16 lanes, their 5 parents on 8, the 3 above on 4");
         assert_eq!(ran(16 * CHUNK_LEN), (false, 0), "16 whole chunks: 16 lanes already; 8 parents on 8");
-        let wide = cfg!(target_os = "linux") && crate::platform::wide_avx512();
+        let wide = crate::platform::wide_avx512();
         // 19 chunks: on 32 lanes where that kernel runs, else 16 as they
         // are and 3 on 4. Either way their 19 chaining values make 9 parent
         // blocks and one left over, 9 parents on 16; those 10 values make 5
@@ -396,7 +478,7 @@ fn test_the_paths_chosen_exactly() {
         assert_eq!(crate::rounded_lanes(Platform::AVX512, 16), None);
         // 17 to 31: 32 lanes where the 32-input kernel runs, else the
         // groups of 16 and the rest (hash_many_rounded's split).
-        let wide = cfg!(target_os = "linux") && crate::platform::wide_avx512();
+        let wide = crate::platform::wide_avx512();
         assert_eq!(crate::rounded_lanes(Platform::AVX512, 19), if wide { Some(32) } else { None });
     }
     // Counts past the widest kernel split: the whole groups of its width

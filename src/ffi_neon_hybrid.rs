@@ -614,7 +614,7 @@ pub fn apple_cores() -> bool {
     {
         true
     }
-    #[cfg(target_os = "none")]
+    #[cfg(any(target_os = "none", target_os = "windows"))]
     {
         false
     }
@@ -675,7 +675,7 @@ fn midr_implementer() -> Option<u8> {
 /// compile-time `target_feature = "sha3"` setting (safe default: `false`).
 #[inline]
 pub fn sha3_detected() -> bool {
-    #[cfg(target_os = "none")]
+    #[cfg(any(target_os = "none", target_os = "windows"))]
     {
         cfg!(target_feature = "sha3")
     }

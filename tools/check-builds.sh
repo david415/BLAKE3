@@ -34,7 +34,7 @@ _cleanup_lock() {
 }
 trap _cleanup_lock EXIT
 cp tools/release/Cargo.lock Cargo.lock
-rustup target add x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-unknown-none aarch64-unknown-none 2>/dev/null
+rustup target add x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-pc-windows-gnu aarch64-pc-windows-msvc x86_64-unknown-none aarch64-unknown-none 2>/dev/null
 rustup component add llvm-tools 2>/dev/null || true
 step() { echo "== $*"; "$@"; }
 # The version names this commit truly (tools/gen-ver.py: a release's on
@@ -70,21 +70,20 @@ step python3 tools/check-waker-order.py
 step cargo clippy -q --locked --workspace --no-deps -- -D warnings
 RUSTFLAGS="-D warnings" step cargo check -q --locked --workspace --tests --examples --target x86_64-unknown-linux-gnu
 # A build for any other target stops in build.rs, naming official BLAKE3
-# (#160, #180): Windows, WebAssembly for the rest, x86-64 Linux with
+# (#160, #180): 32-bit Windows, macOS x86-64, WebAssembly, x86-64 Linux with
 # pointers of 32 bits (x32), and freestanding x86-64 Linux without std
 # (x86_64-unknown-linux-none). The build script runs even where the
-# target's standard library is absent; the Linux builds above are the
-# control.
-for target in x86_64-pc-windows-msvc wasm32-unknown-unknown x86_64-unknown-linux-gnux32 x86_64-unknown-linux-none; do
+# target's standard library is absent; the builds below are the control.
+for target in i686-pc-windows-msvc x86_64-apple-darwin wasm32-unknown-unknown x86_64-unknown-linux-gnux32 x86_64-unknown-linux-none; do
 	step sh -c "cargo check -q --locked --keep-going --target $target 2>&1 | grep -q 'for $target, use official BLAKE3'"
 done
 # Assembly is built directly by rustc via core::arch::global_asm! (#487),
 # so building both shipped library crates standalone (core on Linux x86-64,
-# macOS AArch64, and bare-metal x86_64-unknown-none / aarch64-unknown-none;
-# threads on Linux x86-64 and macOS AArch64) requires no external C compiler.
-# Bare-metal `.rlib`s are also checked with `nm -u` to ensure zero libc/std/alloc
-# symbol references (#595).
-step sh -c 'no_cc="$CARGO_TARGET_DIR/no-cc"; rm -rf "$no_cc"; llvm_nm="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk "/^host:/{print \$2}")/bin/llvm-nm"; [ -x "$llvm_nm" ] || llvm_nm=$(command -v llvm-nm || command -v nm); run_no_cc() { env CC_FORCE_DISABLE=1 CC=/nonexistent/cc TARGET_CC=/nonexistent/cc HOST_CC=/nonexistent/cc CC_x86_64_unknown_linux_gnu=/nonexistent/cc CC_aarch64_apple_darwin=/nonexistent/cc CC_x86_64_unknown_none=/nonexistent/cc CC_aarch64_unknown_none=/nonexistent/cc "CC_x86_64-unknown-linux-gnu=/nonexistent/cc" "CC_aarch64-apple-darwin=/nonexistent/cc" "CC_x86_64-unknown-none=/nonexistent/cc" "CC_aarch64-unknown-none=/nonexistent/cc" CARGO_TARGET_DIR="$no_cc" "$@"; }; for target in x86_64-unknown-linux-gnu aarch64-apple-darwin; do RUSTFLAGS="-D warnings" run_no_cc cargo build -q --locked --release --lib --target "$target" && RUSTFLAGS="-D warnings" run_no_cc cargo build -q --locked --release --manifest-path threads/Cargo.toml --lib --target "$target" || exit 1; done; for target in x86_64-unknown-none aarch64-unknown-none; do rlib=$(RUSTFLAGS="-D warnings" run_no_cc cargo build -q --locked --release --lib --target "$target" --message-format=json | python3 -c "import json,sys; print([f for line in sys.stdin if (m:=json.loads(line)).get(\"reason\")==\"compiler-artifact\" and m.get(\"target\",{}).get(\"name\")==\"blake3_servil_core\" for f in m.get(\"filenames\",[]) if f.endswith(\".rlib\")][-1])") || exit 1; [ -f "$rlib" ] || { echo "missing $rlib" >&2; exit 1; }; syms=$("$llvm_nm" -u "$rlib" 2>/dev/null | awk "\$1 == \"U\" {print \$2}" | sort -u); [ -n "$syms" ] || { echo "llvm-nm -u returned no symbols for $rlib" >&2; exit 1; }; bad=$(printf "%s\n" "$syms" | grep -Ev "^(_ZN|_R|blake3_servil_|anon\.|memcpy|memmove|memset|memcmp|bcmp|__rust_probestack)" || true); [ -z "$bad" ] || { echo "unexpected undefined bare-metal symbols for $target: $bad" >&2; exit 1; }; done; rm -rf "$no_cc"'
+# macOS AArch64, Windows x86-64 MSVC/GNU, Windows AArch64 MSVC, and bare-metal
+# x86_64-unknown-none / aarch64-unknown-none; threads on the OS-backed targets)
+# requires no external C compiler. Bare-metal `.rlib`s are also checked with
+# `nm -u` to ensure zero libc/std/alloc symbol references (#595).
+step sh -c 'no_cc="$CARGO_TARGET_DIR/no-cc"; rm -rf "$no_cc"; llvm_nm="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk "/^host:/{print \$2}")/bin/llvm-nm"; [ -x "$llvm_nm" ] || llvm_nm=$(command -v llvm-nm || command -v nm); run_no_cc() { env CC_FORCE_DISABLE=1 CC=/nonexistent/cc TARGET_CC=/nonexistent/cc HOST_CC=/nonexistent/cc CC_x86_64_unknown_linux_gnu=/nonexistent/cc CC_aarch64_apple_darwin=/nonexistent/cc CC_x86_64_pc_windows_msvc=/nonexistent/cc CC_x86_64_pc_windows_gnu=/nonexistent/cc CC_aarch64_pc_windows_msvc=/nonexistent/cc CC_x86_64_unknown_none=/nonexistent/cc CC_aarch64_unknown_none=/nonexistent/cc "CC_x86_64-unknown-linux-gnu=/nonexistent/cc" "CC_aarch64-apple-darwin=/nonexistent/cc" "CC_x86_64-pc-windows-msvc=/nonexistent/cc" "CC_x86_64-pc-windows-gnu=/nonexistent/cc" "CC_aarch64-pc-windows-msvc=/nonexistent/cc" "CC_x86_64-unknown-none=/nonexistent/cc" "CC_aarch64-unknown-none=/nonexistent/cc" CARGO_TARGET_DIR="$no_cc" "$@"; }; for target in x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-pc-windows-gnu aarch64-pc-windows-msvc; do RUSTFLAGS="-D warnings" run_no_cc cargo build -q --locked --release --lib --target "$target" && RUSTFLAGS="-D warnings" run_no_cc cargo build -q --locked --release --manifest-path threads/Cargo.toml --lib --target "$target" || exit 1; done; for target in x86_64-unknown-none aarch64-unknown-none; do rlib=$(RUSTFLAGS="-D warnings" run_no_cc cargo build -q --locked --release --lib --target "$target" --message-format=json | python3 -c "import json,sys; print([f for line in sys.stdin if (m:=json.loads(line)).get(\"reason\")==\"compiler-artifact\" and m.get(\"target\",{}).get(\"name\")==\"blake3_servil_core\" for f in m.get(\"filenames\",[]) if f.endswith(\".rlib\")][-1])") || exit 1; [ -f "$rlib" ] || { echo "missing $rlib" >&2; exit 1; }; syms=$("$llvm_nm" -u "$rlib" 2>/dev/null | awk "\$1 == \"U\" {print \$2}" | sort -u); [ -n "$syms" ] || { echo "llvm-nm -u returned no symbols for $rlib" >&2; exit 1; }; bad=$(printf "%s\n" "$syms" | grep -Ev "^(_ZN|_R|blake3_servil_|anon\.|memcpy|memmove|memset|memcmp|bcmp|__rust_probestack)" || true); [ -z "$bad" ] || { echo "unexpected undefined bare-metal symbols for $target: $bad" >&2; exit 1; }; done; rm -rf "$no_cc"'
 # Every generated kernel file matches its generator's output (checked in parallel,
 # and fail-closed against any unregistered tools/gen_*.py).
 step python3 -c '

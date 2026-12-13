@@ -850,7 +850,7 @@ fn thread_scratch_ptr() -> Option<*mut u8> {
     {
         tls_scratch::get_or_init()
     }
-    #[cfg(target_os = "none")]
+    #[cfg(any(target_os = "none", target_os = "windows"))]
     {
         None
     }

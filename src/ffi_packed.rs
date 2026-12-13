@@ -154,7 +154,7 @@ const X86_PACKED_OVERLAP_MIN: usize = 2;
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
-fn avx512_packed_tweak_x32_kernel(len: usize) -> unsafe extern "C" fn(*const u8, u64, *const u32, u32, *mut u8, *const u64) {
+fn avx512_packed_tweak_x32_kernel(len: usize) -> unsafe extern "sysv64" fn(*const u8, u64, *const u32, u32, *mut u8, *const u64) {
     match len {
         16 => ffi_x86::blake3_servil_avx512_packed_tweak16_x32,
         32 => ffi_x86::blake3_servil_avx512_packed_tweak32_x32,
@@ -165,7 +165,7 @@ fn avx512_packed_tweak_x32_kernel(len: usize) -> unsafe extern "C" fn(*const u8,
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
-fn avx512_packed_tweak_kernel(len: usize) -> unsafe extern "C" fn(*const u8, u64, *const u32, u32, *mut u8, *const u64) {
+fn avx512_packed_tweak_kernel(len: usize) -> unsafe extern "sysv64" fn(*const u8, u64, *const u32, u32, *mut u8, *const u64) {
     match len {
         16 => ffi_x86::blake3_servil_avx512_packed_tweak16,
         32 => ffi_x86::blake3_servil_avx512_packed_tweak32,
@@ -176,7 +176,7 @@ fn avx512_packed_tweak_kernel(len: usize) -> unsafe extern "C" fn(*const u8, u64
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
-fn avx2_packed_tweak_p9_kernel(len: usize) -> unsafe extern "C" fn(*const u8, u64, *const u32, u32, *mut u8, *const u64) {
+fn avx2_packed_tweak_p9_kernel(len: usize) -> unsafe extern "sysv64" fn(*const u8, u64, *const u32, u32, *mut u8, *const u64) {
     match len {
         16 => ffi_x86::blake3_servil_avx2_packed_tweak16_p9,
         32 => ffi_x86::blake3_servil_avx2_packed_tweak32_p9,
@@ -187,7 +187,7 @@ fn avx2_packed_tweak_p9_kernel(len: usize) -> unsafe extern "C" fn(*const u8, u6
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
-fn avx2_packed_tweak_kernel(len: usize) -> unsafe extern "C" fn(*const u8, u64, *const u32, u32, *mut u8, *const u64) {
+fn avx2_packed_tweak_kernel(len: usize) -> unsafe extern "sysv64" fn(*const u8, u64, *const u32, u32, *mut u8, *const u64) {
     match len {
         16 => ffi_x86::blake3_servil_avx2_packed_tweak16,
         32 => ffi_x86::blake3_servil_avx2_packed_tweak32,
@@ -199,7 +199,7 @@ fn avx2_packed_tweak_kernel(len: usize) -> unsafe extern "C" fn(*const u8, u64, 
 #[cfg(target_arch = "x86_64")]
 #[inline(never)]
 fn x86_packed_tweak_tail<const N: usize, const OUT: usize, const W: usize>(
-    kernel: unsafe extern "C" fn(*const u8, u64, *const u32, u32, *mut u8, *const u64),
+    kernel: unsafe extern "sysv64" fn(*const u8, u64, *const u32, u32, *mut u8, *const u64),
     input: &[u8],
     counters: &[u64],
     key: &CVWords,
@@ -244,7 +244,7 @@ fn x86_packed_tweak_tail<const N: usize, const OUT: usize, const W: usize>(
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
-fn avx512_packed_x32_kernel(len: usize) -> unsafe extern "C" fn(*const u8, u64, *const u32, u32, *mut u8) {
+fn avx512_packed_x32_kernel(len: usize) -> unsafe extern "sysv64" fn(*const u8, u64, *const u32, u32, *mut u8) {
     match len {
         16 => ffi_x86::blake3_servil_avx512_packed16_x32,
         32 => ffi_x86::blake3_servil_avx512_packed32_x32,
@@ -255,7 +255,7 @@ fn avx512_packed_x32_kernel(len: usize) -> unsafe extern "C" fn(*const u8, u64, 
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
-fn avx512_packed_kernel(len: usize) -> unsafe extern "C" fn(*const u8, u64, *const u32, u32, *mut u8) {
+fn avx512_packed_kernel(len: usize) -> unsafe extern "sysv64" fn(*const u8, u64, *const u32, u32, *mut u8) {
     match len {
         16 => ffi_x86::blake3_servil_avx512_packed16,
         32 => ffi_x86::blake3_servil_avx512_packed32,
@@ -266,7 +266,7 @@ fn avx512_packed_kernel(len: usize) -> unsafe extern "C" fn(*const u8, u64, *con
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
-fn avx2_packed_kernel(len: usize) -> unsafe extern "C" fn(*const u8, u64, *const u32, u32, *mut u8) {
+fn avx2_packed_kernel(len: usize) -> unsafe extern "sysv64" fn(*const u8, u64, *const u32, u32, *mut u8) {
     match len {
         16 => ffi_x86::blake3_servil_avx2_packed16,
         32 => ffi_x86::blake3_servil_avx2_packed32,
@@ -277,7 +277,7 @@ fn avx2_packed_kernel(len: usize) -> unsafe extern "C" fn(*const u8, u64, *const
 #[cfg(target_arch = "x86_64")]
 #[inline(never)]
 fn x86_packed_tail<const N: usize, const W: usize>(
-    kernel: unsafe extern "C" fn(*const u8, u64, *const u32, u32, *mut u8),
+    kernel: unsafe extern "sysv64" fn(*const u8, u64, *const u32, u32, *mut u8),
     input: &[u8],
     key: &CVWords,
     root_flags: u32,
@@ -1381,7 +1381,7 @@ fn compress_range16_on<const OUT: usize>(input: &[u8], start_counter: u64, key: 
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
 fn x86_tweak_chain16_strided_tail<const W: usize>(
-    kernel: unsafe extern "C" fn(*const u8, u64, *const u32, u64, *mut u8, u64),
+    kernel: unsafe extern "sysv64" fn(*const u8, u64, *const u32, u64, *mut u8, u64),
     init: &[[u8; 16]],
     start_counter: u64,
     key: &CVWords,
@@ -1951,19 +1951,17 @@ pub(crate) fn compress_many_32_seq_on<const OUT: usize>(
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+type Chain16Fn = unsafe extern "sysv64" fn(*const u8, u64, *const u32, u64, *mut u8, *const u64);
+#[cfg(target_arch = "aarch64")]
+type Chain16Fn = unsafe extern "C" fn(*const u8, u64, *const u32, u64, *mut u8, *const u64);
+
 // The same one-group ABI on x86 and NEON. Keep NEON scratch out of the
 // common frame, and let x86 specialize the call for each kernel width.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[cfg_attr(target_arch = "x86_64", inline(always))]
 #[cfg_attr(target_arch = "aarch64", inline(never))]
-fn chain16_tail<const W: usize>(
-    kernel: unsafe extern "C" fn(*const u8, u64, *const u32, u64, *mut u8, *const u64),
-    init: &[[u8; 16]],
-    counters: &[u64],
-    key: &CVWords,
-    flags_and_steps: u64,
-    out: &mut [[u8; 16]],
-) {
+fn chain16_tail<const W: usize>(kernel: Chain16Fn, init: &[[u8; 16]], counters: &[u64], key: &CVWords, flags_and_steps: u64, out: &mut [[u8; 16]]) {
     let rem = out.len();
     assert!(rem > 0 && rem < W, "chain tail count must be in 1..{W}");
     use core::mem::MaybeUninit;
@@ -2007,9 +2005,9 @@ pub(crate) fn compress_chains_16_on(init: &[[u8; 16]], base_counters: &[u64], st
 
     #[cfg(target_arch = "x86_64")]
     {
-        let k512_x32: unsafe extern "C" fn(*const u8, u64, *const u32, u64, *mut u8, *const u64) = ffi_x86::blake3_servil_avx512_tweak_chain16_x32;
-        let k512: unsafe extern "C" fn(*const u8, u64, *const u32, u64, *mut u8, *const u64) = ffi_x86::blake3_servil_avx512_tweak_chain16;
-        let kavx2: unsafe extern "C" fn(*const u8, u64, *const u32, u64, *mut u8, *const u64) = ffi_x86::blake3_servil_avx2_tweak_chain16;
+        let k512_x32: Chain16Fn = ffi_x86::blake3_servil_avx512_tweak_chain16_x32;
+        let k512: Chain16Fn = ffi_x86::blake3_servil_avx512_tweak_chain16;
+        let kavx2: Chain16Fn = ffi_x86::blake3_servil_avx2_tweak_chain16;
         if matches!(platform, Platform::AVX512 { .. }) {
             let wide_zmm = crate::platform::wide_avx512();
             let g32 = (out.len() - done) / 32;
@@ -2209,7 +2207,7 @@ pub(crate) fn entries_avx512() -> [(&'static str, *const ()); 6] {
 
 #[cfg(target_arch = "x86_64")]
 mod ffi_x86 {
-    unsafe extern "C" {
+    unsafe extern "sysv64" {
         pub fn blake3_servil_avx512_packed16_x32(input: *const u8, groups: u64, key: *const u32, flags: u32, out: *mut u8);
         pub fn blake3_servil_avx512_packed32_x32(input: *const u8, groups: u64, key: *const u32, flags: u32, out: *mut u8);
         pub fn blake3_servil_avx512_packed64_x32(input: *const u8, groups: u64, key: *const u32, flags: u32, out: *mut u8);

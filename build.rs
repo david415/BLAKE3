@@ -45,10 +45,11 @@ fn defined_label(trimmed: &str) -> Option<&str> {
 }
 
 /// Validate and strip only the exact approved C-preprocessor lines in `c/*.S`,
-/// namespace every private label per file (Mach-O `L...` on macOS, ELF `.L...`
-/// on Linux) so fat-LTO and Mach-O relocations never collide, emit `endbr64`
+/// namespace every private label per file (Mach-O `L...` on macOS, ELF/COFF
+/// `.L...` on Linux/Windows) so fat-LTO and Mach-O relocations never collide,
+/// rewrite ELF section/metadata directives for COFF on Windows, emit `endbr64`
 /// for `_CET_ENDBR` entry pads, and `.purgem` every `.macro` at file end (#487).
-fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, tag: &str) -> String {
+fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, is_windows: bool, tag: &str) -> String {
     #[derive(Clone, Copy)]
     enum Cond {
         Keep,
@@ -96,12 +97,23 @@ fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, tag: &str) -> String
         if trimmed == ".intel_syntax noprefix" || trimmed.starts_with(".section .note.GNU-stack") {
             continue;
         }
+        if is_windows && (trimmed.starts_with(".type ") || trimmed.starts_with(".size ") || trimmed.starts_with(".hidden ") || trimmed.starts_with(".cfi_")) {
+            continue;
+        }
         if trimmed == "_CET_ENDBR" {
             filtered.push("        endbr64".to_owned());
             continue;
         }
-        if !is_apple && (trimmed == ".text" || trimmed == ".section .text") {
+        if is_windows && trimmed == ".section .rodata" {
+            filtered.push(".section .rdata,\"dr\"".to_owned());
+            continue;
+        }
+        if !is_apple && !is_windows && (trimmed == ".text" || trimmed == ".section .text") {
             filtered.push(".section .text.blake3_servil_asm,\"ax\",%progbits".to_owned());
+            continue;
+        }
+        if is_windows && trimmed == ".section .text" {
+            filtered.push(".text".to_owned());
             continue;
         }
 
@@ -208,10 +220,10 @@ fn preprocess_asm(src_rel: &str, src: &str, is_apple: bool, tag: &str) -> String
     out
 }
 
-fn stage_asm(out_dir: &PathBuf, src_rel: &str, out_name: &str, is_apple: bool, tag: &str) {
+fn stage_asm(out_dir: &PathBuf, src_rel: &str, out_name: &str, is_apple: bool, is_windows: bool, tag: &str) {
     println!("cargo::rerun-if-changed={src_rel}");
     let src = fs::read_to_string(src_rel).unwrap_or_else(|e| panic!("failed to read {src_rel}: {e}"));
-    let processed = preprocess_asm(src_rel, &src, is_apple, tag);
+    let processed = preprocess_asm(src_rel, &src, is_apple, is_windows, tag);
     fs::write(out_dir.join(out_name), processed).unwrap_or_else(|e| panic!("failed to write {out_name}: {e}"));
 }
 
@@ -272,6 +284,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let target_env = var("CARGO_CFG_TARGET_ENV");
     let target_abi = var("CARGO_CFG_TARGET_ABI");
     let supported_linux_env = matches!(target_env.as_str(), "gnu" | "musl") && target_abi.is_empty();
+    let supported_windows_env = matches!(target_env.as_str(), "msvc" | "gnu") && target_abi.is_empty();
     let supported_bare_metal = os == "none" && target_env.is_empty() && target_abi.is_empty();
     // Tier 2 Arm Cortex-M (#616): Armv8-M Mainline & Armv8.1-M (32-bit
     // little-endian bare-metal only; unlisted 32-bit targets like x32,
@@ -283,8 +296,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         && ((ptr_width == "64"
             && !target.starts_with("arm64e-")
             && match arch.as_str() {
-                "x86_64" => (os == "linux" && supported_linux_env) || supported_bare_metal,
-                "aarch64" => (os == "linux" && supported_linux_env) || (os == "macos" && target_abi.is_empty()) || supported_bare_metal,
+                "x86_64" => (os == "linux" && supported_linux_env) || (os == "windows" && supported_windows_env) || supported_bare_metal,
+                "aarch64" => {
+                    (os == "linux" && supported_linux_env)
+                        || (os == "macos" && target_abi.is_empty())
+                        || (os == "windows" && supported_windows_env)
+                        || supported_bare_metal
+                }
                 // Tier 2 (Proved & Emulated-Tested, Best-Effort Speed, #598):
                 // same proof/test/audit bar as Tier 1, no native timing gate.
                 "riscv64" => (os == "linux" && supported_linux_env) || supported_bare_metal,
@@ -293,15 +311,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || (ptr_width == "32" && supported_cortex_m));
     assert!(
         supported,
-        "blake3-servil-core runs on 64-bit little-endian x86-64 (Linux GNU/musl and bare-metal), AArch64 (Linux GNU/musl, macOS, and bare-metal), RISC-V (Tier 2: Linux GNU/musl and bare-metal), and Arm Cortex-M (Tier 2: thumbv8m.main-none-eabi/eabihf); for {target}, use official BLAKE3 (https://github.com/BLAKE3-team/BLAKE3)",
+        "blake3-servil-core runs on 64-bit little-endian x86-64 (Linux GNU/musl, Windows MSVC/GNU [Tier 2], and bare-metal), AArch64 (Linux GNU/musl, macOS, Windows MSVC/GNU [Tier 2], and bare-metal), RISC-V (Tier 2: Linux GNU/musl and bare-metal), and Arm Cortex-M (Tier 2: thumbv8m.main-none-eabi/eabihf); for {target}, use official BLAKE3 (https://github.com/BLAKE3-team/BLAKE3)",
     );
 
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
     let is_apple = os == "macos";
+    let is_windows = os == "windows";
     let mut asm_includes = String::new();
     let mut emit_asm = |src: &str, tag: &str| {
         let out_name = format!("blake3_{tag}.s");
-        stage_asm(&out_dir, src, &out_name, is_apple, tag);
+        stage_asm(&out_dir, src, &out_name, is_apple, is_windows, tag);
         asm_includes.push_str(&format!("core::arch::global_asm!(include_str!(concat!(env!(\"OUT_DIR\"), \"/{out_name}\")), options(raw));\n"));
     };
 

@@ -3,7 +3,7 @@
 //! The ABI matches the AArch64 kernel family; see the generator's contract.
 use crate::{BLOCK_LEN, CVWords, IncrementCounter, OUT_LEN};
 
-unsafe extern "C" {
+unsafe extern "sysv64" {
     fn blake3_servil_avx512_k32(inputs: *const *const u8, blocks: u64, key: *const u32, counter: u64, packed_flags: u64, out: *mut u8);
     fn blake3_servil_avx512_p32(inputs: *const *const u8, blocks: u64, key: *const u32, counter: u64, packed_flags: u64, out: *mut u8);
     fn blake3_servil_avx512_p16(inputs: *const *const u8, blocks: u64, key: *const u32, counter: u64, packed_flags: u64, out: *mut u8);
@@ -26,7 +26,7 @@ pub(crate) unsafe fn hash32<const N: usize>(
     }
     assert_eq!(inputs.len(), 32);
     assert!(out.len() >= 32 * OUT_LEN);
-    type Kernel = unsafe extern "C" fn(*const *const u8, u64, *const u32, u64, u64, *mut u8);
+    type Kernel = unsafe extern "sysv64" fn(*const *const u8, u64, *const u32, u64, u64, *mut u8);
     let kernel: Kernel = if increment.yes() { blake3_servil_avx512_k32 } else { blake3_servil_avx512_p32 };
     let packed = flags as u64 | (start as u64) << 8 | (end as u64) << 16 | (BLOCK_LEN as u64) << 24;
     crate::ran_kernel_width(kernel as *const (), 32);
