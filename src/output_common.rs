@@ -13,6 +13,14 @@ pub(crate) struct Input<'a> {
     pub(crate) cv: &'a [u32; 8],
     pub(crate) len: u8,
     pub(crate) flags: u8,
+    pub(crate) _pad: [u8; 6],
+}
+
+impl<'a> Input<'a> {
+    #[inline(always)]
+    pub(crate) const fn new(block: &'a [u8; BLOCK_LEN], cv: &'a [u32; 8], len: u8, flags: u8) -> Self {
+        Self { block, cv, len, flags, _pad: [0; 6] }
+    }
 }
 
 const _: () = {
@@ -21,6 +29,7 @@ const _: () = {
     assert!(core::mem::offset_of!(Input<'static>, cv) == 8);
     assert!(core::mem::offset_of!(Input<'static>, len) == 16);
     assert!(core::mem::offset_of!(Input<'static>, flags) == 17);
+    assert!(core::mem::offset_of!(Input<'static>, _pad) == 18);
 };
 
 /// A whole message whose root is one compression away: still in its first
@@ -38,16 +47,12 @@ pub(crate) fn input(hasher: &Hasher) -> Option<Input<'_>> {
     let staged = hasher.staged_len();
     if staged == 0 {
         let (block, cv, len, flags) = c.output_parts();
-        return Some(Input { block, cv, len, flags: flags + ROOT });
+        return Some(Input::new(block, cv, len, flags + ROOT));
     }
     const WHOLE_ROOT_FLAGS: u8 = CHUNK_START + CHUNK_END + ROOT;
     // Staged bytes behind a chunk state that holds none: the whole message.
-    (staged <= BLOCK_LEN && c.count() == 0).then(|| Input {
-        block: hasher.stage_first_block(),
-        cv: c.cv(),
-        len: u8::try_from(staged).expect("staged length <= 64"),
-        flags: hasher.domain().flags() + WHOLE_ROOT_FLAGS,
-    })
+    (staged <= BLOCK_LEN && c.count() == 0)
+        .then(|| Input::new(hasher.stage_first_block(), c.cv(), u8::try_from(staged).expect("staged length <= 64"), hasher.domain().flags() + WHOLE_ROOT_FLAGS))
 }
 
 #[cfg(test)]
@@ -72,8 +77,21 @@ pub(crate) fn self_test_shape(mut hash: impl FnMut(&[Input<'_>; 16], &mut [[u8; 
     });
     let blocks: [[u8; 64]; 16] =
         core::array::from_fn(|i| core::array::from_fn(|j| if j < lens[i] as usize { crate::low_byte((i * 37 + j * 17) ^ 0x5a) } else { 0 }));
-    let inputs = core::array::from_fn(|i| Input { block: &blocks[i], cv: &cvs[i], len: lens[i], flags: flags[i] + if (i / 4) % 2 == 0 { ROOT } else { 0 } });
+    let inputs = core::array::from_fn(|i| Input::new(&blocks[i], &cvs[i], lens[i], flags[i] + if (i / 4) % 2 == 0 { ROOT } else { 0 }));
     let mut out = [[0u8; OUT_LEN]; 16];
     hash(&inputs, &mut out);
     crate::self_test::fold(out.as_flattened())
+}
+
+#[cfg(test)]
+mod pad_tests {
+    use super::*;
+
+    #[test]
+    fn input_descriptor_initializes_trailing_padding_bytes_to_zero() {
+        let block = [0xAAu8; BLOCK_LEN];
+        let cv = [0x1122_3344u32; 8];
+        let inp = Input::new(&block, &cv, 64, ROOT);
+        assert_eq!(inp._pad, [0u8; 6]);
+    }
 }

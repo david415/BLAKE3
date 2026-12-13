@@ -73,7 +73,7 @@ pub unsafe fn xof_many(cv: &CVWords, block: &[u8; BLOCK_LEN], block_len: u8, mut
 }
 
 pub mod ffi {
-    unsafe extern "C" {
+    unsafe extern "sysv64" {
         pub fn blake3_servil_hash_many_avx2(
             inputs: *const *const u8,
             num_inputs: usize,

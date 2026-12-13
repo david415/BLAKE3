@@ -30,7 +30,7 @@ pub struct Params<const W: usize> {
     snap: [[u32; W]; 8],
 }
 
-unsafe extern "C" {
+unsafe extern "sysv64" {
     fn blake3_servil_partial_sse41(params: *mut Params<4>);
     fn blake3_servil_partial_avx2(params: *mut Params<8>);
     fn blake3_servil_partial_avx512_4(params: *mut Params<4>);
@@ -185,7 +185,7 @@ pub(crate) fn try_hash_chunks_with_partial(
 /// Record and invoke the same partial-chunk assembly kernel pointer so
 /// `ran_kernel` cannot drift from the symbol actually executed.
 #[inline(always)]
-unsafe fn invoke_partial<const W: usize>(kernel: unsafe extern "C" fn(*mut Params<W>), p: &mut Params<W>) {
+unsafe fn invoke_partial<const W: usize>(kernel: unsafe extern "sysv64" fn(*mut Params<W>), p: &mut Params<W>) {
     crate::ran_kernel(kernel as *const ());
     // Sound: caller guarantees CPU support for `kernel` and initialized `p`.
     unsafe { kernel(p) };

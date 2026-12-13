@@ -256,6 +256,50 @@ class TestReleasePublish(unittest.TestCase):
             with self.assertRaises(ValueError):
                 release_publish.verify_staged_git_checkout(no_git, head)
 
+    def test_dry_run_flag_and_mutual_exclusion(self) -> None:
+        # --dry-run is documented and accepted as explicit default alongside --self-test
+        self.assertEqual(release_publish.main(["--dry-run", "--self-test"]), 0)
+        # Planted fault: --dry-run and --execute together must be refused
+        with self.assertRaises(SystemExit) as ctx:
+            release_publish.main(["--dry-run", "--execute", "--self-test"])
+        self.assertNotEqual(ctx.exception.code, 0)
+
+    def test_assemble_release_notes_lead_hygiene_and_pin(self) -> None:
+        section = "# blake3-servil 0.19.0+" + ("a" * 40) + "\n\n## Added\n\n- Faster reader path.\n"
+        url = "https://github.com/servil-software-factory/BLAKE3/releases/tag/v0.19.0%2Bblake3-" + ("f" * 64)
+        plain, plain_sha = release_publish.assemble_release_notes(section, url)
+        self.assertEqual(plain, f"{section}\nDigest-bound tag: {url}\n")
+        self.assertEqual(plain_sha, hashlib.sha256(plain.encode("utf-8")).hexdigest())
+
+        with tempfile.TemporaryDirectory() as td:
+            lead = Path(td) / "lead.md"
+            lead.write_text("Reviewed release-day summary.\n", encoding="utf-8")
+            body, sha = release_publish.assemble_release_notes(section, url, notes_lead=lead)
+            self.assertTrue(body.startswith("Reviewed release-day summary.\n\n# blake3-servil 0.19.0+"))
+            self.assertTrue(body.endswith(f"\nDigest-bound tag: {url}\n"))
+            # Exact SHA-256 pin succeeds
+            self.assertEqual(
+                release_publish.assemble_release_notes(section, url, notes_lead=lead, expected_sha256=sha),
+                (body, sha),
+            )
+            # Planted fault 1: altered lead breaks SHA-256 pin
+            lead.write_text("Reviewed release-day summary.\nUnreviewed edit.\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                release_publish.assemble_release_notes(section, url, notes_lead=lead, expected_sha256=sha)
+            # Planted fault 2: malformed pin rejected
+            with self.assertRaises(ValueError):
+                release_publish.assemble_release_notes(section, url, notes_lead=lead, expected_sha256="not-hex")
+            # Planted fault 3: forbidden terminology in lead rejected
+            lead.write_text("A trusted release.\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                release_publish.assemble_release_notes(section, url, notes_lead=lead)
+            # Planted fault 4: empty or missing lead rejected
+            lead.write_text("   \n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                release_publish.assemble_release_notes(section, url, notes_lead=lead)
+            with self.assertRaises(ValueError):
+                release_publish.assemble_release_notes(section, url, notes_lead=Path(td) / "missing.md")
+
     def test_self_test_entrypoint(self) -> None:
         self.assertEqual(release_publish.run_self_test(), 0)
 

@@ -1,11 +1,14 @@
 """The crate's version: a release's, the code after it, and the check.
 
-    python3 tools/gen-ver.py X.Y.Z    # a release, from a clean tree
-    python3 tools/gen-ver.py --dev    # the code after a release: X.Y.Z+dev
-    python3 tools/gen-ver.py --check  # the version names this commit truly
+    python3 tools/gen-ver.py X.Y.Z                  # a release, from a clean tree (digest-bound +blake3- tag)
+    python3 tools/gen-ver.py X.Y.Z --allow-sha1-tag # legacy fallback only where git-bolt is unavailable
+    python3 tools/gen-ver.py --dev                  # the code after a release: X.Y.Z+dev
+    python3 tools/gen-ver.py --check                # the version names this commit truly
 
 One commit, on top of whatever HEAD is, setting the crate's version to
-X.Y.Z+<HEAD's hash>, and the tag vX.Y.Z+<hash> on it. A stamp is whole or
+X.Y.Z+<HEAD's hash>, and the git-bolt digest-bound annotated tag
+vX.Y.Z+blake3-<64-hex> on it (falling back to vX.Y.Z+<hash> only when
+--allow-sha1-tag is passed explicitly). A stamp is whole or
 not at all: where it stops, its own files go back as they were and its
 commit is taken back, and no other file or commit is touched. (Run it in a
 checkout nothing else writes to for those seconds; a process killed
@@ -217,9 +220,16 @@ def taken_back(stamp, parent, snapshot=None, notes=True):
 
 
 def drop_tag_if_at(tag, stamp):
-    """Atomically remove `tag` only if it points to `stamp` (cleaning up a
-    tag created right before an interrupt or error, #465)."""
-    subprocess.run(["git", "update-ref", "-d", f"refs/tags/{tag}", stamp], capture_output=True, text=True)
+    """Atomically remove `tag` (lightweight or annotated) only if its peeled
+    commit is `stamp` (cleaning up a tag created right before an interrupt or
+    error, #465)."""
+    ref = f"refs/tags/{tag}"
+    peeled = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], capture_output=True, text=True)
+    if peeled.returncode != 0 or peeled.stdout.strip() != stamp:
+        return
+    raw = subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref], capture_output=True, text=True)
+    if raw.returncode == 0 and raw.stdout.strip():
+        subprocess.run(["git", "update-ref", "-d", ref, raw.stdout.strip()], capture_output=True, text=True)
 
 
 def set_version(full, notes=True):
@@ -272,9 +282,14 @@ if sys.argv[1:] == ["--dev"]:
     stamped(full, f"Version {full}: the code after {release}", notes=False)
     print(full)
     sys.exit(0)
-if len(sys.argv) != 2 or not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", sys.argv[1]):
-    sys.exit("usage: python3 tools/gen-ver.py X.Y.Z | --dev | --check")
-version = sys.argv[1]
+allow_sha1_tag = False
+args = sys.argv[1:]
+if len(args) == 2 and args[1] == "--allow-sha1-tag":
+    allow_sha1_tag = True
+    args = [args[0]]
+if len(args) != 1 or not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", args[0]):
+    sys.exit("usage: python3 tools/gen-ver.py X.Y.Z [--allow-sha1-tag] | --dev | --check")
+version = args[0]
 if any(int(part) > (1 << 64) - 1 for part in version.split(".")):
     sys.exit(f"{version}: each SemVer numeric component must fit in u64 (0..={(1 << 64) - 1})")
 if git("status", "--porcelain"):
@@ -304,18 +319,26 @@ parent, stamp, snapshot = stamped(full, f"Version {full}")
 # names this one: its parent with the version written in, and nothing
 # else. A stamp can write more than that where a tool it runs rewrites a
 # whole file (such as Cargo updating a lockfile), and
-# the release check then refused a tag that already stood. The tag names
-# the commit that was read, whatever the branch's last commit is by then.
+# the release check then refused a tag that already stood. By SSF policy,
+# release tags always carry the commit's canonical git-bolt BLAKE3 hash
+# (vX.Y.Z+blake3-<64-hex>) unless --allow-sha1-tag is explicitly passed.
+tag = None
 try:
-    release_artifacts.Release(f"v{full}", repo=os.getcwd(), commit=stamp)
-    git("tag", f"v{full}", stamp)
+    if allow_sha1_tag:
+        tag = f"v{full}"
+    else:
+        bolt_id = release_artifacts.bolt_commit_id(os.getcwd(), stamp)
+        tag = f"v{version}+blake3-{bolt_id}"
+    release_artifacts.Release(tag, repo=os.getcwd(), commit=stamp)
+    git("tag", "-a", tag, stamp, "-m", f"Release {full}")
 except BaseException as refused:
     reason = refused.stderr.strip() if isinstance(refused, subprocess.CalledProcessError) else refused
-    drop_tag_if_at(f"v{full}", stamp)
+    if tag is not None:
+        drop_tag_if_at(tag, stamp)
     if taken_back(stamp, parent, snapshot):
         sys.exit(f"the stamp is undone: no tag is made, and its files are as they were. {reason}")
     sys.exit(f"no tag is made, and the stamp's commit {stamp} is left where it is: the branch has moved on since. {reason}")
-print(f"v{full}")
+print(tag)
 # The dependency line for the release notes: the release commit by its full
 # hash, which Cargo fetches exactly, and the full version.
 for crate in ("blake3-servil-core", "blake3-servil"):

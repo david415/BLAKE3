@@ -137,7 +137,18 @@ class CountsControls(unittest.TestCase):
         rose = counts.check_counts(clean, c)
         self.assertTrue(any(r.startswith("undocumented_debug_asserts:") for r in rose), rose)
         self.assertTrue(any(r.startswith("silent_narrowings:") for r in rose), rose)
-        self.assertTrue(any(r.startswith("debug_asserts:") for r in rose), rose)
+        # Documented `// Debug-only:` debug_assert! is reported for visibility
+        # without tripping an arbitrary raw count ceiling.
+        doc_src = (
+            'fn g(x: usize) {\n'
+            '    // Debug-only: caller asserted in release.\n'
+            '    debug_assert_eq!(x, 0);\n'
+            '}\n'
+        )
+        c_doc = counts.measure_files({"src/g.rs": doc_src})
+        self.assertEqual(c_doc["debug_asserts"], 1)
+        self.assertEqual(c_doc["undocumented_debug_asserts"], 0)
+        self.assertEqual(counts.check_counts(clean, c_doc), [])
 
     def test_ignores_cfg_test_items_and_mods_but_checks_cfg_not_test(self):
         src = (

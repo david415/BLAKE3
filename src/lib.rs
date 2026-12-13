@@ -231,8 +231,9 @@ pub mod throughput;
 mod platform;
 
 // Platform-specific implementations of the compression function, gated on
-// `target_arch` (build.rs restricts supported targets to x86-64 Linux and
-// AArch64 Linux/macOS).
+// `target_arch` (build.rs restricts supported targets to Tier 1 x86-64 Linux,
+// AArch64 Linux/macOS, and bare-metal, plus Tier 2 Windows x86-64/AArch64,
+// RISC-V 64-bit, and Arm Cortex-M).
 #[cfg(target_arch = "x86_64")]
 #[path = "ffi_avx2.rs"]
 mod avx2;
@@ -992,10 +993,10 @@ pub(crate) fn hash_one_block_root(input: &[u8], key: &CVWords, flags: u8) -> Has
         }
     };
     let mut out = [0u8; OUT_LEN];
-    // Sound: `blocks == 1`, so `c1` selects `last` before loading and reads
+    // Sound: `blocks == 1`, so `c1u` selects `last` before loading and reads
     // only the 64-byte `last` block and `key`, writing 32 bytes to `out`.
     unsafe {
-        neon_hybrid::hash_chunk(
+        neon_hybrid::hash_chunk_unrolled(
             last.as_ptr(),
             1,
             last,
@@ -1647,23 +1648,23 @@ impl OutputReader {
 
     // This helper function handles both the case where the output buffer is
     // shorter than one block, and the case where our position_within_block is
-    // non-zero.
-    fn fill_one_block(&mut self, buf: &mut &mut [u8]) {
+    // non-zero. Returns the remaining unfilled suffix of `buf`.
+    fn fill_one_block<'a>(&mut self, buf: &'a mut [u8]) -> &'a mut [u8] {
         if !self.cache_valid {
             self.cached_block = self.inner.root_output_block();
             self.cache_valid = true;
         }
         let output_bytes = &self.cached_block[self.position_within_block as usize..];
         let take = cmp::min(buf.len(), output_bytes.len());
-        buf[..take].copy_from_slice(&output_bytes[..take]);
+        let (head, tail) = buf.split_at_mut(take);
+        head.copy_from_slice(&output_bytes[..take]);
         self.position_within_block += u8::try_from(take).expect("take <= BLOCK_LEN");
         if usize::from(self.position_within_block) == BLOCK_LEN {
             self.inner.counter += 1;
             self.position_within_block = 0;
             self.cache_valid = false;
         }
-        // Advance the dest buffer. mem::take() is a borrowck workaround.
-        *buf = &mut core::mem::take(buf)[take..];
+        tail
     }
 
     /// Fill a buffer with output bytes and advance the position of the
@@ -1691,7 +1692,7 @@ impl OutputReader {
 
         // If we're partway through a block, try to get to a block boundary.
         if self.position_within_block != 0 {
-            self.fill_one_block(&mut buf);
+            buf = self.fill_one_block(buf);
             if buf.is_empty() {
                 return;
             }
@@ -1705,23 +1706,23 @@ impl OutputReader {
         // Debug-only: structural postcondition of the partial-block branch above
         // (either we filled to boundary or `buf` became empty, so `full_blocks == 0`).
         debug_assert!(full_blocks == 0 || self.position_within_block == 0);
+        let (full, rest) = buf.split_at_mut(full_blocks_len);
         self.inner.platform.xof_many(
             &self.inner.input_chaining_value,
             &self.inner.block,
             self.inner.block_len,
             self.inner.counter,
             self.inner.flags | ROOT,
-            &mut buf[..full_blocks_len],
+            full,
         );
         self.inner.counter += full_blocks as u64;
-        buf = &mut buf[full_blocks_len..];
 
-        if !buf.is_empty() {
-            // Debug-only: `buf` is the remainder after dividing by `BLOCK_LEN`.
-            debug_assert!(buf.len() < BLOCK_LEN);
-            self.fill_one_block(&mut buf);
+        if !rest.is_empty() {
+            // Debug-only: `rest` is the remainder after dividing by `BLOCK_LEN`.
+            debug_assert!(rest.len() < BLOCK_LEN);
+            let tail = self.fill_one_block(rest);
             // Debug-only: `fill_one_block` consumes all `< BLOCK_LEN` bytes of a fresh block.
-            debug_assert!(buf.is_empty());
+            debug_assert!(tail.is_empty());
         }
     }
 

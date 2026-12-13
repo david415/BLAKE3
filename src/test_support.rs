@@ -133,6 +133,7 @@ pub(crate) mod guard {
     }
 
     impl Guarded {
+        #[cfg(unix)]
         pub(crate) fn new(len: usize, at_end: bool) -> Self {
             let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).expect("positive page size");
             assert!(page > 0, "positive page size");
@@ -144,6 +145,34 @@ pub(crate) mod guard {
             unsafe {
                 assert_eq!(libc::mprotect(base as *mut _, page, libc::PROT_NONE), 0);
                 assert_eq!(libc::mprotect(base.add(page + body) as *mut _, page, libc::PROT_NONE), 0);
+            }
+            let start = if at_end { page + body - len } else { page };
+            Guarded { base, total, start, len }
+        }
+
+        #[cfg(target_os = "windows")]
+        pub(crate) fn new(len: usize, at_end: bool) -> Self {
+            use core::ffi::c_void;
+            const MEM_COMMIT_RESERVE: u32 = 0x3000;
+            const PAGE_NOACCESS: u32 = 0x01;
+            const PAGE_READWRITE: u32 = 0x04;
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn VirtualAlloc(addr: *mut c_void, size: usize, alloc_type: u32, protect: u32) -> *mut c_void;
+                fn VirtualProtect(addr: *mut c_void, size: usize, new_protect: u32, old_protect: *mut u32) -> i32;
+            }
+            let page = 4096usize;
+            let body = len.div_ceil(page).max(1).checked_mul(page).expect("guarded body size overflow");
+            let total = body.checked_add(page.checked_mul(2).expect("guard pages overflow")).expect("guarded mapping size overflow");
+            // Sound: anonymous private virtual reservation of `total` page-aligned bytes.
+            let base = unsafe { VirtualAlloc(core::ptr::null_mut(), total, MEM_COMMIT_RESERVE, PAGE_READWRITE) };
+            assert!(!base.is_null(), "VirtualAlloc");
+            let base = base.cast::<u8>();
+            let mut old: u32 = 0;
+            // Sound: `base` and `base.add(page + body)` are page-aligned guard pages inside `total`.
+            unsafe {
+                assert_ne!(VirtualProtect(base.cast(), page, PAGE_NOACCESS, &raw mut old), 0);
+                assert_ne!(VirtualProtect(base.add(page + body).cast(), page, PAGE_NOACCESS, &raw mut old), 0);
             }
             let start = if at_end { page + body - len } else { page };
             Guarded { base, total, start, len }
@@ -167,8 +196,24 @@ pub(crate) mod guard {
         /// Freeze the guarded body as `PROT_READ` and consume the writable
         /// owner so no mutable slice can ever be obtained from read-only pages.
         pub(crate) fn read_only(self) -> ReadOnlyGuarded {
-            let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).expect("positive page size");
-            assert_eq!(unsafe { libc::mprotect(self.base.add(page).cast(), self.total - 2 * page, libc::PROT_READ) }, 0);
+            #[cfg(unix)]
+            {
+                let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).expect("positive page size");
+                assert_eq!(unsafe { libc::mprotect(self.base.add(page).cast(), self.total - 2 * page, libc::PROT_READ) }, 0);
+            }
+            #[cfg(target_os = "windows")]
+            {
+                use core::ffi::c_void;
+                const PAGE_READONLY: u32 = 0x02;
+                #[link(name = "kernel32")]
+                unsafe extern "system" {
+                    fn VirtualProtect(addr: *mut c_void, size: usize, new_protect: u32, old_protect: *mut u32) -> i32;
+                }
+                let page = 4096usize;
+                let mut old: u32 = 0;
+                // Sound: freezes the mapped body `[page..total - page)` to read-only.
+                assert_ne!(unsafe { VirtualProtect(self.base.add(page).cast(), self.total - 2 * page, PAGE_READONLY, &raw mut old) }, 0);
+            }
             ReadOnlyGuarded(self)
         }
     }
@@ -192,7 +237,23 @@ pub(crate) mod guard {
 
     impl Drop for Guarded {
         fn drop(&mut self) {
-            unsafe { libc::munmap(self.base as *mut _, self.total) };
+            #[cfg(unix)]
+            unsafe {
+                libc::munmap(self.base as *mut _, self.total);
+            }
+            #[cfg(target_os = "windows")]
+            {
+                use core::ffi::c_void;
+                const MEM_RELEASE: u32 = 0x8000;
+                #[link(name = "kernel32")]
+                unsafe extern "system" {
+                    fn VirtualFree(addr: *mut c_void, size: usize, free_type: u32) -> i32;
+                }
+                // Sound: `self.base` was returned by `VirtualAlloc` with `MEM_RESERVE`.
+                unsafe {
+                    let _ = VirtualFree(self.base.cast(), 0, MEM_RELEASE);
+                }
+            }
         }
     }
 

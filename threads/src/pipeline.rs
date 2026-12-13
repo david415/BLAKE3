@@ -886,7 +886,7 @@ impl PipeStorage {
             ActionArg::Multi { slot, piece, custom, .. } => {
                 let slot = slot as usize;
                 // Sound: `*st` stays live until `tasks_left.fetch_sub(AcqRel)` below.
-                let (tasks_left_ptr, is_batch) = unsafe { &*st }.run_multi_piece(slot, piece as usize, custom, use_sme2);
+                let tasks_left_ptr = unsafe { &*st }.run_multi_piece(slot, piece as usize, custom, use_sme2);
                 // `&*st` borrow has ended; non-last pieces touch nothing in `*st`
                 // during or after this decrement.
                 // Sound: `tasks_left_ptr` points to `tasks_left[slot]` inside `*st`,
@@ -894,7 +894,7 @@ impl PipeStorage {
                 if unsafe { (*tasks_left_ptr).fetch_sub(1, Ordering::AcqRel) } == 1 {
                     // Sound: returning 1 means this worker is the last piece of
                     // `slot`, so `*st` remains live until `slot_done.swap(SeqCst)` below.
-                    let (waker, done_ptr, loan_mark) = unsafe { &*st }.finish_multi_slot(slot, is_batch, custom);
+                    let (waker, done_ptr, loan_mark) = unsafe { &*st }.finish_multi_slot(slot, custom);
                     if let Some((loan_completed, epoch)) = loan_mark {
                         loan_completed.store(epoch, Ordering::Release);
                     }
@@ -980,7 +980,7 @@ impl PipeStorage {
         (&self.slot.get().waker, core::ptr::addr_of!(pnode.done.0))
     }
 
-    fn run_multi_piece(&self, slot: usize, piece_idx: usize, custom: bool, use_sme2: bool) -> (*const AtomicUsize, bool) {
+    fn run_multi_piece(&self, slot: usize, piece_idx: usize, custom: bool, use_sme2: bool) -> *const AtomicUsize {
         // Sound: the owner wrote the description before dispatching the slot's
         // tasks (batch, submit_multi_slice), and writes it again only after
         // `slot_done`.
@@ -1002,7 +1002,7 @@ impl PipeStorage {
                 // in `Pipeline::batches[slot]` until `slot_done`.
                 let part = unsafe { blake3_servil_core::__private::part_from_checked_slots(bytes, message_len, slot_len) };
                 tree.hash_many(&part, digests);
-                (core::ptr::addr_of!(self.tasks_left[slot].0), true)
+                core::ptr::addr_of!(self.tasks_left[slot].0)
             }
             MultiKind::Slice { total_len, piece_level: level, .. } => {
                 // Sound: the owner, or the Lent guard, keeps all the message's
@@ -1021,21 +1021,18 @@ impl PipeStorage {
                     // limits the count); form no borrow of other workers' slots.
                     unsafe { core::ptr::addr_of_mut!((*values).whole).cast::<Cv>().add(piece_idx).write(value) };
                 }
-                (core::ptr::addr_of!(self.tasks_left[slot].0), false)
+                core::ptr::addr_of!(self.tasks_left[slot].0)
             }
         }
     }
 
-    fn finish_multi_slot(&self, slot: usize, is_batch: bool, custom: bool) -> (&'static WakerSlot, *const AtomicBool, Option<(&'static AtomicU64, u64)>) {
+    fn finish_multi_slot(&self, slot: usize, custom: bool) -> (&'static WakerSlot, *const AtomicBool, Option<(&'static AtomicU64, u64)>) {
         let mut loan_mark = None;
-        if !is_batch {
-            // Sound: this is the slot's last task (`tasks_left` reached zero),
-            // so every piece's value is written and no one else reads or
-            // writes the slot's values or hash until `slot_done` below.
-            let desc = unsafe { *self.multi[slot].get() };
-            let MultiKind::Slice { total_len, loan_epoch, .. } = desc.kind else {
-                unreachable!("finish_multi_slot called with !is_batch on a batch descriptor");
-            };
+        // Sound: this is the slot's last task (`tasks_left` reached zero),
+        // so every piece's value is written and no one else reads or
+        // writes the slot's descriptor, values, or hash until `slot_done` below.
+        let desc = unsafe { *self.multi[slot].get() };
+        if let MultiKind::Slice { total_len, loan_epoch, .. } = desc.kind {
             // Sound: last task of `slot` holds exclusive mutable access to `cvs[slot]` until `slot_done` below.
             let values = unsafe { &mut *self.cvs[slot].get() };
             let last = values.last.take().expect("the last piece supplied its value");
@@ -2763,7 +2760,10 @@ impl<T, B, P, S: WaitKind<T, B, P>> Future for WaitFut<'_, T, B, P, S> {
         let this = &mut *self;
         match this.state.poll_kind(this.pipe, cx) {
             Poll::Ready(out) => {
-                this.registered = false;
+                if this.registered {
+                    this.pipe.pipe_slot.waker.clear();
+                    this.registered = false;
+                }
                 Poll::Ready(out)
             }
             Poll::Pending => {
@@ -4724,6 +4724,7 @@ mod test {
     }
 
     #[test]
+    #[cfg(unix)]
     fn active_loan_drop_and_active_pipeline_drop_abort_the_process() {
         use std::os::unix::process::ExitStatusExt as _;
         const ENV: &str = "BLAKE3_PIPELINE_ABORT_CASE";
@@ -5007,6 +5008,31 @@ mod test {
             let _ = reader.read_to_string(&mut msg);
             assert!(msg.contains("Lent guard was dropped before its message finished"), "socketpair stop missing reason: {msg:?}");
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn active_loan_drop_aborts_on_windows() {
+        const ENV: &str = "BLAKE3_PIPELINE_WIN_ABORT_CASE";
+        if std::env::var_os(ENV).is_some() {
+            let mut p = Pipeline::<u32>::new(Mode::Plain, Limits { messages: 1, rooms: 0 });
+            let m = block_on(p.message(1, None));
+            let data = [1u8; 8];
+            let guard = unsafe { p.lent(m, &data) };
+            core::mem::forget(p);
+            drop(guard);
+            std::process::exit(0);
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "pipeline::test::active_loan_drop_aborts_on_windows", "--nocapture"])
+            .env(ENV, "lent")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .expect("spawn child");
+        assert_eq!(out.status.code(), Some(0xC000_0409u32 as i32), "expected Windows fail-fast exit code: {:?}", out.status);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("Lent guard was dropped before its message finished"), "missing reason on stderr: {stderr:?}");
     }
 
     /// A stop says why where a person reads it: on a terminal, via the shared
@@ -6752,5 +6778,87 @@ mod test {
         };
         let Event::Hashed { tag: 5, hash, .. } = ev else { panic!("expected Hashed(5)") };
         assert_eq!(*hash.as_bytes(), *blake3::keyed_hash(&key, &data64).as_bytes());
+    }
+
+    #[test]
+    fn completed_wait_future_clears_registered_waker_before_ready() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::task::{Context, Poll, Wake, Waker};
+
+        struct CountingWaker(AtomicUsize);
+        impl Wake for CountingWaker {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+            fn wake_by_ref(self: &Arc<Self>) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let mut pipe = Pipeline::<u32>::new(Mode::Plain, Limits { messages: 1, rooms: 1 });
+        let first_room = block_on(pipe.room());
+
+        let counter = Arc::new(CountingWaker(AtomicUsize::new(0)));
+        let waker = Waker::from(Arc::clone(&counter));
+        let mut cx = Context::from_waker(&waker);
+
+        let second_room = {
+            let mut fut = std::pin::pin!(pipe.room());
+            assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Pending), "room future must pend while sole room is held");
+            drop(first_room);
+            assert_eq!(counter.0.load(Ordering::SeqCst), 1, "dropping held room wakes pending future once");
+            match fut.as_mut().poll(&mut cx) {
+                Poll::Ready(r) => r,
+                Poll::Pending => panic!("room future must be ready after held room was dropped"),
+            }
+        };
+
+        // Dropping the newly acquired room after the wait future completed must
+        // NOT spuriously wake the completed future's stale waker.
+        drop(second_room);
+        assert_eq!(counter.0.load(Ordering::SeqCst), 1, "completed WaitFut must not leave a stale waker registered");
+    }
+
+    #[test]
+    fn finish_multi_slot_dispatches_batch_and_slice_from_desc_kind() {
+        // Compile-time check that the redundant `is_batch` parameter is gone.
+        let _: fn(&PipeStorage, usize, usize, bool, bool) -> *const AtomicUsize = PipeStorage::run_multi_piece;
+        let _: fn(&PipeStorage, usize, bool) -> (&'static WakerSlot, *const AtomicBool, Option<(&'static AtomicU64, u64)>) = PipeStorage::finish_multi_slot;
+
+        let mut pipe = Pipeline::<u32, Vec<u8>>::new(Mode::Plain, Limits { messages: 2, rooms: 0 });
+        let slice_data: Vec<u8> = (0..512 * 1024).map(|i| (i * 31 + 7) as u8).collect();
+        let m_slice = block_on(pipe.message(1, None));
+        pipe.owned(m_slice, slice_data.clone());
+
+        let mut batch = OwnedBatch::new(64, 256);
+        for i in 0..256usize {
+            batch.message_mut(i).fill(i as u8);
+        }
+        let m_batch = block_on(pipe.message(2, None));
+        pipe.batch(m_batch, batch, vec![[0u8; OUT_LEN]; 256].into_boxed_slice());
+
+        let mut saw_slice = false;
+        let mut saw_batch = false;
+        while !(saw_slice && saw_batch) {
+            if let Some(ev) = pipe.next_event() {
+                match ev {
+                    Event::Hashed { tag: 1, hash, .. } => {
+                        assert_eq!(*hash.as_bytes(), *blake3::hash(&slice_data).as_bytes());
+                        saw_slice = true;
+                    }
+                    Event::Batch { tag: 2, digests, .. } => {
+                        assert_eq!(digests.len(), 256);
+                        for (i, d) in digests.iter().enumerate() {
+                            assert_eq!(d, blake3::hash(&[i as u8; 64]).as_bytes());
+                        }
+                        saw_batch = true;
+                    }
+                    _ => panic!("unexpected Pipeline event"),
+                }
+            } else {
+                block_on(pipe.ready());
+            }
+        }
     }
 }

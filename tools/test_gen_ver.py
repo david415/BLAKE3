@@ -4,9 +4,11 @@ Cargo resolves four tiny path packages and writes their real lockfile. The
 fixtures have no registry dependencies and never compile code.
 """
 from pathlib import Path
+import hashlib
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -46,29 +48,85 @@ class Versions(unittest.TestCase):
             f'\n[[package]]\nname = "blake3-servil-core"\nversion = "{DEV}"\ndependencies = [\n "blake3-servil-version",\n]\n'
             f'\n[[package]]\nname = "blake3-servil"\nversion = "{DEV}"\ndependencies = [\n "blake3-servil-core",\n]\n'
         )
+        support = tempfile.TemporaryDirectory(dir="/dev/shm" if Path("/dev/shm").is_dir() else None)
+        self.addCleanup(support.cleanup)
+        support_dir = Path(support.name)
+        # Install a self-contained deterministic git-bolt stub + post-commit
+        # hook outside self.root so fixture repos stay clean while exercising
+        # the real digest-bound +blake3-<64-hex> default path even on CI
+        # runners without git-bolt preinstalled.
+        self.bolt_bin = support_dir / "bin"
+        self.bolt_bin.mkdir()
+        self.stub_bolt = self.bolt_bin / "git-bolt"
+        self.stub_bolt.write_text(
+            f"#!{sys.executable}\n"
+            "import hashlib, subprocess, sys\n"
+            "args = sys.argv[1:]\n"
+            "cmd, rev = args[0], args[1]\n"
+            'sha = subprocess.check_output(["git", "rev-parse", "--verify", rev + "^{commit}"], text=True).strip()\n'
+            'raw = subprocess.check_output(["git", "cat-file", "-p", sha], text=True)\n'
+            'if "bolt-tree blake3 " not in raw.split("\\n\\n", 1)[0]:\n'
+            '    sys.stderr.write("error: unstamped commit\\n")\n'
+            "    sys.exit(1)\n"
+            'bid = hashlib.sha256(("bolt:" + sha).encode()).hexdigest()\n'
+            'if cmd == "id": print(bid); sys.exit(0)\n'
+            'if cmd in ("check", "verify"): print("OK", rev, bid); sys.exit(0)\n'
+            "sys.exit(2)\n"
+        )
+        self.stub_bolt.chmod(0o755)
+        hooks = support_dir / "hooks"
+        hooks.mkdir()
+        post_commit = hooks / "post-commit"
+        post_commit.write_text(
+            f"#!{sys.executable}\n"
+            "import hashlib, subprocess\n"
+            'sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()\n'
+            'raw = subprocess.check_output(["git", "cat-file", "-p", sha], text=True)\n'
+            'hdr, body = raw.split("\\n\\n", 1)\n'
+            'if "bolt-tree blake3 " in hdr: raise SystemExit(0)\n'
+            "lines = hdr.splitlines()\n"
+            'tree = next(l.split()[1] for l in lines if l.startswith("tree "))\n'
+            'parents = [l.split()[1] for l in lines if l.startswith("parent ")]\n'
+            'tb3 = hashlib.sha256(("tree:" + tree).encode()).hexdigest()\n'
+            'extra = [f"bolt-tree blake3 {tree} {tb3}"] + [f"bolt-parent blake3 " + hashlib.sha256(("p:" + p).encode()).hexdigest() for p in parents]\n'
+            'new_raw = "\\n".join(lines + extra) + "\\n\\n" + body\n'
+            'new_sha = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], input=new_raw, text=True, check=True, capture_output=True).stdout.strip()\n'
+            'ref = subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], text=True, capture_output=True).stdout.strip() or "HEAD"\n'
+            'subprocess.run(["git", "update-ref", ref, new_sha, sha], check=True)\n'
+        )
+        post_commit.chmod(0o755)
         self.git("init", "-q")
         self.git("config", "user.name", "Version test")
         self.git("config", "user.email", "version-test@example.invalid")
-        self.git("config", "core.hooksPath", str(self.root / "no-hooks"))
+        self.git("config", "core.hooksPath", str(hooks))
         self.git("config", "commit.gpgsign", "false")
         # A clone's remote can hold a credential: nothing the stamp prints may show it.
         self.git("remote", "add", "origin", "https://someone:a-secret-token@example.invalid/a-clone")
         self.git("add", ".")
         self.git("commit", "-qm", "fixture")
 
+    def _base_env(self, path=None, include_bolt=True):
+        env = dict(os.environ, CARGO_NET_OFFLINE="true", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        parts = []
+        if path:
+            parts.append(str(path))
+        if include_bolt:
+            parts.append(str(self.bolt_bin))
+        if parts:
+            env["PATH"] = os.pathsep.join(parts + [env["PATH"]])
+        return env
+
     def run_command(self, *args):
         return subprocess.run(args, cwd=self.root, text=True, capture_output=True, check=True,
-                              env=dict(os.environ, CARGO_NET_OFFLINE="true")).stdout.strip()
+                              env=self._base_env()).stdout.strip()
 
     def git(self, *args):
         return self.run_command("git", *args)
 
-    def stamp(self, arg, succeeds=True, path=None):
+    def stamp(self, *args, succeeds=True, path=None, include_bolt=True):
         """Run the tool; `path`: a folder searched for programs before the others."""
-        env = dict(os.environ, CARGO_NET_OFFLINE="true")
-        if path:
-            env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
-        result = subprocess.run(["python3", "tools/gen-ver.py", arg], cwd=self.root,
+        env = self._base_env(path=path, include_bolt=include_bolt)
+        result = subprocess.run(["python3", "tools/gen-ver.py", *args], cwd=self.root,
                                 text=True, capture_output=True, env=env)
         self.assertEqual(result.returncode == 0, succeeds, result.stdout + result.stderr)
         return result.stdout + result.stderr
@@ -79,8 +137,12 @@ class Versions(unittest.TestCase):
         full = "99.1.2+" + parent
         output = self.stamp("99.1.2")
         version_commit = self.git("rev-parse", "HEAD")
+        expected_bid = hashlib.sha256(("bolt:" + version_commit).encode()).hexdigest()
+        expected_tag = f"v99.1.2+blake3-{expected_bid}"
         self.assertEqual(self.git("rev-parse", "HEAD^"), parent)
-        self.assertEqual(self.git("rev-parse", "v" + full), version_commit)
+        self.assertEqual(self.git("rev-parse", expected_tag + "^{commit}"), version_commit)
+        self.assertEqual(self.git("cat-file", "-t", "refs/tags/" + expected_tag), "tag")
+        self.assertIn(expected_tag, output)
         self.assertIn(f'blake3-servil-core = {{ git = "https://example.invalid/repo", rev = "{version_commit}", version = "={full}" }}', output)
         self.assertIn(f'blake3-servil = {{ git = "https://example.invalid/repo", rev = "{version_commit}", version = "={full}" }}', output)
         self.assertNotIn("a-secret-token", output)
@@ -116,8 +178,15 @@ class Versions(unittest.TestCase):
                 self.git("commit", "-qam", "the notes' title", "--allow-empty")
                 code = self.git("rev-parse", "HEAD")
                 number = "99.1." + str(len(title))
-                self.stamp(number)
-                release = release_artifacts.Release(f"v{number}+{code}", repo=str(self.root))
+                out = self.stamp(number)
+                tag = out.splitlines()[0].strip()
+                self.assertRegex(tag, rf"^v{number}\+blake3-[0-9a-f]{{64}}$")
+                orig_path = os.environ["PATH"]
+                os.environ["PATH"] = f"{self.bolt_bin}{os.pathsep}{orig_path}"
+                try:
+                    release = release_artifacts.Release(tag, repo=str(self.root))
+                finally:
+                    os.environ["PATH"] = orig_path
                 self.assertEqual(release.stamp_problems(code), [])
                 self.stamp("--dev")
 
@@ -393,11 +462,32 @@ class Versions(unittest.TestCase):
         self.stamp("99.1.2")
 
     def test_version_must_advance(self):
-        self.git("tag", "v99.1.2+" + "a" * 40)
+        self.git("tag", "v99.1.2+blake3-" + "a" * 64)
         before = self.git("rev-parse", "HEAD")
         self.assertIn("not newer", self.stamp("99.1.2", succeeds=False))
         self.assertEqual(self.git("rev-parse", "HEAD"), before)
         self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_missing_or_failing_git_bolt_fails_closed_and_rolls_back(self):
+        head, before = self.git("rev-parse", "HEAD"), self.files()
+        with tempfile.TemporaryDirectory() as bin:
+            bad_bolt = Path(bin) / "git-bolt"
+            bad_bolt.write_text("#!/bin/sh\necho 'git-bolt: check failed' >&2\nexit 1\n")
+            bad_bolt.chmod(0o755)
+            out = self.stamp("99.3.0", succeeds=False, path=bin)
+            self.assertIn("the stamp is undone: no tag is made", out)
+            self.assertIn("git-bolt check failed", out)
+            self.assertEqual(self.git("rev-parse", "HEAD"), head)
+            self.assertEqual(self.git("tag", "-l"), "")
+            self.assertEqual(self.files(), before)
+
+    def test_allow_sha1_tag_explicit_opt_in(self):
+        parent = self.git("rev-parse", "HEAD")
+        out = self.stamp("99.4.0", "--allow-sha1-tag")
+        version_commit = self.git("rev-parse", "HEAD")
+        legacy_tag = f"v99.4.0+{parent}"
+        self.assertEqual(out.splitlines()[0].strip(), legacy_tag)
+        self.assertEqual(self.git("rev-parse", legacy_tag + "^{commit}"), version_commit)
 
 
 if __name__ == "__main__":

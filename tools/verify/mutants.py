@@ -36,11 +36,18 @@ def mutants(code):
     change(a, "orr", code[a][1], "an eor made an orr")
     a = first(lambda m, o: m == "add" and o[0][0] == "w" and not o[2].startswith("#"))
     change(a, "eor", code[a][1], "an add made an eor")
-    a = first(lambda m, o: m == "ldrb")
-    m, o = code[a]
-    base = o[1].strip("[]").split(",")
-    off = aarch64.imm(base[1]) if len(base) > 1 else 0
-    change(a, m, [o[0], f"[{base[0]}, #{off + 1}]"], "a schedule entry read from the next byte")
+    ldrb = next((a for a, (m, _) in sorted(code.items()) if m == "ldrb"), None)
+    if ldrb is not None:
+        m, o = code[ldrb]
+        base = o[1].strip("[]").split(",")
+        off = aarch64.imm(base[1]) if len(base) > 1 else 0
+        change(ldrb, m, [o[0], f"[{base[0]}, #{off + 1}]"], "a schedule entry read from the next byte")
+    else:
+        a = first(lambda m, o: m == "ldr" and o[0][0] == "w" and o[1].startswith("[x24"))
+        m, o = code[a]
+        base = o[1].strip("[]").split(",")
+        off = aarch64.imm(base[1]) if len(base) > 1 else 0
+        change(a, m, [o[0], f"[{base[0]}, #{(off + 4) % 64}]"], "a message word read from the next word")
     a = first(lambda m, o: m == "orr" and o[0][0] == "w")
     change(a, "mov", [code[a][1][0], code[a][1][1]], "a flag left out")
     a = first(lambda m, o: m == "ldp" and o[2].startswith("[x2"))
@@ -201,6 +208,13 @@ def jobs():
     base = real(obj, *[aarch64.symbols(obj)[n] for n in ("blake3_servil_hybrid_c1", "blake3_servil_hybrid_k1_end")])
     for what, code in mutants(base):
         out.append((f"c1 mutant, {what}", code, lambda: prove_hybrid.prove_c1(obj, 3, False)))
+    base_u = real(obj, *[aarch64.symbols(obj)[n] for n in ("blake3_servil_hybrid_c1u", "blake3_servil_hybrid_k1u_end")])
+    for what, code in mutants(base_u):
+        out.append((
+            f"c1u mutant, {what}",
+            code,
+            lambda: prove_hybrid.prove_c1(obj, 3, False, "blake3_servil_hybrid_c1u", "blake3_servil_hybrid_k1u_end"),
+        ))
     syms = aarch64.symbols(obj)
     for name, prove in (("k2", lambda: prove_hybrid.prove_table(obj, "blake3_servil_hybrid_k2", 2, 2, True)),
                         ("k7", lambda: prove_hybrid.prove_table(obj, "blake3_servil_hybrid_k7", 7, 2, True)),

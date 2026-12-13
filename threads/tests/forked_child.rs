@@ -9,6 +9,8 @@
 //! normal un-forked subprocess (`lanes::test::marked_forked_state_rejects_multithreaded_and_allows_single_threaded`
 //! and `pipeline::test::forked_child_stops_in_acquire_free_group_and_alloc_piece_node`).
 
+#![cfg(unix)]
+
 use blake3_servil::throughput::{self, Block};
 use blake3_servil::{Mode, convenience};
 

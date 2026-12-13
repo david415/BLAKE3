@@ -6,7 +6,7 @@
 //! buffers with exact capacity). Note that types with internal block/line
 //! padding (such as `Packed`) still have logical padding before the allocation
 //! end; this test targets exact-sized byte buffers and slice boundaries.
-#![cfg(unix)]
+#![cfg(any(unix, target_os = "windows"))]
 
 #[path = "../tools/guard_alloc_common.rs"]
 mod guard_alloc_common;
@@ -39,7 +39,7 @@ fn guard_allocator_places_byte_buffers_flush_against_prot_none_page() {
         let end = (buf.as_ptr() as usize) + buf.capacity();
         assert_eq!(end % ps, 0, "1-byte aligned buffer of len {len} must sit flush against trailing PROT_NONE page");
     }
-    verify_guard_page_faults_on_overread();
+    verify_guard_page_faults_on_overread("guard_allocator_places_byte_buffers_flush_against_prot_none_page");
 }
 
 #[test]

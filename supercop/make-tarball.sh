@@ -1,31 +1,23 @@
 #!/bin/sh
 # Usage: sh supercop/make-tarball.sh RELEASE_COMMIT
-# Pins crypto_hash/blake3/rust_servil to RELEASE_COMMIT, which must be on
-# GitHub (cargo fetches it from there), locks its dependencies, and writes
-# supercop/blake3-servil-core-<commit>.tar.gz in place of the last tarball.
+# Verifies that the assembly kernels under c/ match RELEASE_COMMIT (which must
+# be present locally), removes any prior supercop/blake3-servil-*.tar.gz, and
+# writes the deterministic zero-Rust SUPERCOP tarball
+# supercop/blake3-servil-supercop-<7-hex>.tar.gz via tools/supercop_export.py.
 set -e
-cd "$(dirname "$0")"
-rev=$(git rev-parse "$1")
-d=crypto_hash/blake3/rust_servil
-# Portable in-place edit (BSD sed's -i takes a backup suffix; GNU sed's does not).
-sed 's|rev = "[0-9a-f]*"|rev = "'"$rev"'"|' $d/Cargo.toml > $d/Cargo.toml.tmp
-mv $d/Cargo.toml.tmp $d/Cargo.toml
-rm -f $d/Cargo.lock
-(cd $d && cargo generate-lockfile)
-grep -q "rev=$rev" $d/Cargo.lock
-tarball=blake3-servil-core-$(echo $rev | cut -c1-7).tar.gz
-rm -f blake3-servil-*.tar.gz
-# A named payload keeps build output or other stray files out of the submission.
-payload='api.h Cargo.lock Cargo.toml description implementors README.md
-LICENSE-APACHE LICENSE-BOSL.txt LICENSE-MIT LICENSE-TGPPL src/lib.rs'
-for f in $payload; do
-  [ -f "$d/$f" ] || { echo "missing $d/$f" >&2; exit 1; }
-done
-files=$(for f in $payload; do echo "$d/$f"; done)
-if tar --version 2>/dev/null | grep -q 'GNU tar'; then
-  tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='2026-01-01 00:00Z' -czf "$tarball" $files
-else
-  echo "non-GNU tar: writing a valid tarball without reproducible metadata" >&2
-  tar -czf "$tarball" $files
+rev=${1:?usage: sh supercop/make-tarball.sh RELEASE_COMMIT}
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+full=$(git rev-parse --verify "${rev}^{commit}")
+if ! git diff --quiet "$full" -- c/; then
+  echo "error: c/ differs from $full; export from a checkout whose c/ matches $full" >&2
+  exit 1
 fi
-echo "$tarball:"; tar -tzf "$tarball"
+short=$(printf '%s' "$full" | cut -c1-7)
+tarball="supercop/blake3-servil-supercop-${short}.tar.gz"
+rm -f supercop/blake3-servil-*.tar.gz
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/supercop-export.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+python3 tools/supercop_export.py --out "$tmp/out" --rev "$full" --tarball "$tarball"
+sha256sum "$tarball" 2>/dev/null || shasum -a 256 "$tarball"
+python3 tools/blake3_ref.py "$tarball"

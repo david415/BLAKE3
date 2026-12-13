@@ -51,7 +51,8 @@ pub fn assert_slots(input: &[u8], len: usize, slot: usize, count: usize) {
     assert_eq!(Some(input.len()), slot.checked_mul(count), "input holds one slot per output");
     // Every caller's slots come from a Batch (throughput's calls, the
     // stream's batches) or from the crate's own buffers, which keep them
-    // zero past each message (BLAKE3 #205): checked in debug builds.
+    // zero past each nonempty message (BLAKE3 #205; empty messages ignore
+    // their slot bytes per `Batch::from_blocks`): checked in debug builds.
     // Debug-only: O(count * padding) scan over every batch slot's padding
     // bytes; too expensive per batch call in release, where Batch/Part types
     // guarantee zero padding for safe callers.
@@ -331,23 +332,15 @@ fn hash_packed_expand(input: &[u8], len: usize, key: &CVWords, flags: u8, output
 
 #[inline]
 fn packed_rem_serial_limit(platform: Platform) -> usize {
-    #[cfg(target_arch = "x86_64")]
-    {
-        if matches!(platform, Platform::AVX512 { .. } | Platform::AVX2 { .. }) { 2 } else { 0 }
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        if matches!(platform, Platform::NEON { .. } | Platform::SME2 { .. }) { 2 } else { 0 }
-    }
-    #[cfg(target_arch = "arm")]
-    {
-        let _ = platform;
-        usize::MAX
-    }
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "arm")))]
-    {
-        let _ = platform;
-        0
+    match platform {
+        #[cfg(target_arch = "x86_64")]
+        Platform::AVX512 { .. } | Platform::AVX2 { .. } => 2,
+        #[cfg(target_arch = "aarch64")]
+        Platform::NEON { .. } | Platform::SME2 { .. } => 2,
+        #[cfg(target_arch = "arm")]
+        _ => usize::MAX,
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
+        _ => 0,
     }
 }
 
@@ -1304,7 +1297,7 @@ mod test {
 
             // 4. 1024 B (16 blocks) via `hash_many_on`: routes through `sse41::hash_blocks_x86` -> `hash_many_rounded` (Zen 5 wide 32 on 19/31).
             let m1k = messages(CHUNK_LEN, 31);
-            let wide = is_512 && cfg!(target_os = "linux") && crate::platform::wide_avx512();
+            let wide = is_512 && crate::platform::wide_avx512();
             for count in [9usize, 15, 19, 31] {
                 let mut out = vec![[0u8; OUT_LEN]; count];
                 let got = calls(&mut || hash_many_on(&m1k[..count * CHUNK_LEN], CHUNK_LEN, CHUNK_LEN, crate::IV, 0, &mut out, platform));
@@ -1471,8 +1464,12 @@ mod test {
     #[cfg(target_arch = "x86_64")]
     fn test_hash_many_stack_backed_64kib_worker() {
         crate::initialize();
+        // On Windows, CreateThread counts guard pages and OS thread-init frames
+        // (~16 KiB) inside the requested stack reservation, while this test's
+        // local `[Block; 768]` input buffer already takes 48 KiB.
+        let stack_bytes = if cfg!(target_os = "windows") { 96 * 1024 } else { 64 * 1024 };
         let h = std::thread::Builder::new()
-            .stack_size(64 * 1024)
+            .stack_size(stack_bytes)
             .spawn(|| {
                 let mut blocks = [crate::block::Block::ZERO; 768];
                 for (i, b) in crate::block::Block::bytes_mut(&mut blocks).iter_mut().enumerate() {

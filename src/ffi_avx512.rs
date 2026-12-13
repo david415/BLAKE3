@@ -113,7 +113,7 @@ pub unsafe fn xof_many(cv: &CVWords, block: &[u8; BLOCK_LEN], block_len: u8, cou
 }
 
 pub mod ffi {
-    unsafe extern "C" {
+    unsafe extern "sysv64" {
         pub fn blake3_servil_compress_in_place_avx512(cv: *mut u32, block: *const u8, block_len: u8, counter: u64, flags: u8);
         pub fn blake3_servil_compress_xof_avx512(cv: *const u32, block: *const u8, block_len: u8, counter: u64, flags: u8, out: *mut u8);
         pub fn blake3_servil_hash_many_avx512(
@@ -213,7 +213,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn test_parent16_dispatch_and_legacy_incrementing_route() {
         if !crate::platform::avx512_detected() {
             return;

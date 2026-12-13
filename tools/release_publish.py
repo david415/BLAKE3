@@ -23,8 +23,8 @@ with one fail-closed Python program:
      e. Prints the exact percent-encoded digest-bound tag URL.
 
 Usage:
-    python3 tools/release_publish.py [COMMIT] [--previous TAG] [--dry-run]
-    python3 tools/release_publish.py [COMMIT] [--previous TAG] --execute
+    python3 tools/release_publish.py [COMMIT] [--previous TAG] [--notes-lead FILE] [--notes-sha256 HEX] [--dry-run]
+    python3 tools/release_publish.py [COMMIT] [--previous TAG] [--notes-lead FILE] [--notes-sha256 HEX] --execute
     python3 tools/release_publish.py --self-test
 """
 
@@ -225,6 +225,35 @@ def check_notes_hygiene(notes: str) -> None:
         raise ValueError(f"forbidden terminology {m.group(0)!r} in release notes")
 
 
+def assemble_release_notes(
+    changelog_section: str,
+    tag_url: str,
+    *,
+    notes_lead: Path | None = None,
+    expected_sha256: str | None = None,
+) -> tuple[str, str]:
+    """Assemble the GitHub Release body (optional reviewed lead + CHANGELOG section + tag URL),
+    verify terminology hygiene and optional SHA-256 pin, and return `(body, sha256_hex)`."""
+    if notes_lead is not None:
+        if not notes_lead.is_file():
+            raise ValueError(f"release notes lead file not found: {notes_lead}")
+        lead = notes_lead.read_text(encoding="utf-8").strip()
+        if not lead:
+            raise ValueError(f"release notes lead file is empty: {notes_lead}")
+        body = f"{lead}\n\n{changelog_section}\nDigest-bound tag: {tag_url}\n"
+    else:
+        body = f"{changelog_section}\nDigest-bound tag: {tag_url}\n"
+    check_notes_hygiene(body)
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    if expected_sha256 is not None:
+        want = expected_sha256.strip().lower()
+        if not BOLT_ID_RE.fullmatch(want):
+            raise ValueError(f"invalid --notes-sha256 (expected 64 hex chars): {expected_sha256!r}")
+        if digest != want:
+            raise ValueError(f"assembled release notes SHA-256 {digest} != expected {want}")
+    return body, digest
+
+
 def sparse_index_url(crate: str) -> str:
     """Return the official crates.io sparse-index URL for `crate`."""
     low = crate.lower()
@@ -383,7 +412,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--previous", help="Previous release tag for tools/release-check.py")
     ap.add_argument("--org", default="servil-software-factory")
     ap.add_argument("--repo", default="BLAKE3")
-    ap.add_argument("--execute", action="store_true", help="Actually push main/tag, cargo publish, and publish GitHub Release")
+    ap.add_argument("--notes-lead", type=Path, help="Optional Markdown lead prepended before the CHANGELOG section")
+    ap.add_argument("--notes-sha256", help="Optional 64-hex SHA-256 pin required on the assembled GitHub Release body")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Verify checks and print release plan without publishing (default)")
+    mode.add_argument("--execute", action="store_true", help="Actually push main/tag, cargo publish, and publish GitHub Release")
     ap.add_argument("--skip-release-check", action="store_true", help="Skip re-running tools/release-check.py (not recommended)")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args(argv)
@@ -403,8 +436,13 @@ def main(argv: list[str] | None = None) -> int:
     tag_url = release_tag_url(args.org, args.repo, tag)
 
     changelog = run(["git", "show", f"{commit}:CHANGELOG.md"], cwd=root).stdout
-    notes = extract_changelog_section(changelog, full_ver)
-    check_notes_hygiene(notes)
+    section = extract_changelog_section(changelog, full_ver)
+    notes, notes_sha256 = assemble_release_notes(
+        section,
+        tag_url,
+        notes_lead=args.notes_lead,
+        expected_sha256=args.notes_sha256,
+    )
 
     stage_checkout = root / "target/crates-release/checkout"
     stage_manifest = stage_checkout / "Cargo.toml"
@@ -428,6 +466,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  version:     {full_ver}")
     print(f"  bolt tag:    {tag}")
     print(f"  tag URL:     {tag_url}")
+    print(f"  notes SHA:   {notes_sha256}")
     print(f"  dist assets: {len(dist_files)} files (SHA-256 + BLAKE3 + staged parity verified, 0 .png)")
     print(f"  crate order: {' -> '.join(CRATES_ORDER)}")
 
@@ -480,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # 3. Create draft GitHub Release (--verify-tag), attach all 9 assets, then publish immutable release.
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as nf:
-        nf.write(notes + f"\nDigest-bound tag: {tag_url}\n")
+        nf.write(notes)
         notes_path = Path(nf.name)
     try:
         subprocess.run(
