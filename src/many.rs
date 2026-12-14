@@ -263,7 +263,6 @@ mod x86_blocks {
     /// entered only when rounding a tail so unrounded calls stay inline in
     /// `hash_blocks_x86`.
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     unsafe fn hash_blocks_rounded_x86(
         ptrs: &[*const u8],
         blocks: usize,
@@ -692,7 +691,6 @@ fn hash_group_across_with_cvs(
 /// chunk values in `cvs` (per chunk, then message), each parent across the
 /// messages.
 #[cfg(target_arch = "x86_64")]
-#[allow(clippy::too_many_arguments)]
 fn subtree_across(cvs: &mut [[[u8; OUT_LEN]; 16]], first: usize, n: usize, count: usize, key: &CVWords, flags: u8, platform: Platform, top: bool) {
     if n == 1 {
         return;

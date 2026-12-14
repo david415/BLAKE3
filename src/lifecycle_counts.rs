@@ -21,11 +21,6 @@ fn count(what: Counted) -> u64 {
     crate::COUNTED.with(|c| c[what as usize].get())
 }
 
-#[inline]
-fn low_byte(v: usize) -> u8 {
-    v.to_le_bytes()[0]
-}
-
 /// #497 first case (from review `0d1743a8.report.md` finding 4):
 /// Eight hashers fed distinct, aligned 16 KiB pieces in successive turns of
 /// `update_each`.
@@ -41,8 +36,8 @@ fn update_each_aligned_16k_turns_cut_exact_rows() {
     crate::initialize();
     const N: usize = 8;
     const PIECE: usize = STAGE_LEN; // 16 KiB
-    let pieces_a: Vec<Vec<u8>> = (0..N).map(|h| (0..PIECE).map(|i| low_byte(i.wrapping_mul(31) ^ (h * 17 + 0x5A))).collect()).collect();
-    let pieces_b: Vec<Vec<u8>> = (0..N).map(|h| (0..PIECE).map(|i| low_byte(i.wrapping_mul(17) ^ (h * 29 + 0xA5))).collect()).collect();
+    let pieces_a: Vec<Vec<u8>> = (0..N).map(|h| (0..PIECE).map(|i| (i.wrapping_mul(31) ^ (h * 17 + 0x5A)) as u8).collect()).collect();
+    let pieces_b: Vec<Vec<u8>> = (0..N).map(|h| (0..PIECE).map(|i| (i.wrapping_mul(17) ^ (h * 29 + 0xA5)) as u8).collect()).collect();
     let wants: Vec<[u8; 32]> = (0..N)
         .map(|h| {
             let mut full = Vec::with_capacity(2 * PIECE);
@@ -78,8 +73,8 @@ fn update_each_aligned_16k_turns_cut_exact_rows() {
     }
 
     // Also test aligned 32 KiB turns with distinct per-hasher inputs (exercises SME2 flat_takes == 32 KiB).
-    let big_a: Vec<Vec<u8>> = (0..N).map(|h| (0..(2 * PIECE)).map(|i| low_byte(i.wrapping_mul(13) ^ (h * 11 + 0x33))).collect()).collect();
-    let big_b: Vec<Vec<u8>> = (0..N).map(|h| (0..(2 * PIECE)).map(|i| low_byte(i.wrapping_mul(29) ^ (h * 23 + 0xCC))).collect()).collect();
+    let big_a: Vec<Vec<u8>> = (0..N).map(|h| (0..(2 * PIECE)).map(|i| (i.wrapping_mul(13) ^ (h * 11 + 0x33)) as u8).collect()).collect();
+    let big_b: Vec<Vec<u8>> = (0..N).map(|h| (0..(2 * PIECE)).map(|i| (i.wrapping_mul(29) ^ (h * 23 + 0xCC)) as u8).collect()).collect();
     let big_wants: Vec<[u8; 32]> = (0..N)
         .map(|h| {
             let mut full = Vec::with_capacity(4 * PIECE);
@@ -140,8 +135,8 @@ fn streaming_hasher_work_counts_match_arithmetic() {
     assert_eq!(small.finalize(), crate::test::official::hash(Mode::Plain, &[0x42u8; 37]));
 
     // 2. Subsequent 3 * 16 KiB + 100 B update after an initial 16 KiB group.
-    let head: Vec<u8> = (0..STAGE_LEN).map(|i| low_byte(i * 11)).collect();
-    let tail_data: Vec<u8> = (0..(3 * STAGE_LEN + 100)).map(|i| low_byte(i * 19)).collect();
+    let head: Vec<u8> = (0..STAGE_LEN).map(|i| (i * 11) as u8).collect();
+    let tail_data: Vec<u8> = (0..(3 * STAGE_LEN + 100)).map(|i| (i * 19) as u8).collect();
     let mut all = Vec::with_capacity(head.len() + tail_data.len());
     all.extend_from_slice(&head);
     all.extend_from_slice(&tail_data);
@@ -181,7 +176,7 @@ fn hash_each_shared_rounds_and_hash_many_calls_match_arithmetic() {
         .map(|i| {
             let mut blocks = vec![throughput::Block::ZERO; LEN / 64];
             for (j, b) in throughput::Block::bytes_mut(&mut blocks).iter_mut().enumerate() {
-                *b = low_byte(i * 7 + j);
+                *b = (i * 7 + j) as u8;
             }
             blocks
         })

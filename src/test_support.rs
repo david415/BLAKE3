@@ -95,7 +95,6 @@ pub(crate) mod official {
     pub(crate) fn compress_xof(cv: &[u32; 8], block: &[u8; 64], block_len: u8, counter: u64, flags: u8) -> [u8; 64] {
         portable().compress_xof(cv, block, block_len, counter, flags)
     }
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn hash_many<const N: usize>(inputs: &[&[u8; N]], key: &[u32; 8], counter: u64, increment: bool, flags: u8, start: u8, end: u8, out: &mut [u8]) {
         let increment = if increment { blake3::IncrementCounter::Yes } else { blake3::IncrementCounter::No };
         portable().hash_many::<N>(inputs, key, counter, increment, flags, start, end, out)

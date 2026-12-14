@@ -306,7 +306,6 @@ pub unsafe fn hash_block_run(run: &[u8], key: &CVWords, flags: u8, out: &mut [u8
 /// not 512 bits); every pointer in `lanes` must reach `blocks * 64` readable
 /// bytes disjoint from `out` for the duration of the call (with bytes past
 /// `last_len` in the final block zeroed).
-#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub unsafe fn hash_messages_raw(lanes: &[*const u8], blocks: usize, key: &CVWords, flags: u8, flags_start: u8, flags_end: u8, last_len: usize, out: &mut [u8]) {
     assert!((1..=16).contains(&blocks), "slots of 1 to 16 whole blocks");
@@ -889,7 +888,6 @@ pub fn prepare_thread_scratch() {
 /// [`scratch_layout`] puts them: 1 KiB and 3 KiB mod 4 KiB, so the three
 /// buffers never share an address mod 4 KiB. The kernels' 32-byte stores
 /// also want 32-byte boundaries (VM, up to 21% slower off them).
-#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 unsafe fn walk_in(
     input: &[u8],
@@ -969,7 +967,6 @@ unsafe fn walk_in(
 /// with zero additional heap or large stack allocation.
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 unsafe fn walk_in_neon(
     input: &[u8],
     key: &CVWords,

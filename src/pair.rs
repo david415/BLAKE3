@@ -75,7 +75,6 @@ pub(crate) fn parent(input: &[u8], key: &CVWords, chunk_counter: u64, flags: u8,
 /// Each pointer in `inputs` must be valid for reads of `blocks * BLOCK_LEN`
 /// initialized bytes for the duration of this call, must not overlap `out`,
 /// and the CPU must support `platform`.
-#[allow(clippy::too_many_arguments)]
 // Out of line: inlined into Platform::hash_many once its portable arm went,
 // batches of one to three 64 B messages after other work ran 5-12% slower on
 // the i7, and level with it out of line (24 pairs each; data

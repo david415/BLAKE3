@@ -377,7 +377,6 @@ impl LastCv {
 
     /// The subtree's bytes: one or more.
     #[inline]
-    #[allow(clippy::len_without_is_empty)]
     pub const fn len(&self) -> u64 {
         self.len
     }
@@ -793,7 +792,6 @@ impl TreeHasher {
     /// `n = out.len()` entries. For `n > 0`, `record_stride >= height + 1` and
     /// `records.len() >= (n - 1) * record_stride + height + 1`. The method
     /// panics if these requirements fail or a checked size calculation overflows.
-    #[allow(clippy::too_many_arguments)]
     pub fn compress_merkle_paths_trunc16(
         &self,
         records: &[[u8; 16]],

@@ -186,7 +186,7 @@ fn chunks_keyed_self_test_shape(mut hash: impl FnMut(&[[u8; CHUNK_LEN]; 32], &[u
     let mut chunks = [[0u8; CHUNK_LEN]; 32];
     for (c, chunk) in chunks.iter_mut().enumerate() {
         for (b, byte) in chunk.iter_mut().enumerate() {
-            *byte = crate::low_byte((c * 37 + b * 17 + (b >> 6)) ^ 0x5a);
+            *byte = ((c * 37 + b * 17 + (b >> 6)) ^ 0x5a) as u8;
         }
     }
     let counters = [u64::from(u32::MAX) - 5, 0x0000_0003_0000_0007];

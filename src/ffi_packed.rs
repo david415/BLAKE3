@@ -387,7 +387,6 @@ fn run_packed_aarch64<const OUT: usize>(
 /// per-lane-counter kernels.
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 fn run_packed_x86<const OUT: usize>(
     outputs: &mut [[u8; OUT]],
     platform: Platform,
@@ -714,7 +713,6 @@ pub(crate) fn hash_packed_tweak_groups<const OUT: usize>(
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
-#[allow(clippy::too_many_arguments)]
 fn hash_packed_tweak_groups_x86<const OUT: usize>(
     input: &[u8],
     len: usize,
@@ -2546,7 +2544,6 @@ fn compress_merkle_path_x86_scalar(
 }
 
 /// Walk a single binary Merkle authentication path of `auth_path.len()` 16-byte siblings.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn compress_merkle_path_on(
     leaf: &[u8; 16],
     auth_path: &[[u8; 16]],
@@ -2635,7 +2632,6 @@ pub(crate) fn compress_merkle_path_on(
 }
 
 /// Walk `out.len()` parallel binary Merkle paths stored at fixed `record_stride` slots in `records`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn compress_merkle_paths_on(
     records: &[[u8; 16]],
     record_stride: usize,
@@ -2872,7 +2868,7 @@ mod tests {
                 let mut packed = std::vec![[0u8; N]; count];
                 for (i, slot) in packed.iter_mut().enumerate() {
                     for (j, b) in slot.iter_mut().enumerate() {
-                        *b = ((i.wrapping_mul(257).wrapping_add(j.wrapping_mul(31))) ^ 0x5c).to_le_bytes()[0];
+                        *b = ((i.wrapping_mul(257).wrapping_add(j.wrapping_mul(31))) ^ 0x5c) as u8;
                     }
                 }
                 let mut out = std::vec![[0u8; OUT_LEN]; count];
@@ -2934,7 +2930,7 @@ mod tests {
             for (count, reached) in [(group_len, true), (2 * group_len, true), (below_group, false)] {
                 let mut input = std::vec![0u8; count * len];
                 for (i, b) in input.iter_mut().enumerate() {
-                    *b = (i.wrapping_mul(17) ^ 0x33).to_le_bytes()[0];
+                    *b = (i.wrapping_mul(17) ^ 0x33) as u8;
                 }
                 let mut out = std::vec![[0u8; OUT_LEN]; count];
                 crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());

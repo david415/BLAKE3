@@ -874,7 +874,6 @@ const WAVE_CVS: usize = 384;
 /// Shared-lane rounds for a nonempty collection (handles single/large items
 /// through `alone` and `2..ALONE_CHUNKS`-chunk items in bounded zero-alloc
 /// stack waves).
-#[allow(clippy::too_many_arguments)]
 fn hash_each_middle<I: Item>(
     key: &CVWords,
     flags: u8,
@@ -970,7 +969,6 @@ fn hash_each_middle<I: Item>(
 
 /// Process one bounded wave of `2..ALONE_CHUNKS`-chunk messages in place inside
 /// caller-provided stack `cvs`.
-#[allow(clippy::too_many_arguments)]
 fn hash_each_middle_wave<I: Item>(
     messages: &[(usize, usize)],
     cvs: &mut [CVBytes],

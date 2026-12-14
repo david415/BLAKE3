@@ -202,7 +202,6 @@ fn multi_block_short_last_tile<const TILE: usize>(
 /// `512 B` 8-lane tile and `9..=16` through the `1 KiB` 16-lane tile, and
 /// running trailing `1..3` messages serially.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn multi_block_short_last(
     input: &[u8],
     slot: usize,

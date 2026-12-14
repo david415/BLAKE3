@@ -263,8 +263,6 @@
 //!
 //! [BLAKE3]: https://blake3.io
 
-#![allow(clippy::too_many_arguments)]
-
 pub use blake3_servil_core::{BLOCK_LEN, BUILD_VERSION, CHUNK_LEN, ContextKey, Hash, HexError, HexHash, KEY_LEN, Mode, OUT_LEN, initialize};
 
 mod block;

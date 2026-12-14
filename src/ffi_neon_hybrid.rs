@@ -1197,7 +1197,6 @@ pub unsafe fn hash_many<const N: usize>(
 /// [`hash_many`] with each input's last block `last_len` bytes long (1 to
 /// 64; its bytes past that zero): separate messages in slots of whole
 /// blocks. Unsafe because the CPU must have NEON.
-#[allow(clippy::too_many_arguments)]
 pub unsafe fn hash_many_last_len<const N: usize>(
     inputs: &[&[u8; N]],
     key: &CVWords,
@@ -1225,7 +1224,6 @@ pub unsafe fn hash_many_last_len<const N: usize>(
 /// pointers each reaching `blocks * 64` readable bytes disjoint from `out` for
 /// the duration of the call (with bytes past `last_len` in the final block
 /// zeroed for the digest).
-#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 unsafe fn hash_many_in_raw(
     family: &Family,
@@ -1274,7 +1272,6 @@ unsafe fn hash_many_in_raw(
 }
 
 /// [`hash_many_last_len`] on the kernels of `family`.
-#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 unsafe fn hash_many_in<const N: usize>(
     family: &Family,
@@ -1318,7 +1315,6 @@ unsafe fn hash_many_in<const N: usize>(
 /// detected on this CPU); every pointer in `lanes` must reach `blocks * 64`
 /// readable bytes disjoint from `out` for the duration of the call, and `out`
 /// must hold `lanes.len() * OUT_LEN` bytes.
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub unsafe fn hash_many_raw(lanes: &[*const u8], blocks: usize, key: &CVWords, flags: u8, flags_start: u8, flags_end: u8, last_len: usize, out: &mut [u8]) {
     // Sound: caller verified NEON and that every pointer in `lanes` reaches `blocks * 64` readable bytes.
@@ -1331,7 +1327,6 @@ pub unsafe fn hash_many_raw(lanes: &[*const u8], blocks: usize, key: &CVWords, f
 ///
 /// # Safety
 /// Same as [`hash_many_raw`] with `blocks == 1`.
-#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub unsafe fn hash_many_one_block_raw(lanes: &[*const u8], key: &CVWords, flags: u8, flags_start: u8, flags_end: u8, last_len: usize, out: &mut [u8]) {
     // Sound: caller verified NEON and that every pointer in `lanes` reaches 64 readable bytes.
@@ -1345,7 +1340,6 @@ pub unsafe fn hash_many_one_block_raw(lanes: &[*const u8], key: &CVWords, flags:
 /// [`hash_many_last_len`] runs them for inputs of a const length, `flags`
 /// on every block. Unsafe because the CPU must have NEON and every pointer
 /// must reach `blocks` blocks.
-#[allow(clippy::too_many_arguments)]
 pub unsafe fn hash_messages_raw(
     table: *const *const u8,
     count: usize,
@@ -1377,7 +1371,6 @@ pub unsafe fn hash_messages_raw(
 /// Unsafe because the CPU must have NEON and SHA-3 (`sha3_detected`), each
 /// input must reach `blocks - 1` whole blocks, and each last block 64 bytes.
 /// The output must be separate from every input prefix and last block.
-#[allow(clippy::too_many_arguments)]
 pub unsafe fn hash_last_lanes(
     inputs: &[*const u8],
     lasts: &[*const u8],

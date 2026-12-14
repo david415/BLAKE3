@@ -969,15 +969,14 @@ workspace so invariants live in the type system rather than comments or
 caller discipline: private fields, checked constructors, purpose-built
 newtypes (`Domain`, `Cv`/`LastCv`, `Batch`/`Block`, `Loan`, `FileEnd`),
 explicit state machines, crate `[lints]` tables denying
-`unsafe_op_in_unsafe_fn`, `unused_must_use`, `unreachable_patterns`,
-`clippy::correctness`, and `clippy::cast_possible_truncation` (with zero
-shipped suppressions), checked `// Sound:` comments on every shipped
+`unsafe_op_in_unsafe_fn`, `unused_must_use`, `unreachable_patterns`, and
+`clippy::correctness`, checked `// Sound:` comments on every shipped
 `unsafe` block and `// Debug-only:` comments on every shipped
 `debug_assert!` (`tools/unsafe_reasons.py`), guard-page allocators, and
 arithmetic work-count lifecycle tests (`src/lifecycle_counts.rs`).
-*(The earlier `tools/counts.py` source-count ratchet was later retired as a
-Goodhart risk in favor of native compiler/Clippy lints and
-`tools/unsafe_reasons.py`.)*
+*(The earlier `tools/counts.py` source-count ratchet and high-false-positive
+global Clippy style/cast lints were later retired in favor of proven
+near-zero-FP compiler correctness checks and `tools/unsafe_reasons.py`.)*
 
 To measure the effect empirically, we ran 12 independent blinded GPT
 Astra security audits (`exit 0`, 2 runs × 6 areas) before (`485669d8`)

@@ -771,7 +771,6 @@ mod x86_round {
 
     #[cold]
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn hash_many_rounded_slow<const N: usize>(
         platform: Platform,
         inputs: &[&[u8; N]],
@@ -823,7 +822,6 @@ use x86_round::*;
 
 /// directly with no extra branch.
 #[inline]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn hash_many_rounded<const N: usize>(
     platform: Platform,
     inputs: &[&[u8; N]],
@@ -843,20 +841,6 @@ pub(crate) fn hash_many_rounded<const N: usize>(
     }
     #[cfg(not(target_arch = "x86_64"))]
     platform.hash_many(inputs, key, counter, increment_counter, flags, flags_start, flags_end, out);
-}
-
-/// Intentional low-byte extraction for test byte patterns (wrapping is
-/// the point, unlike length/count narrowing which uses `u8::try_from`).
-#[cfg(test)]
-#[inline(always)]
-pub(crate) const fn low_byte(x: usize) -> u8 {
-    x.to_le_bytes()[0]
-}
-
-/// Intentional low-byte extraction from `platform::DETECTED`'s packed `u16`.
-#[inline(always)]
-pub(crate) const fn low_byte_u16(x: u16) -> u8 {
-    x.to_le_bytes()[0]
 }
 
 // Use SIMD parallelism to hash up to MAX_SIMD_DEGREE chunks at the same time

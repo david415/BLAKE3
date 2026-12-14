@@ -331,7 +331,6 @@ pub(crate) fn compress_chains_16_mve(init: &[[u8; 16]], base_counters: &[u64], s
 /// keeping all 4 running 16-byte nodes in `cur4` across optional leaf hashing and all
 /// `height` Merkle levels.
 #[cfg(blake3_cortex_m_mve)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn compress_merkle_paths_mve(
     records: &[[u8; 16]],
     record_stride: usize,

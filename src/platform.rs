@@ -227,7 +227,7 @@ const fn with_platform(detected: u16, platform: u8) -> u16 {
 /// low byte, independent of any high-byte family/width cache bits.
 #[inline]
 pub(crate) const fn is_initialized_word(word: u16) -> bool {
-    crate::low_byte_u16(word) != 0
+    (word as u8) != 0
 }
 
 /// Whether [`crate::initialize`] has finished recording the process platform.
@@ -283,7 +283,7 @@ impl Platform {
     /// which every call makes anyway.
     #[inline]
     pub fn detect() -> Self {
-        let mut code = crate::low_byte_u16(DETECTED.load(core::sync::atomic::Ordering::Relaxed));
+        let mut code = DETECTED.load(core::sync::atomic::Ordering::Relaxed) as u8;
         if code == 0 {
             code = not_initialized();
         }

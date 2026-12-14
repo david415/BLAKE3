@@ -548,7 +548,6 @@ unsafe impl Send for Room {}
 // atomic operations on `*self.storage`.
 unsafe impl Sync for Room {}
 
-#[allow(clippy::len_without_is_empty)]
 impl Room {
     #[inline(always)]
     fn storage(&self) -> &PipeStorage {
