@@ -381,6 +381,7 @@ mod pipeline_sync {
 mod lanes;
 mod park;
 mod pipeline;
+mod pipeline_wire;
 mod waker;
 
 #[cfg(test)]

@@ -175,8 +175,8 @@ FAULTS = [
     ),
     (
         "Room::drop reads storage after releasing its credits",
-        "        let (waker, ref_ptr) = {\n            let st = self.storage();\n            (&st.slot.get().waker, core::ptr::addr_of!(st.rooms.refs[self.index as usize]))\n        };\n        // Sound: `ref_ptr` points to `rooms.refs[self.index]` inside `*self.storage`,\n        // which stays live until this `SeqCst` subtraction completes.\n        let prev = RoomRefword(unsafe { (*ref_ptr).fetch_sub(unused, Ordering::SeqCst) });",
-        "        let ref_ptr = core::ptr::addr_of!(self.storage().rooms.refs[self.index as usize]);\n        let prev = RoomRefword(unsafe { (*ref_ptr).fetch_sub(unused, Ordering::SeqCst) });\n        let waker = &self.storage().slot.get().waker;",
+        "        let (waker, ref_ptr) = {\n            let st = self.storage();\n            (&st.slot.get().waker, core::ptr::addr_of!(st.rooms.refs[self.index as usize]))\n        };\n        // Sound: `ref_ptr` points to `rooms.refs[self.index]` inside `*self.storage`,\n        // which stays live until this `SeqCst` subtraction completes.\n        let prev = RoomRefword::from_raw(unsafe { (*ref_ptr).fetch_sub(unused, Ordering::SeqCst) });",
+        "        let ref_ptr = core::ptr::addr_of!(self.storage().rooms.refs[self.index as usize]);\n        let prev = RoomRefword::from_raw(unsafe { (*ref_ptr).fetch_sub(unused, Ordering::SeqCst) });\n        let waker = &self.storage().slot.get().waker;",
         EXPECT_STORAGE_UAF,
     ),
     (

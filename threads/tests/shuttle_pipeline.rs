@@ -317,6 +317,9 @@ mod aligned;
 #[path = "../src/waker.rs"]
 mod waker;
 
+#[path = "../src/pipeline_wire.rs"]
+mod pipeline_wire;
+
 #[path = "../src/pipeline.rs"]
 mod pipeline;
 
