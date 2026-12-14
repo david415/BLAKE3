@@ -155,15 +155,10 @@ class Landable(unittest.TestCase):
         self.assertTrue(land.landable(base, []).endswith("*.md only"))
 
 
-class CountsRatchet(unittest.TestCase):
-    def test_missing_counts_script_fails_loudly(self):
-        orig_root = land.ROOT
-        try:
-            land.ROOT = "/nonexistent-land-root"
-            with self.assertRaises(SystemExit):
-                land.check_counts("HEAD~1", "HEAD")
-        finally:
-            land.ROOT = orig_root
+class CountsRetired(unittest.TestCase):
+    def test_counts_ratchet_is_retired(self):
+        self.assertFalse(hasattr(land, "check_counts"))
+        self.assertFalse(os.path.exists(os.path.join(land.ROOT, "tools", "counts.py")))
 
 
 class PushNextRetry(unittest.TestCase):

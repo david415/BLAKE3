@@ -32,7 +32,7 @@ release's measure of assurance.
 | Worker reads state after its owner frees it | Worker-facing `PipeSlot` (`Source`, `WakerSlot`, and monotonic completion lines) lives for the process; per-Pipeline `PipeStorage` (`Rooms`, groups, pieces, slots) is freed after all dispatched work publishes completion, the Pipeline drops, and the last surviving `Room` drops (completed `Lent` guards observe the retained slot), with every `&PipeStorage` borrow ending before the worker's completion atomic | weak-memory execution and schedules outside Shuttle's SeqCst model |
 | A wait loses a wake or races on a waker | Shuttle checks the production finish/park/waker modules; `tools/check-waker-order.py` compiles Apple Arm64 wait-handshake probes (`WakerSlot`, `Park`, and `sme2_serve`'s announcement/fence paired with a synthetic Acquire load) and verifies their binary CFG fences against `RCpc` loads, rejecting unfenced controls | every possible schedule, or weak-memory paths outside those compiled probes (such as `sources::visible` inside `sme2_serve`) |
 | The Pipeline hands a result, a Room or a storage over too early, or loses a wake | Shuttle runs the whole of `pipeline.rs` against a stand-in pool; seventeen planted faults each make that model fail | schedules not tried, weak-memory execution, and the pool itself, which the model replaces |
-| An `unsafe` block rests on a reason no one wrote down | every `unsafe` block across all four shipped crates (`version`, `core`, `threads`, `capi`) and build scripts carries a `// Sound:` comment verified by `tools/unsafe_reasons.py` (0 undocumented blocks); `tools/counts.py` blocks rising counts of undocumented `unsafe`, `debug_assert!`, and narrowing-cast allows | that each stated reason is true: they are read by people and by the audits, not proved |
+| An `unsafe` block rests on a reason no one wrote down | every `unsafe` block across all shipped crates (`version`, `core`, `threads`) and build scripts carries a `// Sound:` comment verified by `tools/unsafe_reasons.py` (0 undocumented blocks) | that each stated reason is true: they are read by people and by the audits, not proved |
 | Kernel still writes an I/O buffer after error recovery frees it | failed `io_uring_enter` aborts before recovery or unwind; a ring dropped with reads in flight aborts; a panic in `b3sum` (`servil-software-factory/b3sum`) aborts | every other lifetime or cancellation path |
 | File name replaced after the file is opened | every path in `b3sum` (`servil-software-factory/b3sum`) hashes the file already open; direct reads reopen that descriptor through procfs | a coherent snapshot against concurrent writes to that inode: a file changed while it is hashed can give the hash of bytes it never held (`servil-software-factory/b3sum`, #443) |
 | Incomplete output, or empty verification input, reported as success | output errors propagated; each checkfile must contain a line, and each invalid line fails | complete directory verification or authentication of the expected digests |
@@ -123,8 +123,8 @@ coverage; the tests also check calls into them and the other platforms.
 
 **Contracts and hangs.** Types enforce preconditions first. Ordinary
 contract checks use `debug_assert!` (every shipped `debug_assert!` carries
-a site comment explaining why it cannot run in release builds, and
-`tools/counts.py` blocks rising `debug_assert!` counts); release builds
+a `// Debug-only:` site comment verified by `tools/unsafe_reasons.py`
+explaining why it cannot run in release builds); release builds
 omit those checks. Checks that cheaply prevent memory mismanagement or a
 silently wrong result run in every build. A failed safety check stops the
 call or the process, rather than selecting an unchecked continuation.
@@ -972,10 +972,12 @@ explicit state machines, crate `[lints]` tables denying
 `unsafe_op_in_unsafe_fn`, `unused_must_use`, `unreachable_patterns`,
 `clippy::correctness`, and `clippy::cast_possible_truncation` (with zero
 shipped suppressions), checked `// Sound:` comments on every shipped
-`unsafe` block (`tools/unsafe_reasons.py`), site comments on every
-shipped `debug_assert!`, guard-page allocators, arithmetic work-count
-lifecycle tests (`src/lifecycle_counts.rs`), and a non-rising complexity
-ratchet (`tools/counts.py`) enforced by `check-builds.sh` and `land.py`.
+`unsafe` block and `// Debug-only:` comments on every shipped
+`debug_assert!` (`tools/unsafe_reasons.py`), guard-page allocators, and
+arithmetic work-count lifecycle tests (`src/lifecycle_counts.rs`).
+*(The earlier `tools/counts.py` source-count ratchet was later retired as a
+Goodhart risk in favor of native compiler/Clippy lints and
+`tools/unsafe_reasons.py`.)*
 
 To measure the effect empirically, we ran 12 independent blinded GPT
 Astra security audits (`exit 0`, 2 runs × 6 areas) before (`485669d8`)

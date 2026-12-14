@@ -41,7 +41,6 @@ step() { echo "== $*"; "$@"; }
 # the release commit alone, X.Y.Z+dev after it).
 step python3 tools/gen-ver.py --check
 step python3 tools/unsafe_reasons.py
-step sh -c 'base=$(git rev-parse --verify -q origin/next || git rev-parse --verify -q HEAD~1); [ -n "$base" ] || { echo "counts: cannot resolve base revision" >&2; exit 1; }; python3 tools/counts.py --check "$base"'
 # An example that must not compile names the compiler's reason
 # (compile_fail,E0308) where the compiler gives one a code. Stable
 # rustdoc takes any failure for it; with
