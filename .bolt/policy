@@ -1,0 +1,9 @@
+# git-bolt-policy-v2
+unlisted = error
+pin actions/cache tree
+pin actions/checkout tree
+pin actions/deploy-pages tree
+pin actions/download-artifact tree
+pin actions/upload-artifact tree
+pin actions/upload-pages-artifact tree
+pin servil-software-factory/.github tree
