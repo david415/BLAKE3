@@ -220,6 +220,16 @@ pub(crate) fn preprocess_asm(src_rel: &str, src: &str, fmt: ObjFmt, is_x86_64: b
         {
             continue;
         }
+        if fmt == ObjFmt::MachO && is_x86_64 {
+            // BLAKE3-Servil's generated x86-64 kernels carry ELF metadata directives.
+            if trimmed.starts_with(".type ") || trimmed.starts_with(".size ") {
+                continue;
+            }
+            if let Some(sym) = trimmed.strip_prefix(".hidden ") {
+                filtered.push(format!(".private_extern {sym}"));
+                continue;
+            }
+        }
         if trimmed == "_CET_ENDBR" {
             filtered.push("        endbr64".to_owned());
             continue;
@@ -230,6 +240,14 @@ pub(crate) fn preprocess_asm(src_rel: &str, src: &str, fmt: ObjFmt, is_x86_64: b
                 continue;
             }
             (ObjFmt::Coff, ".section .text") => {
+                filtered.push(".text".to_owned());
+                continue;
+            }
+            (ObjFmt::MachO, ".section .rodata") if is_x86_64 => {
+                filtered.push(".section __TEXT,__const".to_owned());
+                continue;
+            }
+            (ObjFmt::MachO, ".section .text") if is_x86_64 => {
                 filtered.push(".text".to_owned());
                 continue;
             }
@@ -294,10 +312,27 @@ pub(crate) fn preprocess_asm(src_rel: &str, src: &str, fmt: ObjFmt, is_x86_64: b
         }
     }
 
+    // Mach-O C symbols carry a leading `_`. Generated x86-64 kernels that export
+    // only bare ELF names (`sym` without a `_sym` twin) get their Mach-O symbol
+    // name rewritten at `.global`, `.private_extern`, definitions, and references.
+    if fmt == ObjFmt::MachO && is_x86_64 {
+        for &sym in &globals {
+            if !sym.starts_with('_') && !globals.contains(format!("_{sym}").as_str()) {
+                rewrites.insert(sym.to_owned(), format!("_{sym}"));
+            }
+        }
+    }
+
     let mut out = String::with_capacity(src.len() + 256);
     let mut emitted_first_global = false;
+    let mut in_cfi = false;
     for line in filtered {
         let trimmed = line.trim();
+        if trimmed == ".cfi_startproc" {
+            in_cfi = true;
+        } else if trimmed == ".cfi_endproc" {
+            in_cfi = false;
+        }
         if let Some(rest) = trimmed.strip_prefix(".global ").or_else(|| trimmed.strip_prefix(".globl "))
             && let Some(sym) = rest.split_whitespace().next()
             && drop_globals.contains(sym)
@@ -311,12 +346,25 @@ pub(crate) fn preprocess_asm(src_rel: &str, src: &str, fmt: ObjFmt, is_x86_64: b
                 continue;
             }
             if fmt == ObjFmt::MachO && globals.contains(lbl) {
-                if emitted_first_global {
+                // On AArch64 Mach-O, glue every global after the first into one
+                // atom so fallthrough entries (`k1` -> `c1`) and `*_end` prefetch
+                // bounds never split under `.subsections_via_symbols` (#487).
+                // On x86-64 Mach-O, standalone kernels carry independent DWARF
+                // `.cfi_startproc`..`.cfi_endproc` frames and have no `*_end`
+                // labels, so emit `.alt_entry` only for an inner alternate entry
+                // inside an active CFI frame (`_blake3_servil_avx512_p32` in `k32`).
+                if !is_x86_64 {
+                    if emitted_first_global {
+                        out.push_str(".alt_entry ");
+                        out.push_str(lbl);
+                        out.push('\n');
+                    } else {
+                        emitted_first_global = true;
+                    }
+                } else if in_cfi {
                     out.push_str(".alt_entry ");
-                    out.push_str(lbl);
+                    out.push_str(rewrites.get(lbl).map_or(lbl, String::as_str));
                     out.push('\n');
-                } else {
-                    emitted_first_global = true;
                 }
             }
         }
@@ -328,8 +376,10 @@ pub(crate) fn preprocess_asm(src_rel: &str, src: &str, fmt: ObjFmt, is_x86_64: b
         out.push('\n');
     }
 
-    if fmt == ObjFmt::MachO && emitted_first_global {
-        // Keep a trailing `*_end` `.alt_entry` strictly inside the file's atom.
+    assert!(!in_cfi, "{src_rel}: unterminated .cfi_startproc block in assembly source");
+
+    if fmt == ObjFmt::MachO && !is_x86_64 && emitted_first_global {
+        // Keep a trailing AArch64 `*_end` `.alt_entry` strictly inside the file's atom.
         out.push_str("        brk #0\n");
     }
     if fmt == ObjFmt::Coff && is_x86_64 {

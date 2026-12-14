@@ -72,7 +72,7 @@ jobs:
             emit(True, True, "fail-closed: empty diff")
             raise SystemExit(0)
 
-        core_prefixes = ("src/", "c/", "c2sp/", "tools/verify/", "tools/release/", ".config/")
+        core_prefixes = ("src/", "c/", "build/", "c2sp/", "tools/verify/", "tools/release/", ".config/")
         core_exact = {"Cargo.toml", "Cargo.lock", "build.rs", ".github/workflows/ci.yml"}
         core_isa = any(
             p in core_exact
@@ -196,6 +196,38 @@ jobs:
             | grep -Ev '^(_ZN|_R|blake3_servil_|anon\.)|^(memcpy|memmove|memset|memcmp|bcmp|__rust_probestack)$' || true)
           test -z "$bad" || { echo "unexpected undefined bare-metal symbols for $target: $bad" >&2; exit 1; }
         done
+
+  macos_x86_64_tier2:
+    # Tier 2: Intel macOS (`x86_64-apple-darwin`) full native test suite
+    # (core + threads + test_vectors + doctests) on GitHub's Intel macOS runner.
+    # Runs the exact same Z3-proved x86-64 SSE4.1/AVX2/AVX-512 assembly via
+    # `core::arch::global_asm!` with zero C compiler; best-effort speed (no
+    # dedicated Intel Mac timing gate).
+    name: "macOS Intel Tier 2 (x86-64)"
+    needs: scope
+    if: needs.scope.outputs.threads_isa == 'true'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+    - run: sh tools/ci-rust.sh stable
+    - run: sh tools/ci-tools.sh nextest
+    - name: print compiler version and CPU features
+      run: |
+        rustc -vV
+        sysctl -n machdep.cpu.brand_string
+        sysctl -n hw.optional.sse4_1 hw.optional.avx2_0 hw.optional.avx512f 2>/dev/null || true
+    - run: sh tools/ci-locked.sh check -p blake3-servil-core --lib
+    - run: sh tools/ci-locked.sh nextest run -p blake3-servil-core --no-fail-fast
+    - run: sh tools/ci-locked.sh nextest run -p blake3-servil-core --release --no-fail-fast
+    - run: sh tools/ci-locked.sh test --doc -p blake3-servil-core
+    - name: threads
+      run: |
+        sh tools/ci-locked.sh nextest run -p blake3-servil -P ci --no-fail-fast
+        sh tools/ci-locked.sh nextest run -p blake3-servil -P ci --release
+        sh tools/ci-locked.sh test --doc -p blake3-servil
+    - name: test vectors
+      run: sh tools/ci-locked.sh nextest run -p test_vectors
 
   windows_tier2:
     # Tier 2: Windows x86-64 MSVC full native test suite (core + threads +
