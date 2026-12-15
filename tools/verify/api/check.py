@@ -30,16 +30,17 @@ LEAN = '611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9'
 AENEAS = 'nightly-2026.12.12-b89ab1e'
 ROOTS = block.ROOTS + ['tree::wide', 'tree::root_children', 'tree::hash', 'throughput::Cv::at',
                        'throughput::LastCv::at', 'throughput::Cv::unset', 'throughput::TreeHasher::root_hash',
-                       'hash_serial_on']
+                       'hash_serial_on', 'ffi_packed::run_packed_aarch64']
 MODELS = block.MODELS | {'Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from',
                         'core.num.error.TryFromIntError.Insts.CoreFmtDebug.fmt', 'core.ops.range.RangeInclusive.contains'}
 MODULES = ('Api/TypesExternal Api/Types Api/Block Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
-           'Checked Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
+           'Checked Dispatch Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
            'Walk/Hash Walk/Model Window Bytes Key Kernel Encode Packed Public BlockClaims Tweak '
            'Root/Place Root/Last Root/Parent Root/Join Backend Claims').split()
 # External correctness hypotheses, not ordinary domain conditions on inputs.
 CLAIMS = {'Split.left_len': [], 'Split.walk': [], 'Split.refused': []}
-NATIVE = 'not run here; run prove_hybrid.py c1 c1u separately'
+NATIVE = ('not run here: prove_hybrid.py c1 c1u for scalar kernels, prove_packed_aarch64.py for selected '
+          'packed kernel cases. Neither proves Tweak.Groups or the dispatch callbacks.')
 CLAIMS['Walk.shortcut'] = []
 for name in ('wide','finish','children','root_children','hash'):
     CLAIMS['Walk.'+name] = ['Walk.Laws']
@@ -48,6 +49,7 @@ CLAIMS.update(block.CLAIMS)
 CLAIMS.update({'Tweak.realized': [], 'Tweak.finish': ['C1'], 'Tweak.bad_width': [],
                'Tweak.mismatch': ['Ready'], 'Tweak.many': ['Ready','C1','Tweak.Groups'],
                'Tweak.xof': ['Ready','C1','Tweak.Groups']})
+CLAIMS.update({'Dispatch.realized': [], 'Dispatch.coverage': ['Dispatch.Laws']})
 CLAIMS.update({'Top.place': [], 'Top.invalid': [], 'Top.last': [], 'Top.check': [], 'Top.unset': [],
                'Top.compatible': [], 'Top.parent': ['C1u'], 'Top.join': ['Ready','C1u'],
                'Top.rebuild': ['Ready','C1u'], 'Top.configured': ['Ready','C1u','DomainOf']})
@@ -55,7 +57,7 @@ CLAIMS.update({'Backend.degree': [], 'Backend.parent': ['C1'], 'Backend.serial':
                'Backend.witness': []})
 REQUIRED = ['Blake3.'+n for n in ('BLAKE3_COMPRESS', 'blake3', 'keyed_hash', 'hash', 'derive_key', 'leftCount', 'tree.go')]
 LOWERINGS = Counter({'U64.sub': 2, 'U32.sub': 3, 'U64.shl': 6, 'U64.mul': 2, 'U64.shr': 2,
-                     'Usize.mul': 3, 'Usize.add': 2, 'U64.add': 4, 'U32.add': 1})
+                     'Usize.mul': 5, 'Usize.add': 5, 'Usize.sub': 3, 'U64.add': 4, 'U32.add': 1})
 
 
 def digest(path):
@@ -131,6 +133,11 @@ def bind(raw, gen, diagnostics, profile):
 
 def profile_delta(checked, release):
     """Check the observed lowering, after both proofs. Names like `i3` are not an ABI."""
+    # Aeneas wraps one `then do` over two lines before the SME2 count
+    # multiplication in release. Compare this layout only; compile the original.
+    release, joined = re.subn(r'(?m)^( +)then\n +do\n(?= +let \w+ ← lift \(Std.Usize.wrapping_mul \w+ 16#usize\))',
+                              r'\1then do\n', release)
+    assert joined == 1, 'review dispatch lowering layout'
     seen = Counter()
     for before, after in zip(checked.splitlines(), release.splitlines(), strict=True):
         if before == after:
@@ -224,7 +231,12 @@ def check(work, profile):
                          '-DwarningAsError=true', '-o', output, name+'.lean'], cwd)
         if name == 'Claims':
             print(msg, end='')
-            assert msg.splitlines() == [f"'{n}' depends on axioms: [propext, Classical.choice, Quot.sound]" for n in CLAIMS]
+            # The constructive dispatcher witness does not use Classical.choice.
+            expected = []
+            for n in CLAIMS:
+                axioms = 'propext, Quot.sound' if n == 'Dispatch.realized' else 'propext, Classical.choice, Quot.sound'
+                expected.append(f"'{n}' depends on axioms: [{axioms}]")
+            assert msg.splitlines() == expected
     # Same mixed zip, both directions. Compare the translated loop bodies
     # against the standard library on each profile; not a proof of std.
     fixture_target = ['--target', TARGET] if sys.platform == 'darwin' else []

@@ -30,7 +30,7 @@ Three functions are external to these claims. Read the [models](Api/Block.lean),
 2. `call_in_place` must meet `C1`: one 64-byte block (including the actual padding), the original key, counter, and `length * 2^24 + flags` give the low eight compression words. The proof checks packing **above** this boundary. The native shim uses `x0 = x6` for the block and `x2 = x5` for the in-place result. Run `python3 tools/verify/prove_hybrid.py c1 c1u` separately on a supported assembly-proof host. This includes both joint aliases, and retains the separate input and last-block cases. The solver and its instruction model are not Lean. The symbol choice in the shim, memory representation, valid accesses, no other effects, trace hook, calling convention and return still need justification. The driver checks reviewed fingerprints to flag drift, not to prove these properties.
 3. Only `DeriveKey(str)` needs a successful `context_key` with the right first-phase bytes. Plain, keyed and `DeriveKeyWith` need no such premise. A prepared key is used as supplied.
 
-The driver inserts the external parameters (`Runtime`, `Pending` and `TweakGroups`) and qualifies one shadowed `platform` name. Undoing these two insertions must recover the original translation byte-for-byte. It checks every template signature. Aeneas warns about missing mixed zip; we supply the forward mutable/shared cases, chunk views, writebacks and conversions. [Compare.lean](Compare.lean) runs two translated iterator bodies on 380 shapes per profile against [ordinary Rust](fixture.rs), including empty inputs, unequal lengths in both directions, trailing bytes and untouched destinations. This is a model check, not a proof of the standard library.
+The driver inserts the external parameters (`Runtime`, `Pending` and `TweakGroups`), qualifies shadowed `platform` names and binds the three mutable-row callback types described below. Each transform must be reversible byte-for-byte. It checks every template signature. Aeneas warns about missing mixed zip; we supply the forward mutable/shared cases, chunk views, writebacks and conversions. [Compare.lean](Compare.lean) runs two translated iterator bodies on 380 shapes per profile against [ordinary Rust](fixture.rs), including empty inputs, unequal lengths in both directions, trailing bytes and untouched destinations. This is a model check, not a proof of the standard library.
 
 ## Per-lane compression with independent counters
 
@@ -56,6 +56,34 @@ The pinned prelude warns that two overflowing `Step` methods are absent. The
 translated range uses `IteratorRange.next` and neither missing method; the
 binding checks enforce this. Controls substitute lane zero's counter, overwrite
 lane zero, skip the remainder and omit a length check only in release.
+
+## AArch64 packed dispatch
+
+[Dispatch.coverage](Dispatch.lean) checks the extracted `run_packed_aarch64`
+helper shared by ordinary and per-lane-counter hashing. For every row length,
+positive padding threshold and per-index correctness predicate, it returns a
+count no larger than the row and a correct prefix of that length. The remaining
+lane count is strictly below the threshold: at most two for per-lane counters
+(threshold 3), or seven for ordinary batches (threshold 8). This includes the case where the SME2 attempt declines.
+The proof checks the bounds on the groups of 16 and 11, the final overlapping
+11-lane call and the lone short batch that needs padding.
+
+The [callback laws](Dispatch.lean) require the appropriate output values for
+in-bounds calls and length preservation. A repeated NEON call must work on the
+updated closure state. `Dispatch.realized` witnesses these laws with a supplied
+reference row; it is not the production implementation. Aeneas emits a mutable
+slice writeback in each callback result, but its default `FnMut` type omits
+that field. [The binding](block.py) specializes the three parameter types to
+[FnMutWithRow](Api/FunsExternal.lean), leaving all four call sites intact.
+
+This theorem is **separate** from `Tweak.Groups`. It does not establish the
+callback laws for the concrete pointer-based calls, the earlier 19-lane SME2
+path, or the whole `hash_packed_tweak_groups` worker. The pinned translator
+cannot yet lower its function-pointer conversions. For related evidence,
+[the Rust test](../../../src/ffi_packed.rs) `compress_many_at_16_32_64_match_reference_and_standard_xof`
+checks selected row lengths and [prove_packed_aarch64.py](../prove_packed_aarch64.py)
+checks assembly kernels for its enumerated cases. Neither covers the complete
+Rust-to-kernel handoff.
 
 ## Reconstructing a root from two stored values
 
@@ -197,7 +225,7 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (45 statements, 23 fault controls):
+# AArch64 (47 statements, 27 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
 # x86-64 Linux & Intel macOS (53 statements each, 12 fault controls):
@@ -255,6 +283,6 @@ The reader checks the exact export digest, names, axiom inventory and terms, not
 
 ## Relying-on boundary and maintenance
 
-This verification relies on the specification, Rust/MIR extraction, Charon, Aeneas and its standard library models, and the Lean kernel. Only `propext`, `Classical.choice` and `Quot.sound` are admitted as axioms. The extra [prelude](Api/FunsExternal.lean) supplies `TryFrom<u64> for usize` through Aeneas's own checked conversion, a failing (unreachable) formatter and inclusive-range membership (used only for a fresh `usize` range). The split and generic walk do not use the three external Rust slots above. Assertion failure is modeled; text and unwinding are not. UB checks are not a proof of absence of UB.
+This verification relies on the specification, Rust/MIR extraction, Charon, Aeneas and its standard library models, and the Lean kernel. Only `propext`, `Classical.choice` and `Quot.sound` are admitted as axioms. The extra [prelude](Api/FunsExternal.lean) supplies `TryFrom<u64> for usize` through Aeneas's own checked conversion, a failing (unreachable) formatter and inclusive-range membership (used only for a fresh `usize` range). The split and generic walk do not use the one-block or packed-worker slots above. Assertion failure is modeled; text and unwinding are not. UB checks are not a proof of absence of UB.
 
 For each covered change, a core maintainer should regenerate and record the two profiles on the exact revision, check the assumption list, rerun the controls and measure repair time separately from execution time. Missing or stale evidence leaves coverage open. This command neither posts a status nor modifies a release gate.

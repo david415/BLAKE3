@@ -33,6 +33,12 @@ def core.slice.SliceArray.as_flattened {T : Type u} {N : Usize} (s : Slice (Std.
   let flat := s.val.flatMap Std.Array.val
   if h : flat.length ≤ Usize.max then ok (.from flat h) else fail .panic
 
+/-- The pinned prelude's `FnMut` has no writeback for a mutable argument.
+    Here each of the three callbacks takes one mutable output slice. Aeneas
+    returns that slice after the result and the updated closure state. -/
+structure FnMutWithRow (OUT : Usize) (F : Type u) (Args : Type v) (B : Type w) where
+  call_mut : F → Args → Result (B × F × Slice (Std.Array U8 OUT))
+
 /-- The packed prefix only. The Rust caller, scalar tail, and single-lane
     compression are all translated rather than supplied by this slot. -/
 class TweakGroups where

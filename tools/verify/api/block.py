@@ -77,6 +77,22 @@ def iterator_models(diagnostics, funs):
     return [item for _, item in expected]
 
 
+def bind_dispatch(funs):
+    """Bind only the three callback types and two shadowed patterns; retain all calls."""
+    start = b'def ffi_packed.run_packed_aarch64\n'
+    assert funs.count(start) == 1
+    before, sep, rest = funs.partition(start)
+    dispatch, end, after = rest.partition(b'\n\n')
+    signature, do, body = dispatch.partition(b'  := do\n')
+    trait, model = b'core.ops.function.FnMut ', b'FnMutWithRow OUT '
+    pattern, qualified = b'| platform.Platform.', b'| actual_api.platform.Platform.'
+    assert funs.count(trait) == signature.count(trait) == 3
+    assert body.count(pattern) == 2 and body.count(b'.call_mut\n') == 4
+    bound = signature.replace(trait, model) + do + body.replace(pattern, qualified)
+    assert bound.replace(model, trait).replace(qualified, pattern) == dispatch
+    return before + sep + bound + end + after
+
+
 def bind(raw, gen, tr, crate, diagnostics, models):
     """Check all Runtime, Pending and TweakGroups boundaries in LLBC and Aeneas."""
     opaque = {d['def_id']: d['lean_name'] for d in tr['functions'] if d['is_opaque'] and d['is_local']}
@@ -97,7 +113,7 @@ def bind(raw, gen, tr, crate, diagnostics, models):
     ns = b'namespace actual_api\n'
     host = b'variable [host : Runtime] [pending : Pending] [groups : TweakGroups]\n'
     # Parameter `platform` shadows the namespace in one invocation.
-    # Fully qualify only that use. Removing the two insertions recovers every byte.
+    # Keep this qualification independent of the dispatcher's reversible bindings.
     use = b'platform.Platform.compress_in_place platform '
     assert funs.count(ns) == funs.count(use) == 1
     qualified = b'actual_api.' + use
@@ -105,7 +121,7 @@ def bind(raw, gen, tr, crate, diagnostics, models):
     assert bound.replace(host, b'').replace(qualified, use) == funs
     (gen/'Api').mkdir()
     (gen/'Api/Types.lean').write_bytes((raw/'Types.lean').read_bytes())
-    (gen/'Api/Funs.lean').write_bytes(bound)
+    (gen/'Api/Funs.lean').write_bytes(bind_dispatch(bound))
 
     # Type-check all the supplied replacements against the generated declarations.
     template = (raw/'FunsExternal_Template.lean').read_text()

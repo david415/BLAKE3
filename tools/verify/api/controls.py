@@ -50,12 +50,33 @@ CASES = [
     ('tweak-length', 'ffi_packed.rs', '    assert_eq!(counters.len(), outputs.len(), "counters and outputs must have the same length");',
      '    #[cfg(debug_assertions)]\n    assert_eq!(counters.len(), outputs.len(), "counters and outputs must have the same length");',
      'release', 'Tweak'),
+    ('dispatch-platform', 'ffi_packed.rs',
+     'if matches!(platform, Platform::SME2 { .. }) {\n        let groups = total / 16;',
+     'if matches!(platform, Platform::NEON { .. }) {\n        let groups = total / 16;', 'dev', 'Dispatch'),
+    ('dispatch-stride', 'ffi_packed.rs', 'done += groups * 11;', 'done += groups * 10;', 'dev', 'Dispatch'),
+    ('dispatch-overlap', 'ffi_packed.rs', 'run_neon(outputs, total - 11, 1);',
+     'run_neon(outputs, total - 10, 1);', 'dev', 'Dispatch'),
+    ('dispatch-threshold', 'ffi_packed.rs', 'if rem >= pad_min {',
+     'if if cfg!(debug_assertions) { rem >= pad_min } else { rem > pad_min } {', 'release', 'Dispatch'),
 ]
+
+
+def dispatch_failure(name, proof_error, errors):
+    # The disputed operand must reach the proof goal, not just the translation.
+    kind, operand = {
+        'dispatch-platform': ('Application type mismatch', 'platform.Platform.SME2 => ok false'),
+        'dispatch-stride': ('unsolved goals', 'q * 10#usize'),
+        'dispatch-overlap': ('Application type mismatch', 'Slice.len row - 10#usize'),
+        'dispatch-threshold': ('Application type mismatch', 'rem2 > threshold'),
+    }[name]
+    assert kind in proof_error and operand in errors, (name, proof_error, operand)
 
 
 def reject(folder, name, file, old, new, profile, module):
     proof_error, errors = check_mutation('check.py', folder, name, file, old, new, profile, module, 300)
-    if name == 'degree':
+    if module == 'Dispatch':
+        dispatch_failure(name, proof_error, errors)
+    elif name == 'degree':
         # The proof uses an equality constructor: require the disagreement
         # between the extracted NEON branch and the expected degree.
         assert 'Application type mismatch' in proof_error and 'rfl' in errors

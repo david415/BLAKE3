@@ -89,16 +89,46 @@ class ApiRunnerTests(unittest.TestCase):
                                 ("range::Step", "backward_overflowing"))
         )
         step = b"core.iter.range.IteratorRange.next core.iter.range.StepUsize"
-        self.assertEqual(iterator_models(warnings, step), ["zip", "forward_overflowing", "backward_overflowing"])
+        colored = warnings.replace("[Warn ]", "[\x1b[93mWarn\x1b[39m ]")
+        self.assertEqual(iterator_models(colored, step), ["zip", "forward_overflowing", "backward_overflowing"])
         for used in (b"forward_overflowing", b"backward_overflowing"):
             with self.assertRaises(AssertionError):
                 iterator_models(warnings, step + b"\n" + used)
         for bad in (warnings.replace("forward_overflowing", "forward_checked"),
+                    warnings.replace("range::Step", "range::Other"),
                     warnings + "\n[Warn ] unexpected", warnings + "\n[Error] failed"):
             with self.assertRaises(AssertionError):
                 iterator_models(bad, step)
-        with self.assertRaises(AssertionError):
-            iterator_models(warnings, b"")
+        for calls in (b"", step + b"\n" + step):
+            with self.assertRaises(AssertionError):
+                iterator_models(warnings, calls)
+
+    def test_dispatch_binding_is_local_and_preserves_callback_calls(self):
+        from block import bind_dispatch
+        before = b"| platform.Platform.NEON => ok 16#usize\n"
+        after = b"\n\n| platform.Platform.SME2 => ok 128#usize\n"
+        callback = b"core.ops.function.FnMut T\n"
+        signature = b"def ffi_packed.run_packed_aarch64\n" + callback * 3 + b"  := do\n"
+        body = b"| platform.Platform.NEON => ok false\n| platform.Platform.SME2 => ok true\n" + b"cb.call_mut\n" * 4
+        raw = before + signature + body + b"ok row" + after
+        bound = bind_dispatch(raw)
+        self.assertTrue(bound.startswith(before) and bound.endswith(after))
+        self.assertEqual(bound.count(b"FnMutWithRow OUT T"), 3)
+        self.assertEqual(bound.count(b"| actual_api.platform.Platform."), 2)
+        self.assertEqual(bound.count(b"cb.call_mut\n"), 4)
+        misplaced = raw.replace(callback, b"", 1).replace(body, callback + body)
+        for broken in (misplaced, raw.replace(b"cb.call_mut", b"skip", 1), raw + callback):
+            with self.assertRaises(AssertionError):
+                bind_dispatch(broken)
+
+    def test_dispatch_controls_require_the_disputed_operand_in_the_proof_error(self):
+        from controls import dispatch_failure
+        line = "Dispatch.lean:182:17: error: Application type mismatch: The argument"
+        err = line + "\nbut is expected to have type\n      let i ← Slice.len row - 10#usize"
+        dispatch_failure("dispatch-overlap", line, err)
+        for name, evidence in (("dispatch-platform", err), ("dispatch-overlap", err.replace("10#", "11#"))):
+            with self.assertRaises(AssertionError):
+                dispatch_failure(name, line, evidence)
 
     def test_control_lifetime_and_failure_propagation(self):
         # Exercise the CLI choice of output lifetime without provisioning any tools.

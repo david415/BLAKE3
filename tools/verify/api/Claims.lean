@@ -1,6 +1,7 @@
 import Walk.Model
 import BlockClaims
 import Tweak
+import Dispatch
 import Root.Join
 import Backend
 
@@ -35,6 +36,8 @@ import Backend
 #print axioms Tweak.mismatch
 #print axioms Tweak.many
 #print axioms Tweak.xof
+#print axioms Dispatch.realized
+#print axioms Dispatch.coverage
 #print axioms Top.place
 #print axioms Top.invalid
 #print axioms Top.last
