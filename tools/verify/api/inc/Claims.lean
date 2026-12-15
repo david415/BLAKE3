@@ -1,0 +1,29 @@
+import Lifecycle
+
+#print axioms IncVerify.runtime_consistent
+#print axioms IncVerify.from_core_state_exact
+#print axioms IncVerify.from_core_exact
+#print axioms IncVerify.is_plain_exact
+#print axioms IncVerify.fresh_key_ok
+#print axioms IncVerify.fresh_key_nonfresh_refused
+#print axioms IncVerify.push_group_overflow_refused
+#print axioms IncVerify.push_group_nonempty_chunk_refused
+#print axioms IncVerify.push_group_unaligned_counter_refused
+#print axioms IncVerify.push_group_first_group_two_halves
+#print axioms IncVerify.push_group_later_group_single_cv
+#print axioms IncVerify.take_held_exact
+#print axioms IncVerify.take_held_short_stage_refused
+#print axioms IncVerify.hasher_core_reset_exact
+#print axioms IncVerify.hasher_reset_exact
+#print axioms IncVerify.hasher_reset_recovers_poison
+#print axioms IncVerify.root_output_empty_stage_c2sp
+#print axioms IncVerify.root_output_partial_chunk_c2sp
+#print axioms IncVerify.root_output_unaligned_counter_c2sp
+#print axioms IncVerify.root_output_tail_apart_zero_c2sp
+#print axioms IncVerify.root_output_tail_apart_above_c2sp
+#print axioms IncVerify.finalize_poisoned_refused
+#print axioms IncVerify.finalize_c2sp
+#print axioms IncVerify.finalize_xof_poisoned_refused
+#print axioms IncVerify.finalize_xof_c2sp
+#print axioms IncVerify.update_c2sp
+#print axioms IncVerify.update_split_c2sp

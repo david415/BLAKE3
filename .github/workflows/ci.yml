@@ -773,9 +773,9 @@ jobs:
         PYTHONPATH="$RUNNER_TEMP/z3" ${{ matrix.python }} -W default -m unittest discover -s tools/verify -t tools/verify -p 'test_*.py' -v
         ${{ matrix.python }} -W default tools/unsafe_reasons.py
 
-  # Rust-to-C2SP Lean 4 API source proofs (AArch64 39 statements + x86-64 Linux
-  # 53 statements + streaming ChunkState/Output/Merkle/XOF OutputReader 35 statements,
-  # both dev and release profiles replayed by leanchecker).
+  # Rust-to-C2SP Lean 4 API source proofs (all 9 suites = 283 statements across
+  # blake3-servil-core and multi-threaded blake3-servil, both dev and release
+  # profiles replayed by leanchecker).
   # Uses the exact same one-command hash-pinned runner documented for users.
   api_proofs:
     name: Rust-to-C2SP Lean 4 API proofs

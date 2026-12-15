@@ -2,8 +2,8 @@ import Lanes
 import Wire
 import Fold
 
-/-! Top-level claims manifest for `tools/verify/api/threads/` (20 public statements
-    across 18 unmodified `blake3-servil` (`threads/`) roots, zero `src/` edits). -/
+/-! Top-level claims manifest for `tools/verify/api/threads/` (26 public statements
+    across 24 unmodified `blake3-servil` (`threads/`) roots, zero `src/` edits). -/
 open ThreadsVerify
 
 #print axioms ThreadsVerify.runtime_consistent

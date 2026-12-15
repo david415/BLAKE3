@@ -17,23 +17,40 @@ import run as api_run  # noqa: E402
 class ApiRunnerTests(unittest.TestCase):
     def test_pinned_versions_match_check_drivers(self):
         drivers = sorted(p.name for p in API.glob("*check.py"))
-        self.assertGreaterEqual(len(drivers), 6, "expected aarch64, x86, stream, hasher, extra, and threads check drivers")
+        self.assertGreaterEqual(
+            len(drivers),
+            9,
+            "expected aarch64, x86, stream, hasher, extra, threads, inc, tree, and batch check drivers",
+        )
         for drv_name in drivers:
             src = (API / drv_name).read_text(encoding="utf-8")
             self.assertIn(f"RUST = '{api_run.RUST_COMMIT}'", src, f"RUST commit drift in {drv_name}")
             self.assertIn(f"LEAN = '{api_run.LEAN_COMMIT}'", src, f"LEAN commit drift in {drv_name}")
             self.assertIn(f"AENEAS = '{api_run.AENEAS_TAG}'", src, f"AENEAS tag drift in {drv_name}")
 
-    def test_resolve_suites_includes_streaming_xof_hasher_extra_and_threads_proofs(self):
-        self.assertEqual(api_run.resolve_suites("all"), ["aarch64", "x86-linux", "stream-x86", "hasher", "extra", "threads"])
+    def test_resolve_suites_includes_all_nine_proof_suites(self):
+        self.assertEqual(
+            api_run.resolve_suites("all"),
+            ["aarch64", "x86-linux", "stream-x86", "hasher", "extra", "threads", "inc", "tree", "batch"],
+        )
         self.assertEqual(
             api_run.resolve_suites("all-targets"),
-            ["aarch64", "x86-linux", "x86-macos", "stream-x86", "stream-x86-macos", "hasher", "extra", "threads"],
+            [
+                "aarch64",
+                "x86-linux",
+                "x86-macos",
+                "stream-x86",
+                "stream-x86-macos",
+                "hasher",
+                "extra",
+                "threads",
+                "inc",
+                "tree",
+                "batch",
+            ],
         )
-        self.assertEqual(api_run.resolve_suites("stream-x86"), ["stream-x86"])
-        self.assertEqual(api_run.resolve_suites("hasher"), ["hasher"])
-        self.assertEqual(api_run.resolve_suites("extra"), ["extra"])
-        self.assertEqual(api_run.resolve_suites("threads"), ["threads"])
+        for s in ("stream-x86", "hasher", "extra", "threads", "inc", "tree", "batch"):
+            self.assertEqual(api_run.resolve_suites(s), [s])
 
     def test_archive_manifest_has_valid_sha256_and_hosts(self):
         hex64 = re.compile(r"^[0-9a-f]{64}$")

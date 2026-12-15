@@ -4,9 +4,9 @@
 Used identically by normal users and GitHub Actions CI so formal verification
 stays automated, reproducible, and free of maintainer-only setup steps:
 
-    python3 tools/verify/api/run.py                 # AArch64 (39) + x86-64 Linux (53) + streaming/XOF (35) + hasher (21) + extra (27) + threads (26)
+    python3 tools/verify/api/run.py                 # all 9 suites (283 statements), dev + release
     python3 tools/verify/api/run.py --suite all-targets  # also x86-64 macOS (53 + 35)
-    python3 tools/verify/api/run.py --controls      # run all 77 planted semantic Rust fault controls
+    python3 tools/verify/api/run.py --controls      # run all 115 planted semantic Rust fault controls
     python3 tools/verify/api/run.py --bootstrap-only
 
 Downloads are verified by SHA-256 before extraction into `--toolchain-dir`
@@ -82,6 +82,9 @@ SUITES: dict[str, tuple[str, ...]] = {
     "hasher": ("hasher_check.py",),
     "extra": ("extra_check.py",),
     "threads": ("threads_check.py",),
+    "inc": ("inc_check.py",),
+    "tree": ("tree_check.py",),
+    "batch": ("batch_check.py",),
 }
 
 ENV_STRIP_EXACT = frozenset({
@@ -377,9 +380,21 @@ def ensure_cargo_cache(cargo_home: Path) -> None:
 
 def resolve_suites(choice: str) -> list[str]:
     if choice == "all":
-        return ["aarch64", "x86-linux", "stream-x86", "hasher", "extra", "threads"]
+        return ["aarch64", "x86-linux", "stream-x86", "hasher", "extra", "threads", "inc", "tree", "batch"]
     if choice == "all-targets":
-        return ["aarch64", "x86-linux", "x86-macos", "stream-x86", "stream-x86-macos", "hasher", "extra", "threads"]
+        return [
+            "aarch64",
+            "x86-linux",
+            "x86-macos",
+            "stream-x86",
+            "stream-x86-macos",
+            "hasher",
+            "extra",
+            "threads",
+            "inc",
+            "tree",
+            "batch",
+        ]
     return [choice]
 
 
@@ -402,11 +417,14 @@ def run_suite(name: str, out_dir: Path, env: dict[str, str]) -> tuple[str, float
 
 def run_controls(out_dir: Path, env: dict[str, str], jobs: int) -> None:
     sys.path.insert(0, str(API))
+    import batch_controls
     import controls as aarch64_controls
     import extra_controls
     import hasher_controls
+    import inc_controls
     import stream_controls
     import threads_controls
+    import tree_controls
     import x86_controls
 
     tasks: list[tuple[str, object, Path, tuple[object, ...]]] = []
@@ -422,12 +440,24 @@ def run_controls(out_dir: Path, env: dict[str, str], jobs: int) -> None:
         tasks.append((f"extra/{case[0]}", extra_controls.reject, out_dir / "controls-extra" / case[0], case))
     for case in threads_controls.CASES:
         tasks.append((f"threads/{case[0]}", threads_controls.reject, out_dir / "controls-threads" / case[0], case))
-    (out_dir / "controls-aarch64").mkdir(parents=True, exist_ok=True)
-    (out_dir / "controls-x86").mkdir(parents=True, exist_ok=True)
-    (out_dir / "controls-stream").mkdir(parents=True, exist_ok=True)
-    (out_dir / "controls-hasher").mkdir(parents=True, exist_ok=True)
-    (out_dir / "controls-extra").mkdir(parents=True, exist_ok=True)
-    (out_dir / "controls-threads").mkdir(parents=True, exist_ok=True)
+    for case in inc_controls.CASES:
+        tasks.append((f"inc/{case[0]}", inc_controls.reject, out_dir / "controls-inc" / case[0], case))
+    for case in tree_controls.CASES:
+        tasks.append((f"tree/{case[0]}", tree_controls.reject, out_dir / "controls-tree" / case[0], case))
+    for case in batch_controls.CASES:
+        tasks.append((f"batch/{case[0]}", batch_controls.reject, out_dir / "controls-batch" / case[0], case))
+    for sub in (
+        "controls-aarch64",
+        "controls-x86",
+        "controls-stream",
+        "controls-hasher",
+        "controls-extra",
+        "controls-threads",
+        "controls-inc",
+        "controls-tree",
+        "controls-batch",
+    ):
+        (out_dir / sub).mkdir(parents=True, exist_ok=True)
 
     old_env = os.environ.copy()
     os.environ.clear()
@@ -453,7 +483,7 @@ def main(argv: list[str] | None = None) -> int:
         "--suite",
         choices=("all", "all-targets", *SUITES.keys()),
         default="all",
-        help="proof suite(s) to run (default: all = aarch64 + x86-linux + stream-x86)",
+        help="proof suite(s) to run (default: all = 9 suites, 283 statements)",
     )
     parser.add_argument(
         "--toolchain-dir",
@@ -473,7 +503,7 @@ def main(argv: list[str] | None = None) -> int:
         default=min(2, os.cpu_count() or 1),
         help="parallel workers for proof suites / controls",
     )
-    parser.add_argument("--controls", action="store_true", help="also run all 77 planted semantic fault controls")
+    parser.add_argument("--controls", action="store_true", help="also run all 115 planted semantic fault controls")
     parser.add_argument("--bootstrap-only", action="store_true", help="only provision and verify the pinned toolchain")
     args = parser.parse_args(argv)
 
