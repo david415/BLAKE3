@@ -1,7 +1,7 @@
 """Extract unmodified blake3-servil (threads/) std::io wrappers (OutputReader::read,
-Hasher::{new, update, finalize, finalize_xof, write, flush}), progressive streaming
+Hasher::{new, update, update_reader, finalize, finalize_xof, write, flush}), progressive streaming
 I/O (io::{fill, stream_heap, copy_wide}), and heap-backed owning batches (OwnedBatch,
-Packed<N>) with Charon + Aeneas, prove 23 Lean claims against C2SP Blake3.lean, and
+Packed<N>) with Charon + Aeneas, prove 25 Lean claims against C2SP Blake3.lean, and
 replay the exported proof certificate with leanchecker in both dev and release profiles.
 
 Run from the repository root:
@@ -49,7 +49,6 @@ START_FROM = (
 EXCLUDE = (
     'crate::wrappers::_::update_with_internal',
     'crate::wrappers::_::as_core_slice_mut',
-    'crate::wrappers::_::update_reader',
     'crate::wrappers::{core::io::seek::Seek for crate::wrappers::OutputReader}',
 )
 
@@ -89,6 +88,8 @@ CLAIMS = (
     'StdioVerify.io_copy_wide_unhinted_exact',
     'StdioVerify.io_copy_wide_hinted_exact',
     'StdioVerify.io_copy_wide_c2sp_compose',
+    'StdioVerify.hasher_update_reader_precheck',
+    'StdioVerify.hasher_update_reader_c2sp',
 )
 
 DEFINITIONS = (
@@ -107,6 +108,7 @@ DEFINITIONS = (
     'threads_std.wrappers.OutputReader.Insts.AllocIoReadRead.read',
     'threads_std.wrappers.Hasher.new',
     'threads_std.wrappers.Hasher.update',
+    'threads_std.wrappers.Hasher.update_reader',
     'threads_std.wrappers.Hasher.finalize',
     'threads_std.wrappers.Hasher.finalize_xof',
     'threads_std.wrappers.Hasher.Insts.CoreIoWriteWrite.write',
@@ -131,6 +133,28 @@ open Aeneas Aeneas.Std Result threads_std StdioVerify
         wrappers.OutputReader.Insts.AllocIoReadRead.read r buf = ok (.Ok len, r', buf') ∧
         len.val = n ∧ r'.stream = r.stream ∧ r'.pos.val = r.pos.val + n ∧
         buf'.val = (List.range n).map (fun i => u8of (r.stream (r.pos.val + i))) ++ buf.val.drop n)
+#check (hasher_update_reader_precheck :
+    ∀ [rt : StdioRuntime] {R : Type _} (inst : alloc.io.read.Read R)
+      (h : wrappers.Hasher) (r : R) (e : Aeneas.Std.Error),
+      rt.hasher_update h (Std.Array.to_slice (Std.Array.empty U8)) = fail e →
+      wrappers.Hasher.update_reader inst h r = fail e)
+#check (hasher_update_reader_c2sp :
+    ∀ [rt : StdioRuntime], StdioContract rt → ∀ {R : Type _} (inst : alloc.io.read.Read R)
+      (h : wrappers.Hasher) (r : R) (steps : List ReadStep),
+      ReadModel inst r steps → h.poisoned = false →
+      (∀ c : U64, h.hint = some c → 0 < c.val) →
+      (h.absorbed ++ streamBytes steps).length < 2 ^ 64 →
+      let saved := { h with absorbed := h.absorbed ++ streamBytes steps }
+      ∃ (res : core.result.Result wrappers.Hasher core.io.error.Error)
+        (back : core.result.Result wrappers.Hasher core.io.error.Error → wrappers.Hasher)
+        (out : blake3_servil_core.Hash),
+        wrappers.Hasher.update_reader inst h r = ok (res, back) ∧
+        (match streamOutcome steps with
+         | .Ok _ => res = .Ok saved ∧ ∀ changed, back (.Ok changed) = changed
+         | .Err e => res = .Err e) ∧
+        back res = saved ∧ wrappers.Hasher.finalize (back res) = ok out ∧
+        bytes out.val = Blake3.blake3 (cvWords h.key) (u8ToWord h.flags)
+          (bytes (h.absorbed ++ streamBytes steps)) 32)
 #check (io_copy_wide_c2sp_compose :
     ∀ [rt : StdioRuntime], StdioContract rt → ∀ {R : Type _} (inst : alloc.io.read.Read R)
       (h : wrappers.Hasher) (r : R) (steps : List ReadStep),
@@ -211,6 +235,21 @@ def check_profile_delta(dev_dir: Path, rel_dir: Path) -> dict:
     }
 
 
+def bind_reader_residual(funs: str) -> str:
+    """Bind only the discarded writeback of update_reader's error conversion."""
+    start = 'def wrappers.Hasher.update_reader\n'
+    assert funs.count(start) == 1
+    before, sep, rest = funs.partition(start)
+    reader, end, after = rest.partition('\n\n')
+    op = 'core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual'
+    args = 'wrappers.Hasher (core.convert.FromSame core.io.error.Error) residual'
+    assert reader.count(op) == 1 and re.search(
+        r'let \(\w+, _\) ←\n +' + re.escape(op) + r'\n +' + re.escape(args) + r'\n', reader)
+    bound = reader.replace(op, 'fromResidualBorrow')
+    assert bound.replace('fromResidualBorrow', op) == reader
+    return before + sep + bound + end + after
+
+
 def prepare_generated(raw_dir: Path, gen_api: Path):
     shutil.copy2(STDIO_DIR / 'Api' / 'TypesExternal.lean', gen_api / 'TypesExternal.lean')
     shutil.copy2(STDIO_DIR / 'Api' / 'FunsExternal.lean', gen_api / 'FunsExternal.lean')
@@ -223,7 +262,7 @@ def prepare_generated(raw_dir: Path, gen_api: Path):
     marker = f'namespace {NS}\n'
     assert marker in funs
     funs = funs.replace(marker, marker + 'variable [rt : StdioRuntime]\n', 1)
-    (gen_api / 'Funs.lean').write_text(funs)
+    (gen_api / 'Funs.lean').write_text(bind_reader_residual(funs))
 
 
 def extract_and_stage(prof: str, target: str, w: Path, staged_src: Path, c_env: dict):

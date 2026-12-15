@@ -173,7 +173,7 @@ The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `
 
 ## Owning batches, `std::io` adapters and streaming reads
 
-[stdio_check.py](stdio_check.py) checks **23 statements** covering a reader model and **19 definitions** in
+[stdio_check.py](stdio_check.py) checks **25 statements** covering a reader model and **20 definitions** in
 `threads/src/{block,io,wrappers}.rs` for `aarch64-apple-darwin` (1 MiB heap cap).
 
 * [OwnedAndPacked.lean](stdio/OwnedAndPacked.lean) checks `OwnedBatch` slot rounding,
@@ -185,8 +185,19 @@ The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `
   `u64::MAX` (including EOF and the untouched buffer tail), `Hasher` writes and flushes,
   `fill` retries on `Interrupted`, and rejection of an oversized first read. For a finite
   [ReadModel](stdio/Contract.lean) trace, `stream_heap` and `copy_wide` feed the bytes
-  to the hasher in order **before** propagating a read error. After success, finalization
-  yields the C2SP digest of the previous input followed by the bytes just read.
+  to the hasher in order **before** propagating a read error.
+* The public `Hasher::update_reader` proof covers both success and an I/O error.
+  In either case, finalizing the resulting state gives the C2SP digest of the prior
+  input followed by the bytes delivered. The wrapper returns the modeled error
+  unchanged. On success, changes through the returned `&mut Self` write back to
+  the caller. Separately, if the initial empty core update fails, the wrapper
+  propagates that failure without requiring any reader contract. This does not
+  prove which core states panic or model the reader's external side effects.
+* For `?` on the error path, the generated call discards an extra writeback field
+  that the pinned prelude's `from_residual` does not supply. A [reversible binding](stdio_check.py)
+  restricted to this call uses [fromResidualBorrow](stdio/Api/FunsExternal.lean):
+  it runs the original conversion and pairs its result with unit. No hasher is
+  borrowed through an error.
 * Reads may return any positive prefix that fits the supplied buffer. The theorem
   `capped_reader_model` exhibits a reader returning one byte at a time from a single
   chunk of arbitrary length, then an error. A trace fixes the positions of errors and
@@ -198,9 +209,10 @@ The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `
   unpoisoned states within the cumulative `2^64 - 1` byte limit. The optional heap
   capacity is positive when present; it is **not** the user's raw length hint. This
   suite does not prove the core implements the contract, cover infinite readers or
-  allocation failures, or extract `OutputReader::seek` or `Hasher::update_reader`.
-* [stdio_controls.py](stdio_controls.py) plants twelve faults, including truncating the
-  line count, omitting the write and propagating the read error before hashing.
+  allocation failures, or extract `OutputReader::seek`.
+* [stdio_controls.py](stdio_controls.py) plants fifteen faults, including truncating the
+  line count, omitting the write, skipping the initial empty update in release,
+  swallowing a read error and rolling back bytes already delivered.
 
 ## Run on a fresh checkout
 
@@ -254,7 +266,7 @@ python3 -I -B tools/verify/api/tree_controls.py "$HOME/tmp/controls-tree"
 # Zero-axiom Batch/Part/Prepared slot layout (#458), many::assert_slots (#419), and SME2 batch-sizing proofs (26 statements, 12 fault controls):
 python3 -I -B tools/verify/api/batch_check.py "$HOME/tmp/check-batch"
 python3 -I -B tools/verify/api/batch_controls.py "$HOME/tmp/controls-batch"
-# OwnedBatch, Packed<N>, std::io and streaming copy (23 statements, 12 fault controls):
+# OwnedBatch, Packed<N>, std::io and streaming copy (25 statements, 15 fault controls):
 python3 -I -B tools/verify/api/stdio_check.py "$HOME/tmp/check-stdio"
 python3 -I -B tools/verify/api/stdio_controls.py "$HOME/tmp/controls-stdio"
 ```

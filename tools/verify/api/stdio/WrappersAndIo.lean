@@ -881,6 +881,21 @@ theorem hasher_finalize_xof_c2sp [rt : StdioRuntime] (hc : StdioContract rt)
          blake3_servil_core.incremental.Hasher.finalize_xof
   simp [hr]
 
+private theorem copy_wide_exact [rt : StdioRuntime] (hc : StdioContract rt)
+    {R : Type _} (inst : alloc.io.read.Read R) (h : wrappers.Hasher) (r : R)
+    (steps : List ReadStep) (hrm : ReadModel inst r steps)
+    (hp : h.poisoned = false) (hhint_ok : ∀ c : U64, h.hint = some c → 0 < c.val)
+    (hroom : (h.absorbed ++ streamBytes steps).length < 2 ^ 64) :
+    io.copy_wide inst r h = ok (streamOutcome steps,
+      { h with absorbed := h.absorbed ++ streamBytes steps }) := by
+  cases hh : h.hint with
+  | none =>
+    obtain ⟨_, run, rfl⟩ := io_copy_wide_unhinted_exact hc inst r h steps hrm hh hp hroom
+    simpa only [hh] using run
+  | some c =>
+    obtain ⟨_, run, rfl⟩ := io_copy_wide_hinted_exact hc inst r h c steps hrm hh (hhint_ok c hh) hp hroom
+    simpa only [hh] using run
+
 /-- **Theorem (`StdioVerify.io_copy_wide_c2sp_compose`):** End-to-end
     `io::copy_wide` followed by `Hasher::finalize` (for both unhinted 8 KiB→64 KiB→1 MiB
     progressive streaming and hinted heap streaming) produces the exact C2SP
@@ -896,17 +911,66 @@ theorem io_copy_wide_c2sp_compose [rt : StdioRuntime] (hc : StdioContract rt)
       wrappers.Hasher.finalize h' = ok out ∧
       bytes out.val = Blake3.blake3 (cvWords h.key) (u8ToWord h.flags)
         (bytes (h.absorbed ++ streamBytes steps)) 32 := by
-  have hcw : ∃ h', io.copy_wide inst r h = ok (streamOutcome steps, h') ∧
-      h' = { h with absorbed := h.absorbed ++ streamBytes steps } := by
-    cases hh : h.hint with
-    | none => simpa [hh] using io_copy_wide_unhinted_exact hc inst r h steps hrm hh hp hroom
-    | some c => simpa [hh] using io_copy_wide_hinted_exact hc inst r h c steps hrm hh (hhint_ok c hh) hp hroom
-  obtain ⟨h', hcw_ok, hh'⟩ := hcw
-  rw [hok] at hcw_ok
-  have hp' : h'.poisoned = false := by rw [hh']; exact hp
-  obtain ⟨out, hout, hbytes⟩ := hc.hasher_finalize_exact h' hp'
-  refine ⟨h', out, hcw_ok, ?_, by rw [hbytes, hh']⟩
-  unfold wrappers.Hasher.finalize blake3_servil_core.incremental.Hasher.finalize
-  exact hout
+  have run := copy_wide_exact hc inst h r steps hrm hp hhint_ok hroom
+  rw [hok] at run
+  let saved := { h with absorbed := h.absorbed ++ streamBytes steps }
+  obtain ⟨out, hout, digest⟩ := hc.hasher_finalize_exact saved hp
+  exact ⟨saved, out, run, hout, digest⟩
+
+/-- If the initial empty core update fails (for example on a poisoned state),
+    the public wrapper propagates that failure, for any reader and input state.
+    The core's decision to fail is a premise, not part of the wrapper proof. -/
+theorem hasher_update_reader_precheck [rt : StdioRuntime]
+    {R : Type _} (inst : alloc.io.read.Read R) (h : wrappers.Hasher) (r : R)
+    (e : Aeneas.Std.Error)
+    (stop : rt.hasher_update h (Std.Array.to_slice (Std.Array.empty U8)) = fail e) :
+    wrappers.Hasher.update_reader inst h r = fail e := by
+  simp only [wrappers.Hasher.update_reader, blake3_servil_core.incremental.Hasher.update,
+    Std.lift, bind_ok, stop, bind_fail]
+
+/-- After `update_reader`, the hasher contains exactly the bytes delivered,
+    including bytes preceding a terminal I/O error. Returning `&mut Self` on
+    success also writes later changes through to the original hasher. -/
+theorem hasher_update_reader_c2sp [rt : StdioRuntime] (hc : StdioContract rt)
+    {R : Type _} (inst : alloc.io.read.Read R) (h : wrappers.Hasher) (r : R)
+    (steps : List ReadStep) (hrm : ReadModel inst r steps)
+    (hp : h.poisoned = false) (hhint_ok : ∀ c : U64, h.hint = some c → 0 < c.val)
+    (hroom : (h.absorbed ++ streamBytes steps).length < 2 ^ 64) :
+    let saved := { h with absorbed := h.absorbed ++ streamBytes steps }
+    ∃ (res : core.result.Result wrappers.Hasher core.io.error.Error)
+      (back : core.result.Result wrappers.Hasher core.io.error.Error → wrappers.Hasher)
+      (out : blake3_servil_core.Hash),
+      wrappers.Hasher.update_reader inst h r = ok (res, back) ∧
+      (match streamOutcome steps with
+       | .Ok _ => res = .Ok saved ∧ ∀ changed, back (.Ok changed) = changed
+       | .Err e => res = .Err e) ∧
+      back res = saved ∧ wrappers.Hasher.finalize (back res) = ok out ∧
+      bytes out.val = Blake3.blake3 (cvWords h.key) (u8ToWord h.flags)
+        (bytes (h.absorbed ++ streamBytes steps)) 32 := by
+  intro saved
+  let empty := Std.Array.to_slice (Std.Array.empty U8)
+  have he : empty.val = [] := rfl
+  obtain ⟨h0, back, initial, same⟩ := hc.hasher_update_ok h empty hp (by
+    rw [he, List.append_nil]; rw [List.length_append] at hroom; omega)
+  dsimp only [empty] at initial
+  rw [he, List.append_nil] at same
+  have unchanged : back h0 = h := same
+  have run := copy_wide_exact hc inst h r steps hrm hp hhint_ok hroom
+  obtain ⟨out, hout, digest⟩ := hc.hasher_finalize_exact saved hp
+  simp only [wrappers.Hasher.update_reader, blake3_servil_core.incremental.Hasher.update,
+    Std.lift, bind_ok, initial, uncurry_apply_pair, unchanged, run]
+  cases streamOutcome steps with
+  | Ok _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
+    refine ⟨.Ok saved, (fun x => match x with | .Ok h' => h' | _ => saved),
+      out, ?_, ⟨rfl, fun _ => rfl⟩, rfl, hout, digest⟩
+    rfl
+  | Err e =>
+    have residual : fromResidualBorrow wrappers.Hasher (core.convert.FromSame core.io.error.Error)
+        (.Err e) = ok (.Err e, ()) := by
+      simp [fromResidualBorrow, core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual]
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, residual, bind_ok, uncurry_apply_pair]
+    refine ⟨.Err e, fun _ => saved, out, ?_, rfl, rfl, hout, digest⟩
+    rfl
 
 end StdioVerify

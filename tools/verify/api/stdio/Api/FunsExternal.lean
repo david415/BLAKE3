@@ -72,6 +72,16 @@ def core.option.Option.and_then {T U F : Type _}
   | none => ok none
   | some x => inst.call_once f x
 
+/-- `?` returning `Result<&mut Hasher, Error>` asks for a second component
+    even on the residual branch. The error carries no mutable hasher borrow;
+    the generated call discards that component. Preserve the prelude's entire
+    conversion and supply only the unused field. -/
+def fromResidualBorrow (T : Type) (conv : core.convert.From core.io.error.Error core.io.error.Error)
+    (residual : core.result.Result Never core.io.error.Error) :
+    Result (core.result.Result T core.io.error.Error × Unit) := do
+  let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual T conv residual
+  ok (err, ())
+
 def core.result.Result.is_err {T E : Type _} : core.result.Result T E → Result Bool
   | .Ok _ => ok false
   | .Err _ => ok true

@@ -86,6 +86,32 @@ CASES: tuple[tuple[str, str, str, str, str, str], ...] = (
         'dev',
     ),
     (
+        'update_reader_skips_precheck',
+        'threads/src/wrappers.rs',
+        '        self.0.update(&[]);',
+        '        #[cfg(debug_assertions)]\n        self.0.update(&[]);',
+        'WrappersAndIo',
+        'release',
+    ),
+    (
+        'update_reader_swallows_error',
+        'threads/src/wrappers.rs',
+        '        crate::io::copy_wide(reader, self)?;',
+        '        let read = crate::io::copy_wide(reader, self);\n'
+        '        if read.is_err() { return Ok(self); }\n        read?;',
+        'WrappersAndIo',
+        'dev',
+    ),
+    (
+        'update_reader_rolls_back_on_error',
+        'threads/src/wrappers.rs',
+        '        crate::io::copy_wide(reader, self)?;',
+        '        let mut staged = self.clone();\n'
+        '        crate::io::copy_wide(reader, &mut staged)?;\n        *self = staged;',
+        'WrappersAndIo',
+        'dev',
+    ),
+    (
         'io_fill_stops_on_interrupted',
         'threads/src/io.rs',
         '            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,',
@@ -118,6 +144,20 @@ CASES: tuple[tuple[str, str, str, str, str, str], ...] = (
         'dev',
     ),
 )
+
+
+def reader_evidence(name: str, errors: str) -> None:
+    # Require the affected branch, not just an earlier simplification failure.
+    if name == 'update_reader_skips_precheck':
+        goal = ' '.join(errors.partition('⊢ ')[2].split())
+        assert 'io.copy_wide inst r h' in goal and '= fail e' in goal, name
+    else:
+        expected = 'ok (core.result.Result.Err e, fun x => saved)'
+        operand = {
+            'update_reader_swallows_error': 'core.result.Result.is_err (core.result.Result.Err e)',
+            'update_reader_rolls_back_on_error': 'ok (r1, fun r2 => h)',
+        }[name]
+        assert expected in errors and operand in errors, name
 
 
 def reject(folder: Path, name: str, rel: str, old: str, new: str, expected_mod: str, prof: str) -> dict:
@@ -170,6 +210,8 @@ def reject(folder: Path, name: str, rel: str, old: str, new: str, expected_mod: 
 
     p = try_lean(STDIO_DIR / f'{expected_mod}.lean', w / 'obj' / f'{expected_mod}.olean', STDIO_DIR)
     require_rejection(name, expected_mod, p.returncode, p.stdout)
+    if name.startswith('update_reader_'):
+        reader_evidence(name, p.stdout)
     elapsed = round(time.monotonic() - t0, 2)
     print(f'[stdio-control] PASS {name} ({prof}) -> rejected in {expected_mod} ({elapsed}s)', flush=True)
     return {'name': name, 'profile': prof, 'rejected_in': expected_mod, 'seconds': elapsed}

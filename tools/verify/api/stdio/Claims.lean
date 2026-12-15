@@ -1,6 +1,6 @@
 import WrappersAndIo
 
-/-! Top-level claims manifest for `tools/verify/api/stdio/` (23 public statements
+/-! Top-level claims manifest for `tools/verify/api/stdio/` (25 public statements
     across unmodified `blake3-servil` `threads/src/{block,io,wrappers}.rs`, zero
     `src/` or `threads/src/` edits). -/
 open StdioVerify
@@ -28,3 +28,5 @@ open StdioVerify
 #print axioms StdioVerify.io_copy_wide_unhinted_exact
 #print axioms StdioVerify.io_copy_wide_hinted_exact
 #print axioms StdioVerify.io_copy_wide_c2sp_compose
+#print axioms StdioVerify.hasher_update_reader_precheck
+#print axioms StdioVerify.hasher_update_reader_c2sp

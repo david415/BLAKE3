@@ -338,6 +338,38 @@ class ApiRunnerTests(unittest.TestCase):
                 with self.subTest(cause=cause, first=first), self.assertRaises(AssertionError):
                     require_rejection("fixture", "M", 1, first + "\n" + cause)
 
+    def test_update_reader_residual_binding_requires_an_unused_field(self):
+        from stdio_check import bind_reader_residual
+        op = "core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual"
+        start = "def wrappers.Hasher.update_reader\n"
+        call = (f"    let (r1, _) ←\n      {op}\n"
+                "        wrappers.Hasher (core.convert.FromSame core.io.error.Error) residual\n")
+        before = f"def other := {op} Unit conv residual\n\n"
+        after = "    ok (r1, back)\n\n" + before
+        raw = before + start + call + after
+        self.assertEqual(bind_reader_residual(raw), before + start + call.replace(op, "fromResidualBorrow") + after)
+        for broken in (raw.replace("r1, _", "r1, used"), raw.replace("FromSame", "Other"),
+                       raw.replace(call, call * 2), raw + start, raw.replace(start, ""),
+                       raw.replace(call, "") + call, raw.replace(call, call + "    let _ := fromResidualBorrow\n")):
+            with self.subTest(broken=broken), self.assertRaises(AssertionError):
+                bind_reader_residual(broken)
+
+    def test_update_reader_controls_require_the_affected_branch(self):
+        from stdio_controls import CASES, reader_evidence
+        pre = "update_reader_skips_precheck"
+        expected = "ok (core.result.Result.Err e, fun x => saved)"
+        fixtures = {
+            pre: ("release", "⊢ (do let (r, self1) ← io.copy_wide inst r h; ...) =\n    fail e"),
+            "update_reader_swallows_error": ("dev", "core.result.Result.is_err (core.result.Result.Err e)\n" + expected),
+            "update_reader_rolls_back_on_error": ("dev", "ok (r1, fun r2 => h)\n" + expected),
+        }
+        for name, (profile, log) in fixtures.items():
+            self.assertIn((name, "WrappersAndIo", profile), [(c[0], c[-2], c[-1]) for c in CASES])
+            reader_evidence(name, "stop : update = fail e\n" + log)
+            for partial in log.splitlines():
+                with self.subTest(name=name, partial=partial), self.assertRaises(AssertionError):
+                    reader_evidence(name, "stop : update = fail e\n" + partial)
+
     def test_stdio_profile_delta_catches_missing_release_checks(self):
         from stdio_check import check_profile_delta
         with tempfile.TemporaryDirectory() as td:
