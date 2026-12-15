@@ -489,9 +489,16 @@ impl Platform {
         round(&mut s, &m, 4);
         round(&mut s, &m, 5);
         round(&mut s, &m, 6);
-        for i in 0..8 {
-            cv[i] = s[i] ^ s[i + 8];
-        }
+        // Explicit 8-word feed-forward keeps the pure-Rust scalar compressor
+        // visible to Charon/Aeneas Lean 4 proofs (identical x86-64 codegen).
+        cv[0] = s[0] ^ s[8];
+        cv[1] = s[1] ^ s[9];
+        cv[2] = s[2] ^ s[10];
+        cv[3] = s[3] ^ s[11];
+        cv[4] = s[4] ^ s[12];
+        cv[5] = s[5] ^ s[13];
+        cv[6] = s[6] ^ s[14];
+        cv[7] = s[7] ^ s[15];
     }
 
     #[inline(always)]
@@ -855,7 +862,7 @@ struct CpuWords {
 /// (OSXSAVE): bits 26, 27 and 28.
 #[cfg(target_arch = "x86_64")]
 const fn os_saves_avx(leaf1_ecx: u32) -> bool {
-    let avx = (1 << 26) | (1 << 27) | (1 << 28);
+    let avx = (1u32 << 26u32) | (1u32 << 27u32) | (1u32 << 28u32);
     leaf1_ecx & avx == avx
 }
 
@@ -903,17 +910,17 @@ fn read_cpu_words() -> CpuWords {
 const fn features_of(words: CpuWords) -> u8 {
     use x86_bits::*;
     let mut features = READ;
-    let sse41_bits = (1 << 9) | (1 << 19);
+    let sse41_bits = (1u32 << 9u32) | (1u32 << 19u32);
     let has_sse41 = words.leaf1_ecx & sse41_bits == sse41_bits;
     if has_sse41 {
         features |= SSE41;
     }
     if has_sse41 && os_saves_avx(words.leaf1_ecx) {
         let (ymm, zmm) = (0b110, 0b1110_0110);
-        let has_avx2 = words.xcr0 & ymm == ymm && words.leaf7_ebx & (1 << 5) != 0;
+        let has_avx2 = words.xcr0 & ymm == ymm && words.leaf7_ebx & (1u32 << 5u32) != 0;
         if has_avx2 {
             features |= AVX2;
-            let f_vl = (1 << 16) | (1 << 31);
+            let f_vl = (1u32 << 16u32) | (1u32 << 31u32);
             if words.xcr0 & zmm == zmm && words.leaf7_ebx & f_vl == f_vl {
                 features |= AVX512;
                 if wide_cpu(words.amd, family(words.leaf1_eax)) {
@@ -937,8 +944,8 @@ fn read_x86_features() -> u8 {
 /// extended family where the base is 0xF.
 #[cfg(target_arch = "x86_64")]
 const fn family(eax: u32) -> u32 {
-    let base = (eax >> 8) & 0xF;
-    if base == 0xF { base + ((eax >> 20) & 0xFF) } else { base }
+    let base = (eax >> 8u32) & 0xF;
+    if base == 0xF { base + ((eax >> 20u32) & 0xFF) } else { base }
 }
 
 /// Whether the 32-input AVX-512 kernels pay on this CPU: AMD from family

@@ -1,0 +1,142 @@
+# Rust API checks
+
+These are source proofs of a slice of the library, not a claim about the whole crate or any binary. They are separate from the kernel proofs and from library builds. They add no build dependency or feature to the core.
+
+## Tree split
+
+[Split.lean](Split.lean) checks the Rust `throughput::left_len` and the internal `tree::left_len`. For **every** representable length above 1024 bytes the result is
+
+```
+1024 * Blake3.leftCount(ceil(length / 1024))
+```
+
+in mathematical integers. It is positive, strictly smaller than the input length and at least the remaining length. At or below 1024, both calls fail the assertion. No kernel, CPU detection, initialization or hash premise. The proof checks the subtractions, division, leading-zero calculation, shift, product, casts and `expect`. It does not assume the split is correct and does not claim to verify the entire walk. See the [C2SP definition](../../../c2sp/BLAKE3/Blake3.lean) and [tree rules](../../../c2sp/BLAKE3/Theorems.lean).
+
+## Generic tree algorithm
+
+[Walk.hash](Walk/Hash.lean) checks all lengths (including zero) at the generic `tree::hash` entry point. Given [seven kernel laws](Walk/Contract.lean), the translated Rust returns successfully and its 32 bytes equal `Blake3.blake3` for the same key, mode and input. This is **not** a proof of a concrete `PlatformKernels`, of every implementation satisfying the Rust trait, or of `TreeHasher::hash`, which also has other paths.
+
+* A [cut](Walk/Cut.lean) describes an ordered cover of a reference subtree. A tip covers one entire subtree. A fork splits at `Blake3.leftCount`. The left row's size is a power of two at least as large as the right's. Pairing can never cross the split too soon, and an odd child carries unchanged. [Chunk intervals](Walk/Chunks.lean) fix the slice and counter, including a partial last chunk. [Encoding](Walk/Codec.lean) distinguishes unrooted CVs from root output.
+* [Walk.wide](Walk/Wide.lean) covers nonempty input, room for counters and the prefetch distance, and space for at least `min(degree, chunks)` values. It proves a cut of the node, not merely that the result fits. Recursion decreases the actual byte length. The [scratch proof](Walk/Steps.lean) reconstructs the borrow, showing there is no gap between left and right. The [reduction loop](Walk/Children.lean) strictly decreases the actual live count until two ordered children remain. All three root scratch tiers and both shortcut decisions are checked. The arithmetic endpoint `1024*i + input.len() + ahead` stays fixed at the original length from the root. This is not permission to access bytes beyond a sub-slice.
+* The degree must be a power of two in 2..128. Kernels owe correct chunks, pairwise parents including carry, one-chunk and parent roots, and shortcut contracts. A declined shortcut preserves the buffer length. A successful subtree shortcut must supply a proper cut of two to degree slots, full width only on a power-of-two **byte** length. The other shortcut owes the two correct unrooted children. [Walk.shortcut](Walk/Steps.lean) checks the actual Rust guards without assuming `Laws`: the range test alone permits one value on a non-power-of-two length, which is not enough for `children`. [Walk.realized and Walk.five](Walk/Model.lean) build a witness that can use both shortcuts, including three values for five chunks at degree four. This checks consistency, not production code. The concrete obligations checked separately below use this same contract.
+
+## One block at an arbitrary counter
+
+[BlockClaims](BlockClaims.lean) and [Public](Public.lean) follow `TreeHasher::new`, optional `on_this_core`, `compress_at` and `Hash::as_bytes`. At 0 to 64 bytes inclusive they give the low 32 bytes of the C2SP root compression at **any** `u64` counter. Below `2^58` this is precisely the [XOF window](Window.lean) at byte `64 * counter`. A longer input is refused by `compress_at` without a native premise. [Packed](Packed.lean) covers padding, flags and both output widths (including the internal 16-byte case). The one compile-time width assertion lives with the original zip in `cv_prefix`; [Encode](Encode.lean) checks both valid widths and the translated assertion for all others. There is no runtime call at an invalid width.
+
+Three functions are external to these claims. Read the [models](Api/Block.lean), [contract](Kernel.lean) and [binding checks](block.py) together.
+
+1. `Platform::detect` must already succeed. Neither initialization nor self-test is proved. The selected platform paths and the `false` branch for this compression are checked.
+2. `call_in_place` must meet `C1`: one 64-byte block (including the actual padding), the original key, counter, and `length * 2^24 + flags` give the low eight compression words. The proof checks packing **above** this boundary. The native shim uses `x0 = x6` for the block and `x2 = x5` for the in-place result. Run `python3 tools/verify/prove_hybrid.py c1 c1u` separately on a supported assembly-proof host. This includes both joint aliases, and retains the separate input and last-block cases. The solver and its instruction model are not Lean. The symbol choice in the shim, memory representation, valid accesses, no other effects, trace hook, calling convention and return still need justification. The driver checks reviewed fingerprints to flag drift, not to prove these properties.
+3. Only `DeriveKey(str)` needs a successful `context_key` with the right first-phase bytes. Plain, keyed and `DeriveKeyWith` need no such premise. A prepared key is used as supplied.
+
+The driver inserts a `Runtime` parameter and qualifies one shadowed `platform` name. Undoing these two insertions must recover the original translation byte-for-byte. It checks every template signature. Aeneas warns about missing mixed zip; we supply the forward mutable/shared cases, chunk views, writebacks and conversions. [Compare.lean](Compare.lean) runs two translated iterator bodies on 380 shapes per profile against [ordinary Rust](fixture.rs), including empty inputs, unequal lengths in both directions, trailing bytes and untouched destinations. This is a model check, not a proof of the standard library.
+
+## Reconstructing a root from two stored values
+
+[Top.rebuild](Root/Join.lean) checks a second public path. For **any** existing `TreeHasher` and message longer than a chunk, give `Cv::at` and `LastCv::at` the two correct unrooted child values of this message in this domain, at the C2SP split. Both constructors succeed. `root_hash` and `Hash::as_bytes` return exactly the reference hash. With those same children **every other** claimed total length is refused. Storage and provenance are the caller's responsibility: valid positions cannot make arbitrary bytes the right CVs.
+
+* [Top.place and Top.invalid](Root/Place.lean) check packing and reading back every valid whole-subtree coordinate and refusing all invalid coordinates. `Top.configured` also covers mode construction and optional `on_this_core` under `DomainOf` (the observed key in the raw-context case). [Top.last](Root/Last.lean) characterizes acceptance **at the root's right starting positions**, including the `2^64-1` total-byte limit. `Top.unset` checks refusal before detection. `Top.check` checks the three conditions on the pair given valid level/index reads and room for the sum when adjacent.
+* This path requires initialized detection and **C1u**, not C1. The [unrolled contract](Root/Parent.lean) uses the same pointer arrangement, with length 64 and counter zero. Child byte order, parent and root flags, choice of `true`, and return serialization are proved above it. `Top.compatible` checks joint consistency, not native correctness. No `Walk.Laws` premise is needed if the correct children are supplied. The independent `Walk.root_children` conclusion describes those values.
+* Another `as_flattened` binding concatenates the two 32-byte arrays. `u64::trailing_zeros` uses `BitVec.ctz`. The 380 executable rows above also exercise these bindings (zero and every nonzero trailing count). No general claim about malformed internal fields, imported CV authenticity, or the production `subtree_cv` and `last_cv` methods.
+
+## Concrete serial adapter
+
+[Backend](Backend.lean) checks **two of the seven** methods on the real `tree::PlatformKernels` implementation:
+
+* `degree` calls `simd_degree` and selects 16 on NEON, 128 on SME2. No compression premise.
+* `parent_root` flattens the two CVs, sets `PARENT | ROOT`, uses counter zero and length 64, dispatches to ordinary **C1** and serializes the digest. This is a different route from the C1u call in `TreeHasher::root_hash`.
+
+The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `Runtime` it binds a separate [Pending](Api/FunsExternal.lean) parameter for exactly the five unverified methods: `chunks`, `parents`, `subtree`, `children` and `chunk_root`. `Backend.serial` gives the reference 32 bytes under `C1` and `Walk.Rows` for these five callbacks on the chosen domain and platform. `Backend.witness` checks consistency with a mathematical implementation. It does **not** discharge those assumptions for the production backend or check detection, hardware ownership, unsafe effects or other `TreeHasher::hash` paths. The generic proofs and the other public methods do not use `Pending`.
+
+## x86-64 Rust API, pure-Rust compression, and feature-lattice checks
+
+[x86_check.py](x86_check.py) runs the same offline dual-profile (`dev` and `release`) Charon/Aeneas/Lean 4.36.0 pipeline for x86-64 targets (`x86_64-unknown-linux-gnu` by default, and `x86_64-apple-darwin` for Tier 2 Intel macOS), sharing all target-independent Lean modules (`Walk/`, `Split`, `Window`, `Bytes`, `Key`, `Encode`, `BlockClaims`, `Root/Place`, `Root/Last`, `Root/Join`) and [certificate.py](certificate.py). It checks **53** source statements per profile:
+
+* **Pure-Rust BLAKE3 compression (zero assembly hypotheses).** [x86/ScalarCompress.lean](x86/ScalarCompress.lean) proves `X86Scalar.compress_eq`: the shipped pure-Rust `Platform::compress_in_place_x86_scalar_le32` (`src/platform.rs`, used on Zen 5 wide AVX-512 CPUs for inputs up to 32 bytes) computes the exact low eight words of C2SP `Blake3.BLAKE3_COMPRESS` across all seven rounds, quarter-round `g`, `MSG_SCHEDULE` permutations, little-endian message/counter decoding, and feed-forward XORs. [x86/Public.lean](x86/Public.lean) lifts this to `OneBlock.zen5_le32_no_asm`: the entire public `TreeHasher::new` → optional `on_this_core` → `compress_at` → `Hash::as_bytes` pipeline for `0..=32`-byte inputs on Zen 5 matches C2SP with **no assembly kernel premise**.
+* **x86-64 dispatch, one-block, stored-root, and concrete serial adapter.** [x86/Kernel.lean](x86/Kernel.lean), [x86/Packed.lean](x86/Packed.lean), [x86/Public.lean](x86/Public.lean), [x86/Root/Parent.lean](x86/Root/Parent.lean), and [x86/Backend.lean](x86/Backend.lean) verify `Platform::compress_in_place` across `SSE41`, `AVX2`, and `AVX512` (under `C1_x86`, backed separately by `prove_x86.py`), `hasher::parent_output` / `Output::root_hash` (both `dev` with `debug_assert_eq!(counter, 0)` and `release`), and **four of seven** `tree::PlatformKernels` methods directly (`degree` ∈ {4, 8, 32}, `parent_root`, unconditional `subtree = None`, and unconditional `children = None`), leaving only `chunks`, `parents`, and `chunk_root` in [x86/Api/FunsExternal.lean](x86/Api/FunsExternal.lean)'s `Pending` slot.
+* **Universal CPUID/XCR0 feature-licensing lattice.** [x86/Features.lean](x86/Features.lean) proves `os_saves_avx`, `cpuid_has_leaf`, `wide_cpu`, `family`, `features_of`, `features_of_lattice_sound`, and `x86_platform` symbolically over **all `2^{129}` possible `CpuWords`**, establishing `WIDE → AVX512 → AVX2 → SSE41`, mandatory `READ`, and full OS `XCR0` register-save checks (`YMM` bits 1–2 for AVX2; opmask + `ZMM` bits 5–7 for AVX-512) before licensing SIMD kernels.
+* **Shared tree-geometry helpers.** [x86/Helpers.lean](x86/Helpers.lean) proves `tree::left_chunks` equals `Blake3.leftCount` for every representable `n ≥ 2` (and refuses `n < 2`), and proves `throughput::level_of` returns `k` if and only if `len = 1024 * 2^k` (`k ≤ 53`) and refuses all other `u64` inputs.
+
+## Streaming `ChunkState`, `Output`, Merkle helpers, and seekable XOF `OutputReader` checks
+
+[stream_check.py](stream_check.py) runs the same offline dual-profile (`dev` and `release`) Charon/Aeneas/Lean 4.36.0 pipeline on the unmodified streaming chunk, Merkle-geometry, parent-node, and seekable XOF source (`src/hasher.rs`, `src/lib.rs`, `src/platform.rs`) for `x86_64-unknown-linux-gnu` and `x86_64-apple-darwin`, checking **35** source statements per profile:
+
+* **Streaming `ChunkState` and `Output` ([stream/Chunk.lean](stream/Chunk.lean)).** Under `C1` only (and reusing the pure-Rust Zen-5 scalar proof `X86Scalar.compress_eq` for `<= 32`-byte blocks), proves `ChunkState::new`, `count`, `start_flag`, `Platform::compress_blocks`, `ChunkState::update` (every branch: partial buffer fill, full-block flush with zero-tail restoration, multi-block `compress_blocks`, trailing buffer fill, and fail-closed overflow refusal above `1024` bytes in both `dev` and `release`), `ChunkState::output` equal to C2SP `Blake3.chunkNode`, `Output::chaining_value`, `Output::root_bytes`, and arbitrary-split multi-call streaming invariance (`Chunk.streaming_split_invariant`).
+* **Seekable XOF `OutputReader` and past-`2^64-1` refusal ([stream/Xof.lean](stream/Xof.lean)).** Under `C_xof` (`compress_xof` and `xof_many`, backed separately by `prove_output.py` and `prove_output8.py`), proves `Output::root_output_block`, `OutputReader::{new, position, remaining, set_position, fill_one_block, fill}`, block-cache coherence (`ValidReader`: `cache_valid` holds only strictly mid-block, `set_position` and block-boundary completion invalidate the cache), fail-closed refusal of reads past byte `2^64 - 1` in both `dev` and `release` (`Xof.fill_past_end_refused`), and arbitrary-split multi-call streaming XOF equivalence (`Xof.streaming_split_invariant`) against C2SP `Blake3.output`.
+* **Merkle subtree alignment, overflow saturation, and parent-node XOF composition ([stream/Extra.lean](stream/Extra.lean)).** Proves `hasher::ones` (exact 64-bit popcount `≤ 64`), `hasher::subtree_len` (for every `counter < 2^54` and `1024 < remaining`, overflow-free execution returning the strictly largest power-of-two chunk subtree `1024 * 2^k ≤ remaining` with `2^k ∣ counter`), `ChunkState::saturate_count` and its compile-time byte-count assertion (`(2^54 - 1) * 1024 + 15 * 64 + 63 = 2^64 - 1`), and `hasher::parent_output` equal to C2SP `Blake3.parentNode` — composed end-to-end with `Output::chaining_value`, `Output::root_bytes`, and seekable `OutputReader::new → set_position → fill`.
+* **Planted semantic fault controls ([stream_controls.py](stream_controls.py)).** Fourteen planted Rust faults — including release-only past-`2^64-1` XOF guard removal, release-only chunk overflow guard removal, stale `OutputReader` cache on seek or block boundary, missing `ROOT`/`CHUNK_START`/`CHUNK_END` flags, omitted zero-tail buffer clear on flush, big-endian `le_bytes`, off-by-one shift or omitted low-bit mask in `subtree_len`, swapped children in `parent_output`, and short `saturate_count` — each translate cleanly and fail in their exact target Lean module (`Xof`, `Chunk`, `Kernel`, or `Extra`).
+
+## Incremental `Hasher` state machine, `hasher::{push, fill}`, `Hash`, and `convenience::hash` checks
+
+[hasher_check.py](hasher_check.py) runs the same offline dual-profile (`dev` and `release`) Charon/Aeneas/Lean 4.36.0 pipeline on the unmodified incremental `Hasher` state machine, lazy Merkle stack promotion, and public `Hash`/`convenience::hash` entry points (`src/incremental.rs`, `src/hasher.rs`, `src/lib.rs`, `src/convenience.rs`), checking **21** additional source statements per profile:
+
+* **1-byte `HasherState` / `HintCode` bijection and poison/re-entry guards ([hasher/State.lean](hasher/State.lean)).** Proves `HintCode::from_hint` exact page-quantized encoding and saturation at `253` (`1 MiB`), `HasherState::{encode, decode}` exact left-inverse bijection on all reachable states (`Ready 0..=253`, `Finishing = 254`, `Poisoned = 255`, formally making `(Finishing|Poisoned) + hint` unrepresentable), `incremental::check_input_room` exact `2^64 - 1` message-length domain guard (`ok ()` iff `count + incoming < 2^64`, `fail .panic` otherwise), `Hasher::mark_finishing` `#465` poison fail-stop and `finalize_each` duplicate-hasher detection, `Hasher::clear_finishing`, `Domain::is_plain`, exact overflow-free `HasherCore::count` and `Hasher::count`, and `Hasher::is_plain_single_chunk_staged`.
+* **Public `Hash` and `convenience::hash` ([hasher/HashApi.lean](hasher/HashApi.lean)).** Proves `Hash::{as_bytes, from_bytes}` roundtrip bijection, `Hash::from_slice` exact 32-byte acceptance/rejection, and `convenience::hash` dispatch with `Blake3.IV` and `flags = 0` against C2SP `Blake3.hash`.
+* **Lazy Merkle stack push & chunk-boundary rollover ([hasher/StackFill.lean](hasher/StackFill.lean)).** Proves `hasher::push` exact binary-counter merge (`popcount(counter - initial)`) + CV push, and `hasher::fill` across all three regimes (empty chunk no-op, partial-chunk accumulation with empty remainder and untouched stack, and full-chunk rollover computing `Output::chaining_value`, pushing onto `CvStack`, initializing `ChunkState::new key (counter + 1) flags platform`, and returning the exact unconsumed tail).
+* **Planted semantic fault controls ([hasher_controls.py](hasher_controls.py)).** Ten planted Rust faults across `src/convenience.rs`, `src/incremental.rs`, `src/lib.rs`, and `src/hasher.rs` (wrong flags in `convenience::hash`, wrong `HintCode` threshold or saturation, `Finishing` tag collision, off-by-one `check_input_room`, inverted `mark_finishing` or `Domain::is_plain`, strict `<` single-chunk staged bound, wrong `push` merge target, and skipped counter increment in `fill`), each translating cleanly and failing in its exact target Lean module (`HashApi`, `State`, or `StackFill`).
+
+## Constant-time slice equality, C ABI descriptors, `Domain`/`Mode` key derivation, and parallel Merkle-tree algebra checks
+
+[extra_check.py](extra_check.py) runs the same offline dual-profile (`dev` and `release`) Charon/Aeneas/Lean 4.36.0 pipeline on 22 additional unmodified roots across `src/ct.rs`, `src/output_common.rs`, `src/lib.rs`, and `src/throughput.rs`, checking **27** additional source statements per profile:
+
+* **Constant-time slice comparison, views, and C ABI descriptor zero-padding ([extra/CtDesc.lean](extra/CtDesc.lean)).** Proves `ct::eq_slice_32` exact length-32 rejection and equality under `ct::eq_32`, `ContextKey::{from_bytes, as_bytes}` bijection, `Hash::as_slice` / `HexHash::as_bytes` exact views, and `output_common::Input::new` exact zero-initialization of all 6 C ABI padding bytes.
+* **`context_key` and all four `Domain::from_mode` variants ([extra/DomainMode.lean](extra/DomainMode.lean)).** Closes the raw-context `throughput::context_key` cut against C2SP `Blake3.blake3 Blake3.IV Blake3.DERIVE_KEY_CONTEXT`, and proves `Domain::{plain, from_mode, key, flags}` and `TreeHasher::of_domain` exact against C2SP `Blake3.lean` across `Plain`, `Keyed`, `DeriveKey` (two-stage `Blake3.derive_key`), and `DeriveKeyWith`.
+* **Parallel Merkle-tree coordinate algebra and right-edge reduction ([extra/TreeAlgebra.lean](extra/TreeAlgebra.lean)).** Proves `throughput::level_of` exact power-of-two chunk height and refusal, `throughput::place` & `throughput::subtree_place` exact packing and `1024 * 2^level` length check, `throughput::half_places` & `Cv::halves_bytes` exact parallel-pool sibling guard (accepting valid child halves and refusing swapped, unset, or wrong-subtree CVs), `Cv`/`LastCv` accessors, and `TreeHasher::last_parent_cv` exact right-edge C2SP `Blake3.parentNode` merge and non-sibling refusal.
+* **Planted semantic fault controls ([extra_controls.py](extra_controls.py)).** Ten planted Rust faults across `src/ct.rs`, `src/output_common.rs`, `src/lib.rs`, and `src/throughput.rs`, each translating cleanly and failing in its exact target Lean module (`CtDesc`, `DomainMode`, or `TreeAlgebra`).
+
+## Run on a fresh checkout
+
+### One-command runner (recommended for users and CI)
+
+Normal users and GitHub Actions CI (`Rust-to-C2SP Lean 4 API proofs` in `.github/workflows/ci.yml`) run the same hash-pinned script, which verifies and caches the exact pinned Rust nightly, Lean `4.36.0`, Aeneas/Charon, Mathlib prelude, and clean Cargo cache under `~/.cache/blake3-servil-api-verify`:
+
+```sh
+python3 tools/verify/api/run.py                     # AArch64 (39) + x86-64 Linux (53) + streaming/XOF (35) + hasher (21) + extra (27) = 175, dev + release
+python3 tools/verify/api/run.py --suite all-targets # also check x86_64-apple-darwin (53 + 35)
+python3 tools/verify/api/run.py --controls          # also run all 65 planted semantic fault controls
+```
+
+### Manual driver invocation (bring your own toolchain)
+
+Supported host configurations: macOS (`otool`, `DYLD_LIBRARY_PATH`) and Linux (`ldd`, `LD_LIBRARY_PATH`), with CPython 3.11+, GNU `timeout` with `-k`, Rustup `nightly-2026-11-25` (rustc `739adecd4`, `rustc-dev`, `rust-src`, `llvm-tools`, plus the target's `rust-std`), Cargo cache populated for `tools/release/Cargo.lock`. No Cargo profile, flags, config or compiler overrides. If needed, use a separate populated `CARGO_HOME` with no config files and run in a directory with no parent Cargo config. Use Aeneas `nightly-2026.12.12-b89ab1e` and bundled Charon 0.1.341, including the built `backends/lean` and `.lake/packages` at its manifest revisions. Use the Lean 4.36.0 release (`611c117bf`) with `leanexport` and `leanchecker`. These tools are isolated from the repository's other Lean pins. Do not update those pins.
+
+```sh
+export RUSTUP_TOOLCHAIN=nightly-2026-11-25
+export AEB=/absolute/path/to/aeneas-release/backends/lean
+export LEANBIN=/absolute/path/to/lean-4.36.0/bin
+export PATH="$AEB/../..:$LEANBIN:$PATH"
+mkdir -p "$HOME/tmp"
+# AArch64 (39 statements, 19 fault controls):
+python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
+python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
+# x86-64 Linux & Intel macOS (53 statements each, 12 fault controls):
+python3 -I -B tools/verify/api/x86_check.py "$HOME/tmp/check-x86-linux" x86_64-unknown-linux-gnu
+python3 -I -B tools/verify/api/x86_check.py "$HOME/tmp/check-x86-macos" x86_64-apple-darwin
+python3 -I -B tools/verify/api/x86_controls.py "$HOME/tmp/controls-x86"
+# Streaming ChunkState, Output, Merkle helpers, and seekable XOF OutputReader (35 statements each, 14 fault controls):
+python3 -I -B tools/verify/api/stream_check.py "$HOME/tmp/check-stream-linux" x86_64-unknown-linux-gnu
+python3 -I -B tools/verify/api/stream_check.py "$HOME/tmp/check-stream-macos" x86_64-apple-darwin
+python3 -I -B tools/verify/api/stream_controls.py "$HOME/tmp/controls-stream"
+```
+
+Each command requires a new output directory outside the checkout. The driver builds two clean copies offline using the release lock. It checks development (overflow and UB checks on) and release (off) **independently**. Rust contract checks are off in both. Each proof uses the actual operators it gets. The driver then checks the arithmetic lowering differences without depending on local variable names. `passed.json` is written only after both successes. It records the target, both proof digests, theorem/definition inventories and external correctness hypotheses by claim. These labels are a review aid, not a derivation of assumptions. Read the precise statements for input conditions. The driver does not run the native proofs. Each profile has a `checked.json` with source, compiler and proof fingerprints, `raw/` for LLBC and the original translation, `gen/` for Lean inputs, logs and a `proof.ndjson` kernel export. No template is compiled as axioms.
+
+The controls change only disposable copies. A split off by one must stop the proof after successful translation. Removing the short-length assertion in release only must leave the development proof green and stop the release proof. The walk checks must also catch a counter advanced in bytes instead of chunks, stopping at three children, reversing the pair, losing the whole-tree guard and dropping the right length from `ahead`. The one-block controls cover the root bit, counter, length shift, byte order, padding and width. The stored-root controls change the level encoding, maximum right length, child order and total-length check. The adapter checks change NEON's degree and omit the root flag from its parent. A timeout or unrelated compilation error is not success.
+
+## Check locally without running a producer's build
+
+With your own verified copy of [certificate.py](certificate.py), Lean tools and an independently approved `passed.json` for these **reviewed** exports:
+
+```sh
+python3 -I -B tools/verify/api/certificate.py /path/to/dev/proof.ndjson "$MY_POLICY" dev
+python3 -I -B tools/verify/api/certificate.py /path/to/release/proof.ndjson "$MY_POLICY" release
+```
+
+The reader checks the exact export digest, names, axiom inventory and terms, not an attached claim about its origin. Don't get the script or acceptance policy solely from the bundle being checked. To establish correspondence to source, inspect the statement and rerun `check.py` on that source. A certificate passing for one target is not evidence for other targets, or for code inlined or linked into a particular application.
+
+## Relying-on boundary and maintenance
+
+This verification relies on the specification, Rust/MIR extraction, Charon, Aeneas and its standard library models, and the Lean kernel. Only `propext`, `Classical.choice` and `Quot.sound` are admitted as axioms. The extra [prelude](Api/FunsExternal.lean) supplies `TryFrom<u64> for usize` through Aeneas's own checked conversion, a failing (unreachable) formatter and inclusive-range membership (used only for a fresh `usize` range). The split and generic walk do not use the three external Rust slots above. Assertion failure is modeled; text and unwinding are not. UB checks are not a proof of absence of UB.
+
+For each covered change, a core maintainer should regenerate and record the two profiles on the exact revision, check the assumption list, rerun the controls and measure repair time separately from execution time. Missing or stale evidence leaves coverage open. This command neither posts a status nor modifies a release gate.

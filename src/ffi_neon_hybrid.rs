@@ -777,7 +777,13 @@ fn compress_in_place_with<const UNROLLED: bool>(cv: &mut CVWords, block: &[u8; B
     // The one block is both first and last: the kernel ORs flags_start
     // into the first block and flags_end into the last, so the flags go
     // in as the base and the two per-position fields stay zero.
-    let packed = flags as u64 | (block_len as u64) << 24;
+    let packed = flags as u64 | (block_len as u64) << 24u32;
+    call_in_place::<UNROLLED>(cv, block, counter, packed);
+}
+
+// The one-block C1/C1u call. Packing stays in the caller; key and output coincide.
+#[inline(always)]
+fn call_in_place<const UNROLLED: bool>(cv: &mut CVWords, block: &[u8; BLOCK_LEN], counter: u64, packed: u64) {
     // `cv` is key and output at once; see compress_blocks.
     let cv_ptr = cv.as_mut_ptr();
     let kernel: unsafe extern "C" fn(*const u8, u64, *const u32, u64, u64, *mut u8, *const u8) =

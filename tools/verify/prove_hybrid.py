@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(__file__))
 from z3 import BitVec, BitVecVal, Concat, Extract, ZeroExt, simplify, eq, Solver, unsat
@@ -109,12 +110,15 @@ def byte_symbols(name, n):
     return [BitVec(f"{name}{i}", 8) for i in range(n)]
 
 
-def prove_c1(obj, blocks, alias, entry="blake3_servil_hybrid_c1", end="blake3_servil_hybrid_k1_end"):
+def prove_c1(obj, blocks, alias, entry="blake3_servil_hybrid_c1", end="blake3_servil_hybrid_k1_end", *, input_is_last=False):
     """c1/c1u(input, blocks, key, counter, packed, out, last): the chaining
     value of `blocks` blocks, the first blocks-1 from `input`, the last
     from `last`, every block at `counter`, the first with flags | start,
     the last with flags | end and block length last_len (packed =
-    flags | start << 8 | end << 16 | last_len << 24); out may be key."""
+    flags | start << 8 | end << 16 | last_len << 24); out may be key.
+    In the one-block in-place call the first and last pointers also coincide."""
+    if input_is_last and (blocks != 1 or not alias):
+        raise ValueError("the joint alias case is one block in place")
     inp = byte_symbols("in", 64 * (blocks - 1))
     last = byte_symbols("last", 64)
     key = byte_symbols("key", 32)
@@ -133,6 +137,10 @@ def prove_c1(obj, blocks, alias, entry="blake3_servil_hybrid_c1", end="blake3_se
     m.x[4] = ZeroExt(32, Concat(last_len, end, start, flags))
     m.x[5] = Ptr("key" if alias else "out", 0)
     m.x[6] = Ptr("last", 0)
+    if input_is_last:
+        # ffi_neon_hybrid.rs passes the block twice and the CV twice.
+        # Keep the separate, zero-readable-byte prefix cases as well.
+        m.x[0] = m.x[6]
     s.run_and_check_abi()
     cv = spec.words(key)
     for i in range(blocks):
@@ -344,27 +352,36 @@ def prove_last(obj, n, blocks):
     return m.steps
 
 
+class Case(NamedTuple):
+    name: str
+    blocks: int
+    out_is_key: bool = False
+    input_is_last: bool = False
+
+
 def cases(only):
-    """Every (kernel, block count) case: c1 apart from and equal to key,
+    """Every (kernel, block count) case: c1/c1u with both alias patterns,
     the k and p kernels, the q kernels at every partial chunk, and the l
     kernels at every block count with independent last blocks and lengths."""
     out = []
     for blocks in range(1, 17):
         for alias in (False, True):
-            out.append(("c1", blocks, alias))
-            out.append(("c1u", blocks, alias))
+            out.append(Case("c1", blocks, alias))
+            out.append(Case("c1u", blocks, alias))
+    for name in ("c1", "c1u"):
+        out.append(Case(name, 1, out_is_key=True, input_is_last=True))
     for name in ([f"k{n}" for n in range(2, 11)] + [f"p{n}" for n in (2, 3, 4, 5, 7, 8, 9)]
                  + [f"kn{n}" for n in (2, 4, 5, 6, 8)] + [f"pn{n}" for n in (2, 4, 5, 6, 10)]):
         for blocks in (range(1, 17) if name[0] == "k" or name in ("pn6", "pn10") else [1]):
-            out.append((name, blocks, False))
+            out.append(Case(name, blocks))
     for n in range(2, 10):
         for pblocks in range(1, 17):
-            out.append((f"q{n}", pblocks, False))
-    out += [("x1", 1, False), ("x4", 1, False), ("x8", 1, False)]
+            out.append(Case(f"q{n}", pblocks))
+    out += [Case("x1", 1), Case("x4", 1), Case("x8", 1)]
     for n in (2, 3, 4, 5, 7, 8, 9):
         for blocks in range(1, 17):
-            out.append((f"l{n}", blocks, False))
-    return [c for c in out if not only or c[0] in only]
+            out.append(Case(f"l{n}", blocks))
+    return [c for c in out if not only or c.name in only]
 
 
 OBJ = None
@@ -374,13 +391,13 @@ def prove_case(case):
     global OBJ
     if OBJ is None:
         OBJ = assemble()
-    name, blocks, alias = case
+    name, blocks, alias, same_block = case
     t = time.time()
     try:
         if name == "c1":
-            steps = prove_c1(OBJ, blocks, alias)
+            steps = prove_c1(OBJ, blocks, alias, input_is_last=same_block)
         elif name == "c1u":
-            steps = prove_c1(OBJ, blocks, alias, "blake3_servil_hybrid_c1u", "blake3_servil_hybrid_k1u_end")
+            steps = prove_c1(OBJ, blocks, alias, "blake3_servil_hybrid_c1u", "blake3_servil_hybrid_k1u_end", input_is_last=same_block)
         elif name[0] == "q":
             steps = prove_partial(OBJ, int(name[1:]), blocks)
         elif name[0] == "x":
@@ -392,6 +409,8 @@ def prove_case(case):
     except Unproved as e:
         return case, f"NOT PROVED: {e}"
     what = f"partial chunk of {blocks} blocks" if name[0] == "q" else f"{blocks} blocks" + (", out = key" if alias else "")
+    if same_block:
+        what += ", input = last"
     return case, f"proved ({what}, {steps} instructions, {time.time() - t:.1f} s)"
 
 
@@ -402,11 +421,11 @@ def main():
     aarch64.symbols(OBJ)
     aarch64.text_bytes(OBJ)
     todo = sorted(cases(set(sys.argv[1:])),
-                  key=lambda c: -(int("".join(ch for ch in c[0] if ch.isdigit()) or 1) * (16 if c[0][0] == "q" else c[1])))
+                  key=lambda c: -(int("".join(ch for ch in c.name if ch.isdigit()) or 1) * (16 if c.name[0] == "q" else c.blocks)))
     failed = 0
     # Every CPU: a case holds under 400 MB (CPython, October 22).
-    for (name, _, _), verdict in workers.each(prove_case, todo, len(todo)):
-        print(f"{name}: {verdict}", flush=True)
+    for case, verdict in workers.each(prove_case, todo, len(todo)):
+        print(f"{case.name}: {verdict}", flush=True)
         failed += verdict.startswith("NOT")
     print(f"{len(todo) - failed} of {len(todo)} cases proved")
     sys.exit(1 if failed else 0)

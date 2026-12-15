@@ -102,6 +102,7 @@ cargo nextest run --release -p test_vectors
 sh tools/check-builds.sh            # the builds the suites leave out
 RUSTFLAGS="--cfg shuttle" cargo test --release -p blake3-servil --test shuttle_finish --test shuttle_park   # the pool's handshakes, every schedule a model checker tries
 cargo-causal --base origin/next                    # Causal Testing: verify changed tests flip RED on BASE -> GREEN on HEAD (~10-20 s)
+python3 tools/verify/api/run.py                    # Rust-to-C2SP Lean 4 source proofs (AArch64 + x86-64, dev + release + leanchecker; same runner as CI)
 ```
 
 The root `Cargo.toml` defines the single 4-crate workspace

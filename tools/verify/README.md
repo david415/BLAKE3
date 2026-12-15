@@ -3,10 +3,18 @@
 These tools compare assembled kernels with the compression function of the
 Lean specification of BLAKE3 (`c2sp/BLAKE3/`). A completed case covers every
 input, key, counter, and flags value under its harness's contract.
+See [the Rust API check](api/README.md) for separate, offline Lean 4.36.0
+proofs of `throughput::left_len`, `tree::left_chunks`, `throughput::level_of`,
+the generic tree walk, `TreeHasher::compress_at`, `TreeHasher::root_hash`,
+the AArch64 (`check.py`, 39 statements) and x86-64 (`x86_check.py`, 53
+statements for Linux and Intel macOS) serial tree adapters, the pure-Rust
+`compress_in_place_x86_scalar_le32` BLAKE3 compressor (zero assembly
+premises), and the universal `2^{129}`-state x86-64 CPUID/XCR0 feature lattice.
 
 Commands:
 
-    python3 tools/verify/prove_hybrid.py [KERNEL...]   # c/blake3_neon_hybrid_aarch64.S: c1, k2-k10, p2-p9, q2-q9, l2-l9, kn, pn, x1, x4, x8 (511 cases, about 6 minutes on 16 CPUs)
+    python3 tools/verify/prove_hybrid.py [KERNEL...]   # c/blake3_neon_hybrid_aarch64.S: c1, c1u, k2-k10, p2-p9, q2-q9, l2-l9, kn, pn, x1, x4, x8 (575 cases)
+    python3 tools/verify/prove_hybrid.py c1 c1u        # 66 cases, including both one-block joint aliases
     python3 tools/verify/prove_sme2.py [KERNEL...]     # c/blake3_sme2_aarch64.S: chunks, chunks_at, messages, parents, xof, and the chunk and parent kernels at every group count (36 cases, minutes); c/blake3_sme2_hybrid_aarch64.S: chunks_x2 (2 cases, 2 min)
     python3 tools/verify/prove_sme2.py xof_every messages_every x2_every  # the other kernels at every group count (x2_every about 12 minutes)
     python3 tools/verify/lean/emit.py                   # the definition, from the Lean specification (needs Lean)
@@ -161,10 +169,17 @@ inputs, pointers are (region, offset) pairs. The run checks:
   are outside it.
 - **objdump's disassembly** of the assembled object, and the assembler.
 - **The contracts as the harnesses state them**: the input buffers apart
-  from each other and from `out` (c1 also with `out` equal to `key`, as
-  `compress_in_place` calls it), `packed` with zero upper bits, and the
+  from each other and from `out`, except for the C1/C1u aliases below,
+  `packed` with zero upper bits, and the
   q kernels' table layout (`prove_partial`). A caller that breaks them
-  is outside the proof; the Rust callers are covered by tests.
+  is outside the proof. These cases check the kernels, not their Rust callers.
+
+For C1 and C1u, each block count is checked with `out` separate from
+`key` and with `out = key`, always against the original key. At count one,
+keep both cases with no bytes readable through `input`. Also run the exact
+pointer arrangement of `ffi_neon_hybrid.rs`: `input = last` (one readable
+64-byte block) **and** `key = out` (one writable 32-byte CV). The packed
+bytes remain symbolic, including the caller's case with start and end zero.
 
 **Induction** (`induction.py`): two successive arrivals at a loop's head are
 generalized into one state at a symbolic iteration K (positions equal in

@@ -1,0 +1,107 @@
+"""One-block translation boundary. No rewritten operations or proof axioms."""
+from hashlib import sha256
+import re
+
+ROOTS = ['throughput::TreeHasher::new', 'throughput::TreeHasher::on_this_core',
+         'throughput::TreeHasher::compress_at', 'Hash::as_bytes']
+CUTS = {'platform::_::detect': 'platform.Platform.detect',
+        'throughput::context_key': 'throughput.context_key',
+        'neon_hybrid::call_in_place': 'neon_hybrid.call_in_place'}
+PENDING = {f'tree::_::{n}':f'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.{n}'
+           for n in ('chunks','parents','children','subtree','chunk_root')}
+CUTS.update(PENDING)
+CHUNKS = 'core.slice.iter.ChunksExactMut'
+MODELS = {'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut',
+          'core.slice.SliceArray.as_flattened', 'core.num.U64.trailing_zeros',
+          CHUNKS+'.Insts.CoreIterTraitsIteratorIteratorMutASlice.next',
+          'U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from'}
+CLAIMS = {'OneBlock.'+n: ['Ready','C1'] for n in ('keyed','plain','prepared')}
+CLAIMS.update({
+    'OneBlock.derive': ['Ready','C1','context_key'],
+    'OneBlock.xof': ['Ready','C1','DomainOf'], 'OneBlock.complete': ['Ready','C1','DomainOf'],
+    'OneBlock.compress_at': ['Ready','C1'], 'OneBlock.too_long': ['Ready'],
+    'OneBlock.selected': ['Ready'], 'OneBlock.scalar': ['C1'], 'OneBlock.rejected': [],
+    'OneBlock.packed': [], 'OneBlock.Encode.invalid_width': [], 'OneBlock.instance_exists': [],
+})
+
+# Changes require review of the evidence, NOT because the Lean proof
+# checks these files. It only checks a statement conditional on C1.
+NATIVE = {
+    'c/blake3_neon_hybrid_aarch64.S': '9fdbaa9f62b9b0dcd945aecac304e4f7a511a00f8f2e63f0ef548a2729c4d730',
+    'tools/verify/prove_hybrid.py': '5205784f0eac1c55687fbdd355a990d020855477b894d78c905fbf6bffc28fe4',
+    'tools/verify/aarch64.py': 'fd8476e7433cd692269c6ac09e226fda8b2d52c6cddc4a89527d3794f6111536',
+    'tools/verify/canon.py': '54eca59a839ee764baacc348cc973001169e43aef0d1348d6c7bad482c3b9d1a',
+    'tools/verify/mem_contract.py': 'd15aa699cc54f20240873b398568972a580e9c89502010d7f526b64478795aff',
+    'tools/verify/terms.py': 'a0c9c171163bfb4fc90aafe0d1d8b4a3d1cb778cc702959c69ce74e693d972eb',
+    'tools/verify/vector.py': '1a32053c0f4d9ec0fad26f8dada52a948021bc740b357bcb22ccf3b61c03f642',
+    'tools/verify/lean/compress.json': '09c3934abe97f15393d01bac8c0f258ed434b2ab9d5dd51af3d1e350f3f64aff',
+    'tools/verify/lean_spec.py': '8d087d6bb314d3a97da89a6a168841b21c598526e8ab45e33812d7869402976d',
+}
+
+
+def reviewed(root, inputs):
+    for name, digest in NATIVE.items():
+        assert inputs[name] == digest, f'review native evidence: {name}'
+    src = (root/'src/ffi_neon_hybrid.rs').read_text()
+    trace = (root/'src/trace.rs').read_text()
+    for text, start, digest in (
+        (src, 'fn call_in_place<', '9c277a5d2d453ad070503aaa5ed9c276a0fd56654f2506b0aa85501f452cbfc2'),
+        (trace, 'pub(crate) fn ran_kernel(', '7e201abdd2e838ca0565cbec0a3445abb72659d82cda509ba8bb3c3c83f83959')):
+        assert text.count(start) == 1
+        i = text.index(start)
+        body = text[i:text.index('\n}', i)+2]
+        assert sha256(body.encode()).hexdigest() == digest, f'review native boundary: {start}'
+    # Include the extern block's ABI, attributes and signatures of c1 and c1u.
+    start, stop = 'mod asm {', '        pub fn blake3_servil_hybrid_k1('
+    assert src.count(start) == src.count(stop) == 1
+    externs = src[src.index(start):src.index(stop)]
+    assert sha256(externs.encode()).hexdigest() == '0e956c07a330ac613ec48addffb03873bb29c1d83a385e813aca6b516370d8b8'
+
+
+def bind(raw, gen, tr, crate, diagnostics, models):
+    """Require exactly the Runtime and Pending boundaries in LLBC and Aeneas."""
+    opaque = {d['def_id']: d['lean_name'] for d in tr['functions'] if d['is_opaque'] and d['is_local']}
+    assert set(opaque.values()) == set(CUTS.values()) and len(opaque) == len(CUTS)
+    local = [d for d in crate['fun_decls'] if d and d['item_meta']['is_local']]
+    assert all(d['body'] == 'Opaque' or 'Structured' in d['body'] for d in local)
+    assert set(opaque) == {d['def_id'] for d in local if d['body'] == 'Opaque'}
+    assert {d['lean_name'] for d in tr['functions'] if d['is_opaque']} == models | set(CUTS.values())
+    assert {p.name for p in raw.glob('*.lean')} == {
+        'Funs.lean','Types.lean','FunsExternal_Template.lean','TypesExternal_Template.lean'}
+    assert [d['lean_name'] for d in tr['types'] if d['lean_file']=='TypesExternal_Template.lean'] == [CHUNKS]
+    t = (raw/'TypesExternal_Template.lean').read_text()
+    assert re.findall(r'^axiom (.*)$', t, re.M) == [CHUNKS+' (T : Type _) : Type']
+    # The pinned prelude lacks mixed mutable/shared zip. Only this warning is expected.
+    clean = re.sub(r'\x1b\[[0-9;]*m', '', diagnostics)
+    warnings = [s for s in clean.splitlines() if s.startswith('[Warn')]
+    assert len(warnings) == 1 and "information for item 'zip'" in warnings[0] and '[Error' not in clean
+    funs = (raw/'Funs.lean').read_bytes()
+    assert funs.count(b'Iterator.zip.trait_default') == 3
+    assert funs.count(b'Zip.Insts.CoreIterTraitsIteratorIteratorPair.next') == 3
+    ns, host = b'namespace actual_api\n', b'variable [host : Runtime] [pending : Pending]\n'
+    # Parameter `platform` shadows the namespace in one invocation.
+    # Fully qualify only that use. Removing the two insertions recovers every byte.
+    use = b'platform.Platform.compress_in_place platform '
+    assert funs.count(ns) == funs.count(use) == 1
+    qualified = b'actual_api.' + use
+    bound = funs.replace(ns, ns+host).replace(use, qualified)
+    assert bound.replace(host, b'').replace(qualified, use) == funs
+    (gen/'Api').mkdir()
+    (gen/'Api/Types.lean').write_bytes((raw/'Types.lean').read_bytes())
+    (gen/'Api/Funs.lean').write_bytes(bound)
+
+    # Type-check all the supplied replacements against the generated declarations.
+    template = (raw/'FunsExternal_Template.lean').read_text()
+    examples = ['import Api.Funs', 'open Aeneas Aeneas.Std Result actual_api',
+                'example (T : Type) : Type := actual_api.'+CHUNKS+' T']
+    seen = set()
+    for name, sig in re.findall(r'^axiom\s+([\w.]+)(.*?)(?=\n\n|\Z)', template, re.M | re.S):
+        assert name not in seen
+        seen.add(name)
+        ext = name in CUTS.values()
+        slot = 'Pending' if name in PENDING.values() else 'Runtime'
+        args = (' r' if ext else '') + ''.join(' '+v for v in re.findall(r'[({](\w+)\s*:\s+', sig))
+        examples.append('example' + (f' (r : {slot})' if ext else '') + sig.rstrip() +
+                        ' := @actual_api.' + name + args)
+    assert seen == models | set(CUTS.values()) and len(seen) == template.count('axiom')
+    (gen/'Signatures.lean').write_text('\n'.join(examples)+'\n')

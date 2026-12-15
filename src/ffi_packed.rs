@@ -587,12 +587,19 @@ fn hash_packed_groups_x86(input: &[u8], len: usize, key: &CVWords, root_flags: u
 /// writing the first `OUT` (`16` or `32`) digest bytes.
 #[inline]
 pub(crate) fn compress_one_at<const OUT: usize>(input: &[u8], counter: u64, key: &CVWords, flags: u8, platform: Platform) -> [u8; OUT] {
-    const { assert!(OUT == 16 || OUT == 32, "compress_one_at outputs are 16 or 32 bytes") };
+    // cv_prefix checks OUT at compile time.
     assert!(input.len() <= crate::BLOCK_LEN, "single-block input must be <= 64 bytes, got {}", input.len());
     let mut block = [0u8; crate::BLOCK_LEN];
     block[..input.len()].copy_from_slice(input);
     let mut cv = *key;
     platform.compress_in_place(&mut cv, &block, u8::try_from(input.len()).expect("len <= 64"), counter, flags | CHUNK_START | CHUNK_END | ROOT);
+    cv_prefix(&cv)
+}
+
+// The first OUT bytes in little-endian order.
+#[inline(always)]
+fn cv_prefix<const OUT: usize>(cv: &CVWords) -> [u8; OUT] {
+    const { assert!(OUT == 16 || OUT == 32, "compress_one_at outputs are 16 or 32 bytes") };
     let mut out = [0u8; OUT];
     for (dst, &w) in out.chunks_exact_mut(4).zip(cv.iter()) {
         dst.copy_from_slice(&w.to_le_bytes());

@@ -2,11 +2,13 @@ name: tests
 
 on:
   # Started by hand for a promotion candidate that touches code for other
-  # targets (x86), and for every pull
+  # targets (x86), on a weekly schedule to prevent bitrot, and for every pull
   # request; the AArch64 builds and proofs run on the VM and the Mac
   # (CONTRIBUTING.md: tools/check-builds.sh, tools/verify/long-proofs.sh).
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '0 7 * * 0'
 
 # A newer run on a branch supersedes its running tests.
 concurrency:
@@ -770,3 +772,24 @@ jobs:
         echo "=== tools/verify ==="
         PYTHONPATH="$RUNNER_TEMP/z3" ${{ matrix.python }} -W default -m unittest discover -s tools/verify -t tools/verify -p 'test_*.py' -v
         ${{ matrix.python }} -W default tools/unsafe_reasons.py
+
+  # Rust-to-C2SP Lean 4 API source proofs (AArch64 39 statements + x86-64 Linux
+  # 53 statements + streaming ChunkState/Output/Merkle/XOF OutputReader 35 statements,
+  # both dev and release profiles replayed by leanchecker).
+  # Uses the exact same one-command hash-pinned runner documented for users.
+  api_proofs:
+    name: Rust-to-C2SP Lean 4 API proofs
+    needs: scope
+    if: needs.scope.outputs.core_isa == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/blake3-servil-api-verify
+        key: api-verify-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/verify/api/run.py', 'tools/release/Cargo.lock') }}
+        restore-keys: |
+          api-verify-v1-${{ runner.os }}-${{ runner.arch }}-
+    - name: Run AArch64 + x86-64 Rust-to-C2SP Lean 4 proofs (dev + release + leanchecker)
+      run: python3 -I -B tools/verify/api/run.py --suite all --toolchain-dir "$HOME/.cache/blake3-servil-api-verify" --jobs 1

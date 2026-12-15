@@ -1,0 +1,90 @@
+module
+public import Api.Types
+@[expose] public section
+open Aeneas Aeneas.Std Result
+namespace actual_api
+
+abbrev CV := Std.Array U32 8#usize
+abbrev Block := Std.Array U8 64#usize
+abbrev Key := Std.Array U8 32#usize
+abbrev maxDegree : Usize := 32#usize
+abbrev twiceMaxDegree : Usize := 64#usize
+theorem maxDegree_le : maxDegree.val ≤ 128 := by decide
+theorem twiceMaxDegree_eq : twiceMaxDegree.val = 2 * maxDegree.val := by decide
+
+/-- External kernel observations for streaming `ChunkState` + `Output` + `OutputReader`
+    proofs on x86-64. Every assembly slot here is separately Z3-proved in
+    `prove_x86.py` / `prove_output*.py`; the pure-Rust Zen-5 `<= 32` byte
+    compressor is NOT in `Runtime` and is proved directly against C2SP. -/
+class Runtime where
+  sse41 : CV → Block → U8 → U64 → U8 → Result CV
+  avx512 : CV → Block → U8 → U64 → U8 → Result CV
+  sse41_xof : CV → Block → U8 → U64 → U8 → Result Block
+  avx512_xof : CV → Block → U8 → U64 → U8 → Result Block
+  xof_many : platform.Platform → CV → Block → U8 → U64 → U8 → Slice U8 → Result (Slice U8)
+  wide : Result Bool
+
+variable [host : Runtime]
+abbrev sse41.compress_in_place := host.sse41
+abbrev avx512.compress_in_place := host.avx512
+abbrev sse41.compress_xof := host.sse41_xof
+abbrev avx512.compress_xof := host.avx512_xof
+abbrev platform.Platform.xof_many := host.xof_many
+abbrev platform.wide_avx512 := host.wide
+
+def U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from (x : Usize) :=
+  core.num.tryFromUScalar .U8 x
+
+def U8.Insts.CoreConvertTryFromU64TryFromIntError.try_from (x : U64) :=
+  core.num.tryFromUScalar .U8 x
+
+def core.slice.Slice.chunks_exact_mut {T : Type} (s : Slice T) (w : Usize) :
+    Result (core.slice.iter.ChunksExactMut T × (core.slice.iter.ChunksExactMut T → Slice T)) :=
+  if w.val = 0 then fail .panic else ok (⟨s, w.val, 0⟩, fun it => it.buf)
+
+namespace Chunks
+def view {T : Type} (s : Slice T) (i w : Nat) : Slice T :=
+  .from ((s.val.drop i).take w) (by
+    rw [List.length_take, List.length_drop]
+    exact le_trans (Nat.min_le_right ..) (le_trans (Nat.sub_le ..) s.property))
+end Chunks
+
+def core.slice.iter.ChunksExactMut.Insts.CoreIterTraitsIteratorIteratorMutASlice.next
+    {T : Type} (it : core.slice.iter.ChunksExactMut T) :
+    Result (Option (Slice T) × core.slice.iter.ChunksExactMut T ×
+      (core.slice.iter.ChunksExactMut T → Option (Slice T) → core.slice.iter.ChunksExactMut T)) :=
+  if it.offset + it.width ≤ it.buf.val.length then
+    let back (rest : core.slice.iter.ChunksExactMut T) (value : Option (Slice T)) :=
+      match value with
+      | none => rest
+      | some chunk => { rest with buf := rest.buf.setSlice! it.offset chunk.val }
+    ok (some (Chunks.view it.buf it.offset it.width), { it with offset := it.offset + it.width }, back)
+  else ok (none, it, fun rest _ => rest)
+
+namespace core.iter
+open Aeneas.Std.core.iter
+structure traits.iterator.Iterator (I : Type u) (T : Type v) where
+  next : I → Result (Option T × I × (I → Option T → I))
+
+@[trait_default] def traits.iterator.Iterator.zip.trait_default {I T J U X : Type _}
+    (_ : traits.iterator.Iterator I T) (d : Aeneas.Std.core.iter.traits.collect.IntoIterator X U J)
+    (it : I) (s : X) : Result (adapters.zip.Zip I J × (adapters.zip.Zip I J → I)) := do
+  let jt ← d.into_iter s
+  ok (⟨it, jt⟩, fun z => z.fst)
+
+def adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.next {I T J U : Type _}
+    (l : traits.iterator.Iterator I T) (r : Aeneas.Std.core.iter.traits.iterator.Iterator J U)
+    (s : adapters.zip.Zip I J) : Result (Option (T × U) × adapters.zip.Zip I J ×
+      (adapters.zip.Zip I J → Option (T × U) → adapters.zip.Zip I J)) := do
+  let (a, i, f) ← l.next s.fst
+  let back := fun (z : adapters.zip.Zip I J) (v : Option (T × U)) =>
+    { z with fst := f z.fst (v.map Prod.fst) }
+  match a with
+  | none => ok (none, ⟨i, s.snd⟩, back)
+  | some x =>
+    let (b, j) ← r.next s.snd
+    match b with
+    | none => ok (none, ⟨i, j⟩, back)
+    | some y => ok (some (x, y), ⟨i, j⟩, back)
+end core.iter
+end actual_api
