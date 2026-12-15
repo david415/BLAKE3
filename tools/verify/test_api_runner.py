@@ -90,7 +90,8 @@ class ApiRunnerTests(unittest.TestCase):
         )
         step = b"core.iter.range.IteratorRange.next core.iter.range.StepUsize"
         colored = warnings.replace("[Warn ]", "[\x1b[93mWarn\x1b[39m ]")
-        self.assertEqual(iterator_models(colored, step), ["zip", "forward_overflowing", "backward_overflowing"])
+        for text in (warnings, colored):
+            self.assertEqual(iterator_models(text, step), ["zip", "forward_overflowing", "backward_overflowing"])
         for used in (b"forward_overflowing", b"backward_overflowing"):
             with self.assertRaises(AssertionError):
                 iterator_models(warnings, step + b"\n" + used)
@@ -117,18 +118,40 @@ class ApiRunnerTests(unittest.TestCase):
         self.assertEqual(bound.count(b"| actual_api.platform.Platform."), 2)
         self.assertEqual(bound.count(b"cb.call_mut\n"), 4)
         misplaced = raw.replace(callback, b"", 1).replace(body, callback + body)
-        for broken in (misplaced, raw.replace(b"cb.call_mut", b"skip", 1), raw + callback):
-            with self.assertRaises(AssertionError):
+        duplicate = raw + b"def ffi_packed.run_packed_aarch64\n  (other : Unit) := other"
+        for broken in (misplaced, raw + callback, duplicate,
+                       raw.replace(callback, callback * 2, 1),
+                       raw.replace(b"cb.call_mut", b"skip", 1),
+                       raw.replace(body, body + b"cb.call_mut\n"),
+                       raw.replace(body, body.replace(b"| platform.Platform.", b"| Platform.", 1)),
+                       raw.replace(body, body + b"| platform.Platform.Other => ok false\n"),
+                       raw.replace(body, b"FnMutWithRow OUT T\n" + body)):
+            with self.subTest(broken=broken), self.assertRaises(AssertionError):
                 bind_dispatch(broken)
 
     def test_dispatch_controls_require_the_disputed_operand_in_the_proof_error(self):
-        from controls import dispatch_failure
-        line = "Dispatch.lean:182:17: error: Application type mismatch: The argument"
-        err = line + "\nbut is expected to have type\n      let i ← Slice.len row - 10#usize"
-        dispatch_failure("dispatch-overlap", line, err)
-        for name, evidence in (("dispatch-platform", err), ("dispatch-overlap", err.replace("10#", "11#"))):
-            with self.assertRaises(AssertionError):
-                dispatch_failure(name, line, evidence)
+        import controls
+        # Excerpts from the four actual failures. Exercise the entry point so
+        # accidentally skipping the operand check can't leave this test green.
+        mismatch = "Application type mismatch: The argument"
+        fixtures = {
+            "dispatch-platform": ("dev", mismatch, "| platform.Platform.SME2 => ok false) ="),
+            "dispatch-stride": ("dev", "unsolved goals", "let i ← q * 10#usize"),
+            "dispatch-overlap": ("dev", mismatch, "let i ← Slice.len row - 10#usize"),
+            "dispatch-threshold": ("release", mismatch, "rem2 > threshold"),
+        }
+        cases = {c[0]: c for c in controls.CASES if c[-1] == "Dispatch"}
+        for name, (profile, kind, operand) in fixtures.items():
+            self.assertEqual(cases[name][-2], profile)
+            line = "Dispatch.lean:1:1: error: " + kind
+            other = "Dispatch.lean:1:1: error: Type mismatch"
+            with self.subTest(name=name), patch.object(controls, "check_mutation") as check, redirect_stdout(StringIO()):
+                check.return_value = (line, line + "\n" + operand)
+                controls.reject(None, *cases[name])
+                for bad in ((line, line), (other, other + "\n" + operand)):
+                    check.return_value = bad
+                    with self.assertRaises(AssertionError):
+                        controls.reject(None, *cases[name])
 
     def test_control_lifetime_and_failure_propagation(self):
         # Exercise the CLI choice of output lifetime without provisioning any tools.
@@ -191,6 +214,25 @@ class ApiRunnerTests(unittest.TestCase):
                     api_run.run_controls(root, {"AEB": "fixture"}, jobs=1, discard=True)
             self.assertEqual(started, ["first", "second"])
 
+    def test_parallel_controls_refill_only_vacant_slots(self):
+        # Report one completion at a time, regardless of real thread timing.
+        # Submitting three more after reaping one would leave five outstanding.
+        sizes = []
+
+        def finish_one(active, *, return_when):
+            sizes.append(len(active))
+            first = next(iter(active))
+            first.result(timeout=5)
+            return {first}, set(active) - {first}
+
+        with tempfile.TemporaryDirectory() as td, redirect_stdout(StringIO()):
+            root = Path(td)
+            tasks = [(str(i), Path.mkdir, root / str(i), ()) for i in range(7)]
+            with patch.object(api_run, "control_tasks", return_value=tasks), patch.object(api_run, "wait", finish_one):
+                api_run.run_controls(root, {"AEB": "fixture"}, jobs=3, discard=True)
+            self.assertEqual(sizes, [3, 3, 3, 3, 3, 2, 1])
+            self.assertEqual(list(root.iterdir()), [])
+
     def test_stdio_refuses_other_targets_before_creating_output(self):
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "new"
@@ -221,31 +263,80 @@ class ApiRunnerTests(unittest.TestCase):
             (folder / "check/dev").mkdir()
             (folder / "check/dev/checked.json").touch()
             self.assertEqual(driver_failure(*args), (error, error))
+            passed = folder / "check/passed.json"
+            passed.touch()
+            with self.assertRaises(AssertionError):
+                driver_failure(*args)
+            passed.unlink()
+            for file in (stage / "obj/Api/Funs.olean", stage / "obj/Signatures.olean"):
+                file.unlink()
+                with self.assertRaises(AssertionError):
+                    driver_failure(*args)
+                file.touch()
+            # A release log is no evidence for a dev failure, or vice versa.
+            with self.assertRaises(AssertionError):
+                driver_failure(folder, "fixture", "dev", "Walk-Wide", 1)
             for status in ("Walk/Wide: exit 124", "Walk/Wide: exit 137", "Walk/Children: exit 1"):
                 log.write_text(status + "\n")
                 with self.assertRaises(AssertionError):
                     driver_failure(*args)
 
     def test_rejections_must_be_proof_errors_in_the_expected_module(self):
-        from control_result import proof_error as proof_rejected, require_rejection
+        from control_result import require_rejection
+
+        def check(output, rc=1, module="WrappersAndIo"):
+            return require_rejection("fixture", module, rc, output)
 
         error = "path/WrappersAndIo.lean:4:3: error: unsolved goals"
-        self.assertTrue(proof_rejected(1, error, "WrappersAndIo"))
-        lint = error.replace("unsolved goals", "This simp argument is unused:")
-        with self.assertRaisesRegex(AssertionError, "expected a proof error"):
-            require_rejection("fixture", "WrappersAndIo", 1, lint)
-        self.assertFalse(proof_rejected(1, lint, "WrappersAndIo"))
-        self.assertTrue(proof_rejected(1, lint + "\n" + error, "WrappersAndIo"))
+        self.assertEqual(check(error), error)
+        for note in ("This simp argument is unused:", "unused termination hints, function is not recursive"):
+            lint = error.replace("unsolved goals", note)
+            with self.assertRaisesRegex(AssertionError, "expected a proof error"):
+                check(lint)
+            for pair in ((lint, error), (error, lint)):
+                self.assertEqual(check("\n".join(pair)), error)
+            with self.assertRaises(AssertionError):
+                check(error + "\n" + lint.replace("WrappersAndIo", "Other"))
         for rc in (0, 124, 137, -9):
-            self.assertFalse(proof_rejected(rc, error, "WrappersAndIo"))
-        self.assertFalse(proof_rejected(1, error, "OwnedAndPacked"))
-        for msg in ("unknown identifier `update`", "(deterministic) timeout at `whnf`", "maximum recursion depth has been reached"):
-            mixed = error + "\n" + error.replace("unsolved goals", msg)
-            self.assertFalse(proof_rejected(1, mixed, "WrappersAndIo"), msg)
-        self.assertFalse(proof_rejected(1, error.replace("unsolved goals", "unexpected text: unsolved goals"), "WrappersAndIo"))
-        self.assertTrue(proof_rejected(1, "timeout-lab/" + error, "WrappersAndIo"))
-        self.assertTrue(proof_rejected(1, error.replace("WrappersAndIo", "Walk/Wide"), "Walk/Wide"))
-        self.assertFalse(proof_rejected(1, error.replace("WrappersAndIo", "Walk/NotWide"), "Walk/Wide"))
+            with self.assertRaises(AssertionError):
+                check(error, rc)
+        with self.assertRaises(AssertionError):
+            check(error, module="OwnedAndPacked")
+        for msg in ("Tactic `rewrite` failed: no match", "Type mismatch", "Application type mismatch: The argument",
+                    "Not a definitional equality: the left-hand side", "omega could not prove the goal:",
+                    "`simp` made no progress"):
+            diagnostic = error.replace("error: unsolved goals", "error(example): " + msg)
+            self.assertEqual(check(diagnostic), diagnostic)
+        with self.assertRaises(AssertionError):
+            check(error.replace("unsolved goals", "unexpected text: unsolved goals"))
+        self.assertTrue(check("timeout-lab/" + error))
+        self.assertTrue(check(error.replace("WrappersAndIo", "Walk/Wide"), module="Walk/Wide"))
+        with self.assertRaises(AssertionError):
+            check(error.replace("WrappersAndIo", "Walk/NotWide"), module="Walk/Wide")
+
+    def test_proof_failure_cannot_mask_another_error(self):
+        from control_result import require_rejection
+        prefix = "M.lean:9:2: error: "
+        proof = prefix + "unsolved goals"
+        # The reason for refusal may come after several pages of goal context.
+        with self.subTest("late error"), self.assertRaisesRegex(AssertionError, "unrecognized diagnostic"):
+            require_rejection("fixture", "M", 1, proof + "\n" + "x" * 2000 + "\n" + prefix + "unrecognized diagnostic")
+        for bad in ("Not" + proof, "Other.lean:1:1: error: unsolved goals", "error: object file Foo.olean does not exist",
+                    prefix + "Unknown constant `Foo`", prefix + "unexpected token `.`", prefix + "failed to synthesize",
+                    prefix + "Insufficient number of fields for `⟨...⟩` constructor: Constructor `Iter.mk`",
+                    prefix + "unsupported diagnostic", prefix + "unknown identifier `update`",
+                    prefix + "(deterministic) timeout at `whnf`"):
+            for pair in ((proof, bad), (bad, proof)):
+                with self.subTest(pair=pair), self.assertRaises(AssertionError):
+                    require_rejection("fixture", "M", 1, "\n".join(pair))
+        for cause in ("maximum recursion depth has been reached", "deep recursion was detected at 'replace'",
+                      "(kernel) deep recursion detected", "excessive memory consumption detected at 'whnf'",
+                      "INTERNAL PANIC: out of memory", "Stack overflow detected", "The SAT solver timed out",
+                      "`simp` failed: maximum number of steps exceeded", "(deterministic) timeout at `whnf`",
+                      "unknown identifier `f`", "Unknown constant `f`"):
+            for first in (proof, prefix + "Tactic `simp` failed with a nested error:"):
+                with self.subTest(cause=cause, first=first), self.assertRaises(AssertionError):
+                    require_rejection("fixture", "M", 1, first + "\n" + cause)
 
     def test_stdio_profile_delta_catches_missing_release_checks(self):
         from stdio_check import check_profile_delta
@@ -257,10 +348,13 @@ class ApiRunnerTests(unittest.TestCase):
                 (folder / "Types.lean").write_text("same")
                 (folder / "Funs.lean").write_text("massert a\nmassert b\n" + ("wrapping_add " * 6 if d == rel else ""))
             check_profile_delta(dev, rel)
-            for bad in ("massert a\n" + "wrapping_add " * 6, "massert a\nmassert b\n" + "wrapping_add " * 5):
-                (rel / "gen/Api/Funs.lean").write_text(bad)
+            for stage, assertions, wrapping in ((rel, 1, 6), (rel, 2, 5), (rel, 2, 7), (dev, 1, 0), (dev, 2, 1)):
+                file = stage / "gen/Api/Funs.lean"
+                original = file.read_text()
+                file.write_text("massert a\n" * assertions + "wrapping_add " * wrapping)
                 with self.assertRaises(AssertionError):
                     check_profile_delta(dev, rel)
+                file.write_text(original)
 
     def test_archive_manifest_has_valid_sha256_and_hosts(self):
         hex64 = re.compile(r"^[0-9a-f]{64}$")

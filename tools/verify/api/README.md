@@ -263,7 +263,10 @@ Each command requires a new output directory outside the checkout. The driver bu
 
 The controls change only disposable copies. All suites use [one diagnostic check](control_result.py):
 Lean must exit with code 1 and report a recognized proof error in the expected module.
-A linter warning alone, timeout, unknown identifier, or recursion limit does not count.
+Every positioned error must match that module and a known proof diagnostic or
+one of two secondary messages: unused `simp` arguments or an unused termination
+hint. Neither message alone counts. An unlocated error or a recognized resource
+failure invalidates the run even alongside a failed goal.
 This is a check of the diagnostic, not a proof of the reason a tactic failed. The runner
 keeps at most `--jobs` controls in flight. It removes completed temporary workspaces
 before scheduling more, but keeps results requested with `--out-dir`.
@@ -283,6 +286,6 @@ The reader checks the exact export digest, names, axiom inventory and terms, not
 
 ## Relying-on boundary and maintenance
 
-This verification relies on the specification, Rust/MIR extraction, Charon, Aeneas and its standard library models, and the Lean kernel. Only `propext`, `Classical.choice` and `Quot.sound` are admitted as axioms. The extra [prelude](Api/FunsExternal.lean) supplies `TryFrom<u64> for usize` through Aeneas's own checked conversion, a failing (unreachable) formatter and inclusive-range membership (used only for a fresh `usize` range). The split and generic walk do not use the one-block or packed-worker slots above. Assertion failure is modeled; text and unwinding are not. UB checks are not a proof of absence of UB.
+This verification relies on the specification, Rust/MIR extraction, Charon, Aeneas and its standard library models, and the Lean kernel. Only `propext`, `Classical.choice` and `Quot.sound` are admitted as axioms. The extra [prelude](Api/FunsExternal.lean) supplies `TryFrom<u64> for usize` through Aeneas's own checked conversion, a failing (unreachable) formatter and inclusive-range membership (used only for a fresh `usize` range). For the AArch64 dispatcher the prelude also supplies `FnMutWithRow`, modeling Aeneas’s result, closure state and mutable slice writeback as [described above](#aarch64-packed-dispatch). The split and generic walk do not use the one-block or packed-worker slots above. Assertion failure is modeled; text and unwinding are not. UB checks are not a proof of absence of UB.
 
 For each covered change, a core maintainer should regenerate and record the two profiles on the exact revision, check the assumption list, rerun the controls and measure repair time separately from execution time. Missing or stale evidence leaves coverage open. This command neither posts a status nor modifies a release gate.

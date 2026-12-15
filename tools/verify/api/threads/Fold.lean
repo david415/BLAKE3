@@ -361,7 +361,8 @@ private theorem finish_loop_ind [rt : ThreadsRuntime] (hc : ThreadsContract rt) 
     {xs : List CoreCv} {last final : CoreLastCv} (hrf : RightFold th xs last final) :
     ∀ (s : Slice CoreCv), s.val = xs →
       ∃ out : CoreLastCv,
-        pipeline.finish_pieces_loop ⟨⟨s, 0⟩⟩ th last = ok out ∧
+        pipeline.finish_pieces_loop
+          (⟨⟨s, 0⟩⟩ : core.iter.adapters.rev.Rev (core.slice.iter.Iter CoreCv)) th last = ok out ∧
         out.first_chunk = final.first_chunk ∧
         out.len = final.len ∧
         (bytes out.value.val).data.toList = (bytes final.value.val).data.toList := by

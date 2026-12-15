@@ -8,17 +8,25 @@ import sys
 if not __debug__:
     raise SystemExit('Proof controls require Python assertions; do not use -O')
 
-# The pinned Lean version can report unused simp arguments before the actual
-# failed goal. Neither a lint by itself nor a resource failure counts.
+# A failed goal can leave simp arguments unused. When the recursive proof
+# term fails to elaborate, Lean can also report an unused termination hint.
+# Neither diagnostic is itself evidence that the proof rejected a fault.
+_SECONDARY = ('This simp argument is unused:', 'unused termination hints, function is not recursive')
 _LOCATION = re.compile(r'^(.+\.lean):\d+:\d+: error(?:\([^)]*\))?: (.*)$')
 _PROOF_ERRORS = ('unsolved goals', 'Tactic `', 'Type mismatch', 'Application type mismatch',
-                 'omega could not', '`simp` made no progress')
-_INVALID = ('timeout', 'unknown identifier', 'maximum recursion depth', 'out of memory', 'stack overflow')
+                 'Not a definitional equality: the left-hand side', 'omega could not', '`simp` made no progress')
+_UNLOCATED = re.compile(r'(?:^|:)\s*error(?:\([^)]*\))?:', re.I)
+# A tactic diagnostic can continue with the actual failure on a later line.
+_INVALID = ('timeout', 'timed out', 'maximum number of steps', 'maximum recursion depth', 'deep recursion',
+            'excessive memory consumption', 'out of memory', 'stack overflow', 'unknown identifier', 'unknown constant')
 
 
-def proof_error(rc: int, output: str, module: str) -> str | None:
+def require_rejection(name: str, module: str, rc: int, output: str) -> str:
+    def refusal(detail: str) -> AssertionError:
+        return AssertionError(f'{name}: expected a proof error in {module}, rc={rc}:\n{detail[:1200]}')
+
     if rc != 1:
-        return None
+        raise refusal(output)
     found = None
     for line in output.splitlines():
         location = _LOCATION.match(line)
@@ -27,20 +35,22 @@ def proof_error(rc: int, output: str, module: str) -> str | None:
         message = location[2] if location else line
         lower = message.lower()
         if any(word in lower for word in _INVALID):
-            return None
-        if location:
-            if not ('/' + location[1]).endswith('/' + module + '.lean'):
-                return None
-            if not found and message.startswith(_PROOF_ERRORS):
-                found = line
+            raise refusal(line)
+        if not location:
+            if _UNLOCATED.search(line):
+                raise refusal(line)
+            continue
+        if not ('/' + location[1]).endswith('/' + module + '.lean'):
+            raise refusal(line)
+        if message in _SECONDARY:
+            continue
+        # A genuine proof error must not mask another compilation error.
+        if not message.startswith(_PROOF_ERRORS):
+            raise refusal(line)
+        found = found or line
+    if not found:
+        raise refusal(output)
     return found
-
-
-def require_rejection(name: str, module: str, rc: int, output: str) -> str:
-    line = proof_error(rc, output, module)
-    if line is None:
-        raise AssertionError(f'{name}: expected a proof error in {module}, rc={rc}:\n{output[:1200]}')
-    return line
 
 
 def check_mutation(driver, folder, name, file, old, new, profile, module, timeout):

@@ -168,6 +168,10 @@ def reject(folder: Path, name: str, rel: str, old: str, new: str, expected_mod: 
 
     p = try_lean(THREADS_DIR / f'{expected_mod}.lean', w / 'obj' / f'{expected_mod}.olean', THREADS_DIR)
     require_rejection(name, expected_mod, p.returncode, p.stdout)
+    if name == 'finish_pieces_wrong_fold_order':
+        # An iterator type mismatch alone is not the goal: the caller must
+        # still be trying to fold the remaining stack in the wrong direction.
+        assert 'pipeline.finish_pieces_loop { slice := rest, i := 0 } th last' in p.stdout, name
     elapsed = round(time.monotonic() - t0, 2)
     print(f'[threads-control] PASS {name} ({prof}) -> rejected in {expected_mod} ({elapsed}s)', flush=True)
     return {'name': name, 'profile': prof, 'rejected_in': expected_mod, 'seconds': elapsed}
