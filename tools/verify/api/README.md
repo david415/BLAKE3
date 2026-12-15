@@ -85,6 +85,15 @@ The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `
 * **Parallel Merkle-tree coordinate algebra and right-edge reduction ([extra/TreeAlgebra.lean](extra/TreeAlgebra.lean)).** Proves `throughput::level_of` exact power-of-two chunk height and refusal, `throughput::place` & `throughput::subtree_place` exact packing and `1024 * 2^level` length check, `throughput::half_places` & `Cv::halves_bytes` exact parallel-pool sibling guard (accepting valid child halves and refusing swapped, unset, or wrong-subtree CVs), `Cv`/`LastCv` accessors, and `TreeHasher::last_parent_cv` exact right-edge C2SP `Blake3.parentNode` merge and non-sibling refusal.
 * **Planted semantic fault controls ([extra_controls.py](extra_controls.py)).** Ten planted Rust faults across `src/ct.rs`, `src/output_common.rs`, `src/lib.rs`, and `src/throughput.rs`, each translating cleanly and failing in its exact target Lean module (`CtDesc`, `DomainMode`, or `TreeAlgebra`).
 
+## Multi-threaded `blake3-servil` (`threads/`) lane-splitting, wire-queue, park/wake, `OutputReader`, and end-to-end `fold_multi_cvs` Merkle piece-fold checks
+
+[threads_check.py](threads_check.py) runs the same offline dual-profile (`dev` and `release`) Charon/Aeneas/Lean 4.36.0 pipeline on 24 unmodified roots across the multi-threaded `blake3-servil` crate (`threads/src/{lanes,pipeline_wire,pipeline,park,wrappers}.rs`), checking **26** additional source statements per profile:
+
+* **Lane mode splitting and piece sizing ([threads/Lanes.lean](threads/Lanes.lean)).** Proves `lanes::parts` / `lanes::whole` exact roundtrip across all four `Mode` variants (`Plain`, `Keyed`, `DeriveKey`, `DeriveKeyWith`), fail-closed refusal on missing keys, and `lanes::next_piece_len` exact power-of-two chunk sizing in `[8192, 131072]` (`2^13 .. 2^17`) plus fail-closed `threads = 0` refusal in both `dev` (`debug_assert!`) and `release` (`divisionByZero`).
+* **FIFO wire queue, room-refword, execution flags, slot tiers, park/wake fanout, and `OutputReader` ([threads/Wire.lean](threads/Wire.lean)).** Proves `pipeline_wire::IndexRing::{is_empty, front, push_back, pop_front}` exact FIFO queue semantics, branchless wraparound, capacity-full panic refusal, and empty-to-empty roundtrip; `RoomRefword::{from_raw, is_closing, credits}` exact disjoint high-bit / credit decomposition; `ActionExec::{from_flags, is_custom, is_sme2}` 2-bit bijection; `pipeline::slot_tier` exact `k - 10` tier indexing; `park::split` exact wake conservation (`now ≤ fanout ∧ now + owed = need`); and `wrappers::OutputReader::{from_core, fill, position, remaining, set_position}` exact XOF delegation, cursor arithmetic (`position + remaining = 2^64 - 1`), and C2SP slice extraction.
+* **End-to-end lazy Merkle piece-fold to C2SP root digest ([threads/Fold.lean](threads/Fold.lean)).** Above the verified `blake3-servil-core` `TreeHasher::{parent_cv, last_parent_cv, root_hash}` boundary (`ThreadsContract`, proved non-vacuous by `ThreadsVerify.runtime_consistent`), proves `pipeline::merge_pieces` (no-op and exact `used - popcount64 count` binary-carry sibling merge chain), `pipeline::push_piece` exact lazy settle + slot write, `pipeline::finish_pieces` exact right-to-left `Rev<slice::Iter>` fold, and **full end-to-end `pipeline::fold_multi_cvs`** (`1 ≤ whole.len < 64` arbitrary multi-piece batches → exact C2SP `Blake3.leftCount`-balanced Merkle tree root digest `merkleRoot`, plus empty-slice panic refusal).
+* **Planted semantic fault controls ([threads_controls.py](threads_controls.py)).** Twelve planted Rust faults across `threads/src/{lanes,pipeline_wire,pipeline,park,wrappers}.rs` (dropped key in `lanes::parts`, off-by-one shift in `next_piece_len`, inverted `IndexRing::is_empty`, off-by-one wraparound in `push_back`, missing wrap in `pop_front`, unmasked closing bit in `RoomRefword::credits`, broken `ActionExec::is_custom`, double-wake bug in `park::split`, off-by-one `OutputReader::remaining`, swapped sibling children in `merge_pieces`, forward iteration instead of `.rev()` in `finish_pieces`, and wrong preceding count in `fold_multi_cvs`), each translating cleanly and failing in its exact target Lean module (`Lanes`, `Wire`, or `Fold`).
+
 ## Run on a fresh checkout
 
 ### One-command runner (recommended for users and CI)
@@ -92,9 +101,9 @@ The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `
 Normal users and GitHub Actions CI (`Rust-to-C2SP Lean 4 API proofs` in `.github/workflows/ci.yml`) run the same hash-pinned script, which verifies and caches the exact pinned Rust nightly, Lean `4.36.0`, Aeneas/Charon, Mathlib prelude, and clean Cargo cache under `~/.cache/blake3-servil-api-verify`:
 
 ```sh
-python3 tools/verify/api/run.py                     # AArch64 (39) + x86-64 Linux (53) + streaming/XOF (35) + hasher (21) + extra (27) = 175, dev + release
+python3 tools/verify/api/run.py                     # AArch64 (39) + x86-64 Linux (53) + streaming/XOF (35) + hasher (21) + extra (27) + threads (26) = 201, dev + release
 python3 tools/verify/api/run.py --suite all-targets # also check x86_64-apple-darwin (53 + 35)
-python3 tools/verify/api/run.py --controls          # also run all 65 planted semantic fault controls
+python3 tools/verify/api/run.py --controls          # also run all 77 planted semantic fault controls
 ```
 
 ### Manual driver invocation (bring your own toolchain)
@@ -118,6 +127,15 @@ python3 -I -B tools/verify/api/x86_controls.py "$HOME/tmp/controls-x86"
 python3 -I -B tools/verify/api/stream_check.py "$HOME/tmp/check-stream-linux" x86_64-unknown-linux-gnu
 python3 -I -B tools/verify/api/stream_check.py "$HOME/tmp/check-stream-macos" x86_64-apple-darwin
 python3 -I -B tools/verify/api/stream_controls.py "$HOME/tmp/controls-stream"
+# Incremental Hasher state machine, push/fill, Hash, and convenience::hash (21 statements, 10 fault controls):
+python3 -I -B tools/verify/api/hasher_check.py "$HOME/tmp/check-hasher"
+python3 -I -B tools/verify/api/hasher_controls.py "$HOME/tmp/controls-hasher"
+# Constant-time slice equality, C ABI descriptor, Domain/Mode, context_key, and parallel Merkle algebra (27 statements, 10 fault controls):
+python3 -I -B tools/verify/api/extra_check.py "$HOME/tmp/check-extra"
+python3 -I -B tools/verify/api/extra_controls.py "$HOME/tmp/controls-extra"
+# Multi-threaded blake3-servil (threads/) lane-splitting, wire rings, park/wake, OutputReader, and fold_multi_cvs Merkle piece fold (26 statements, 12 fault controls):
+python3 -I -B tools/verify/api/threads_check.py "$HOME/tmp/check-threads"
+python3 -I -B tools/verify/api/threads_controls.py "$HOME/tmp/controls-threads"
 ```
 
 Each command requires a new output directory outside the checkout. The driver builds two clean copies offline using the release lock. It checks development (overflow and UB checks on) and release (off) **independently**. Rust contract checks are off in both. Each proof uses the actual operators it gets. The driver then checks the arithmetic lowering differences without depending on local variable names. `passed.json` is written only after both successes. It records the target, both proof digests, theorem/definition inventories and external correctness hypotheses by claim. These labels are a review aid, not a derivation of assumptions. Read the precise statements for input conditions. The driver does not run the native proofs. Each profile has a `checked.json` with source, compiler and proof fingerprints, `raw/` for LLBC and the original translation, `gen/` for Lean inputs, logs and a `proof.ndjson` kernel export. No template is compiled as axioms.
