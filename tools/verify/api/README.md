@@ -30,7 +30,32 @@ Three functions are external to these claims. Read the [models](Api/Block.lean),
 2. `call_in_place` must meet `C1`: one 64-byte block (including the actual padding), the original key, counter, and `length * 2^24 + flags` give the low eight compression words. The proof checks packing **above** this boundary. The native shim uses `x0 = x6` for the block and `x2 = x5` for the in-place result. Run `python3 tools/verify/prove_hybrid.py c1 c1u` separately on a supported assembly-proof host. This includes both joint aliases, and retains the separate input and last-block cases. The solver and its instruction model are not Lean. The symbol choice in the shim, memory representation, valid accesses, no other effects, trace hook, calling convention and return still need justification. The driver checks reviewed fingerprints to flag drift, not to prove these properties.
 3. Only `DeriveKey(str)` needs a successful `context_key` with the right first-phase bytes. Plain, keyed and `DeriveKeyWith` need no such premise. A prepared key is used as supplied.
 
-The driver inserts a `Runtime` parameter and qualifies one shadowed `platform` name. Undoing these two insertions must recover the original translation byte-for-byte. It checks every template signature. Aeneas warns about missing mixed zip; we supply the forward mutable/shared cases, chunk views, writebacks and conversions. [Compare.lean](Compare.lean) runs two translated iterator bodies on 380 shapes per profile against [ordinary Rust](fixture.rs), including empty inputs, unequal lengths in both directions, trailing bytes and untouched destinations. This is a model check, not a proof of the standard library.
+The driver inserts the external parameters (`Runtime`, `Pending` and `TweakGroups`) and qualifies one shadowed `platform` name. Undoing these two insertions must recover the original translation byte-for-byte. It checks every template signature. Aeneas warns about missing mixed zip; we supply the forward mutable/shared cases, chunk views, writebacks and conversions. [Compare.lean](Compare.lean) runs two translated iterator bodies on 380 shapes per profile against [ordinary Rust](fixture.rs), including empty inputs, unequal lengths in both directions, trailing bytes and untouched destinations. This is a model check, not a proof of the standard library.
+
+## Per-lane compression with independent counters
+
+[Tweak.lean](Tweak.lean) checks the AArch64 Rust path from
+`TreeHasher::compress_many_at_trunc16` through `compress_many_at_on`. For 16-,
+32- and 64-byte input rows with one counter and one output per lane, `Tweak.many`
+relates **each** result to the first 16 bytes of C2SP root compression on that
+lane's original input and `u64` counter. The flattened input length must fit in
+`usize`. `Tweak.xof` identifies the corresponding XOF window at `64 * counter`
+for each counter below `2^58`, even when other counters are larger.
+
+The additional assumption `Tweak.Groups` is only about `hash_packed_tweak_groups`:
+it returns a count within the row, preserves the output length and supplies the
+correct prefix on the flattened bytes. It can leave any suffix, including the
+entire row, to the scalar loop. `Tweak.realized` exhibits that last case. This is
+**not** a proof of the SIMD worker. `Tweak.finish` proves the extracted scalar
+loop from any such prefix, using [the one-block proof](Packed.lean) under `C1`.
+The public call also needs initialized platform detection. Length mismatches
+are refused before either worker, even for empty outputs. Unsupported widths
+fail the translated const assertion, not a runtime check in a compiled program.
+
+The pinned prelude warns that two overflowing `Step` methods are absent. The
+translated range uses `IteratorRange.next` and neither missing method; the
+binding checks enforce this. Controls substitute lane zero's counter, overwrite
+lane zero, skip the remainder and omit a length check only in release.
 
 ## Reconstructing a root from two stored values
 
@@ -140,7 +165,7 @@ The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `
   retries in advance, not the size of each read. It assumes successful reads leave the
   unused tail alone and errors and EOF leave the buffer unchanged. It does not cover
   every `Read` implementation (for example, an error on every third call rather than
-  at a particular byte offset). Other targets' 64 KiB heap cap is not checked here.
+  at a particular byte offset). The 64 KiB heap cap on non-AArch64 targets is not checked here.
 * The model assumes `StdioContract` for the core calls, including successful updates on
   unpoisoned states within the cumulative `2^64 - 1` byte limit. The optional heap
   capacity is positive when present; it is **not** the user's raw length hint. This
@@ -172,7 +197,7 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (39 statements, 19 fault controls):
+# AArch64 (45 statements, 23 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
 # x86-64 Linux & Intel macOS (53 statements each, 12 fault controls):

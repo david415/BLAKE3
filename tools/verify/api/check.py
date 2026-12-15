@@ -35,7 +35,7 @@ MODELS = block.MODELS | {'Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_f
                         'core.num.error.TryFromIntError.Insts.CoreFmtDebug.fmt', 'core.ops.range.RangeInclusive.contains'}
 MODULES = ('Api/TypesExternal Api/Types Api/Block Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
            'Checked Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
-           'Walk/Hash Walk/Model Window Bytes Key Kernel Encode Packed Public BlockClaims '
+           'Walk/Hash Walk/Model Window Bytes Key Kernel Encode Packed Public BlockClaims Tweak '
            'Root/Place Root/Last Root/Parent Root/Join Backend Claims').split()
 # External correctness hypotheses, not ordinary domain conditions on inputs.
 CLAIMS = {'Split.left_len': [], 'Split.walk': [], 'Split.refused': []}
@@ -45,6 +45,9 @@ for name in ('wide','finish','children','root_children','hash'):
     CLAIMS['Walk.'+name] = ['Walk.Laws']
 CLAIMS.update({'Walk.realized': [], 'Walk.five': []})
 CLAIMS.update(block.CLAIMS)
+CLAIMS.update({'Tweak.realized': [], 'Tweak.finish': ['C1'], 'Tweak.bad_width': [],
+               'Tweak.mismatch': ['Ready'], 'Tweak.many': ['Ready','C1','Tweak.Groups'],
+               'Tweak.xof': ['Ready','C1','Tweak.Groups']})
 CLAIMS.update({'Top.place': [], 'Top.invalid': [], 'Top.last': [], 'Top.check': [], 'Top.unset': [],
                'Top.compatible': [], 'Top.parent': ['C1u'], 'Top.join': ['Ready','C1u'],
                'Top.rebuild': ['Ready','C1u'], 'Top.configured': ['Ready','C1u','DomainOf']})
@@ -119,10 +122,10 @@ def bind(raw, gen, diagnostics, profile):
     assert target['key'] == TARGET and target['value']['is_little_endian'] and target['value']['target_pointer_size'] == 8
     dev = profile == 'dev'
     assert crate['runtime_checks'] == dict(ub_checks=dev, overflow_checks=dev, contract_checks=False)
-    block.bind(raw, gen, tr, crate, diagnostics, MODELS)
+    warnings = block.bind(raw, gen, tr, crate, diagnostics, MODELS)
     functions = [('actual_api.' if d['is_opaque'] else '') + d['lean_name'] for d in tr['functions']]
     return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS,
-                cuts=sorted(block.CUTS.values()), functions=functions, warning='zip',
+                cuts=sorted(block.CUTS.values()), functions=functions, warnings=warnings,
                 raw={p.name:digest(p) for p in raw.iterdir() if p.is_file()})
 
 

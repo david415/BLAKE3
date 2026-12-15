@@ -6,8 +6,9 @@ input, key, counter, and flags value under its harness's contract.
 See [the Rust API check](api/README.md) for separate, offline Lean 4.36.0
 proofs of `throughput::left_len`, `tree::left_chunks`, `throughput::level_of`,
 the generic tree walk, `TreeHasher::compress_at`, `TreeHasher::root_hash`,
-the AArch64 (`check.py`, 39 statements) and x86-64 (`x86_check.py`, 53
-statements for Linux and Intel macOS) serial tree adapters, the pure-Rust
+the AArch64 and x86-64 serial tree adapters, the AArch64 per-lane
+`compress_many_at_trunc16` caller and scalar suffix (under a [packed-prefix
+contract](api/Tweak.lean)), the pure-Rust
 `compress_in_place_x86_scalar_le32` BLAKE3 compressor (zero assembly
 premises), and the universal `2^{129}`-state x86-64 CPUID/XCR0 feature lattice.
 

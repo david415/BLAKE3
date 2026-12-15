@@ -3,13 +3,16 @@ from hashlib import sha256
 import re
 
 ROOTS = ['throughput::TreeHasher::new', 'throughput::TreeHasher::on_this_core',
-         'throughput::TreeHasher::compress_at', 'Hash::as_bytes']
+         'throughput::TreeHasher::compress_at', 'Hash::as_bytes',
+         'throughput::TreeHasher::compress_many_at_trunc16']
 CUTS = {'platform::_::detect': 'platform.Platform.detect',
         'throughput::context_key': 'throughput.context_key',
         'neon_hybrid::call_in_place': 'neon_hybrid.call_in_place'}
 PENDING = {f'tree::_::{n}':f'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.{n}'
            for n in ('chunks','parents','children','subtree','chunk_root')}
 CUTS.update(PENDING)
+GROUPS = 'ffi_packed.hash_packed_tweak_groups'
+CUTS['ffi_packed::hash_packed_tweak_groups'] = GROUPS
 CHUNKS = 'core.slice.iter.ChunksExactMut'
 MODELS = {'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut',
           'core.slice.SliceArray.as_flattened', 'core.num.U64.trailing_zeros',
@@ -58,8 +61,24 @@ def reviewed(root, inputs):
     assert sha256(externs.encode()).hexdigest() == '0e956c07a330ac613ec48addffb03873bb29c1d83a385e813aca6b516370d8b8'
 
 
+def iterator_models(diagnostics, funs):
+    """Allow the modeled zip and unused Step methods, but never calls to the latter."""
+    clean = re.sub(r'\x1b\[[0-9;]*m', '', diagnostics)
+    warnings = [s for s in clean.splitlines() if s.startswith('[Warn')]
+    expected = [('core::iter::traits::iterator::Iterator', 'zip'),
+                ('core::iter::range::Step', 'forward_overflowing'),
+                ('core::iter::range::Step', 'backward_overflowing')]
+    assert '[Error' not in clean and len(warnings) == len(expected), warnings
+    for trait, item in expected:
+        assert any(f"trait decl '{trait}', could not find the information for item '{item}'" in w for w in warnings), warnings
+        if item != 'zip':
+            assert item.encode() not in funs, item
+    assert funs.count(b'core.iter.range.IteratorRange.next core.iter.range.StepUsize') == 1
+    return [item for _, item in expected]
+
+
 def bind(raw, gen, tr, crate, diagnostics, models):
-    """Require exactly the Runtime and Pending boundaries in LLBC and Aeneas."""
+    """Check all Runtime, Pending and TweakGroups boundaries in LLBC and Aeneas."""
     opaque = {d['def_id']: d['lean_name'] for d in tr['functions'] if d['is_opaque'] and d['is_local']}
     assert set(opaque.values()) == set(CUTS.values()) and len(opaque) == len(CUTS)
     local = [d for d in crate['fun_decls'] if d and d['item_meta']['is_local']]
@@ -71,14 +90,12 @@ def bind(raw, gen, tr, crate, diagnostics, models):
     assert [d['lean_name'] for d in tr['types'] if d['lean_file']=='TypesExternal_Template.lean'] == [CHUNKS]
     t = (raw/'TypesExternal_Template.lean').read_text()
     assert re.findall(r'^axiom (.*)$', t, re.M) == [CHUNKS+' (T : Type _) : Type']
-    # The pinned prelude lacks mixed mutable/shared zip. Only this warning is expected.
-    clean = re.sub(r'\x1b\[[0-9;]*m', '', diagnostics)
-    warnings = [s for s in clean.splitlines() if s.startswith('[Warn')]
-    assert len(warnings) == 1 and "information for item 'zip'" in warnings[0] and '[Error' not in clean
     funs = (raw/'Funs.lean').read_bytes()
+    warnings = iterator_models(diagnostics, funs)
     assert funs.count(b'Iterator.zip.trait_default') == 3
     assert funs.count(b'Zip.Insts.CoreIterTraitsIteratorIteratorPair.next') == 3
-    ns, host = b'namespace actual_api\n', b'variable [host : Runtime] [pending : Pending]\n'
+    ns = b'namespace actual_api\n'
+    host = b'variable [host : Runtime] [pending : Pending] [groups : TweakGroups]\n'
     # Parameter `platform` shadows the namespace in one invocation.
     # Fully qualify only that use. Removing the two insertions recovers every byte.
     use = b'platform.Platform.compress_in_place platform '
@@ -99,9 +116,10 @@ def bind(raw, gen, tr, crate, diagnostics, models):
         assert name not in seen
         seen.add(name)
         ext = name in CUTS.values()
-        slot = 'Pending' if name in PENDING.values() else 'Runtime'
+        slot = 'TweakGroups' if name == GROUPS else 'Pending' if name in PENDING.values() else 'Runtime'
         args = (' r' if ext else '') + ''.join(' '+v for v in re.findall(r'[({](\w+)\s*:\s+', sig))
         examples.append('example' + (f' (r : {slot})' if ext else '') + sig.rstrip() +
                         ' := @actual_api.' + name + args)
     assert seen == models | set(CUTS.values()) and len(seen) == template.count('axiom')
     (gen/'Signatures.lean').write_text('\n'.join(examples)+'\n')
+    return warnings

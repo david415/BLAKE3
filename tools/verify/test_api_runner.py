@@ -81,6 +81,25 @@ class ApiRunnerTests(unittest.TestCase):
         self.assertIn(f"{claims} statements", quality)
         self.assertIn(f"{controls} planted Rust faults", quality)
 
+    def test_range_model_rejects_unbound_step_calls_and_unknown_warnings(self):
+        from block import iterator_models
+        warnings = "\n".join(
+            f"[Warn ] trait decl 'core::iter::{trait}', could not find the information for item '{item}'"
+            for trait, item in (("traits::iterator::Iterator", "zip"), ("range::Step", "forward_overflowing"),
+                                ("range::Step", "backward_overflowing"))
+        )
+        step = b"core.iter.range.IteratorRange.next core.iter.range.StepUsize"
+        self.assertEqual(iterator_models(warnings, step), ["zip", "forward_overflowing", "backward_overflowing"])
+        for used in (b"forward_overflowing", b"backward_overflowing"):
+            with self.assertRaises(AssertionError):
+                iterator_models(warnings, step + b"\n" + used)
+        for bad in (warnings.replace("forward_overflowing", "forward_checked"),
+                    warnings + "\n[Warn ] unexpected", warnings + "\n[Error] failed"):
+            with self.assertRaises(AssertionError):
+                iterator_models(bad, step)
+        with self.assertRaises(AssertionError):
+            iterator_models(warnings, b"")
+
     def test_control_lifetime_and_failure_propagation(self):
         # Exercise the CLI choice of output lifetime without provisioning any tools.
         for keep, fail in ((False, False), (True, False), (True, True)):
@@ -98,7 +117,8 @@ class ApiRunnerTests(unittest.TestCase):
                 def tasks(out):
                     return [("probe/case", reject, out / "case", ())]
 
-                for name, value in (("ensure_rust_toolchain", None), ("ensure_lean", root),
+                for name, value in (("host_key", ("Linux", "x86_64")),
+                                    ("ensure_rust_toolchain", None), ("ensure_lean", root),
                                     ("ensure_aeneas", root), ("ensure_cargo_cache", None),
                                     ("ensure_gnu_timeout", None), ("run_suite", ("stdio", 0, {"dev": "d", "release": "r"}))):
                     stack.enter_context(patch.object(api_run, name, return_value=value))

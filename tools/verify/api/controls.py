@@ -42,6 +42,15 @@ CASES = [
      'Platform::NEON => const { checked_degree(8) },', 'dev', 'Backend'),
     ('parent', 'tree.rs', '0, self.flags | crate::PARENT | crate::ROOT);',
      '0, self.flags | crate::PARENT);', 'dev', 'Backend'),
+    ('tweak-counter', 'ffi_packed.rs', 'compress_one_at::<OUT>(&inputs[i], counters[i],',
+     'compress_one_at::<OUT>(&inputs[i], counters[0],', 'dev', 'Tweak'),
+    ('tweak-destination', 'ffi_packed.rs', 'outputs[i] = compress_one_at::<OUT>(&inputs[i],',
+     'outputs[0] = compress_one_at::<OUT>(&inputs[i],', 'dev', 'Tweak'),
+    ('tweak-no-tail', 'ffi_packed.rs', 'for i in done..outputs.len() {',
+     'for i in done..done {', 'dev', 'Tweak'),
+    ('tweak-length', 'ffi_packed.rs', '    assert_eq!(counters.len(), outputs.len(), "counters and outputs must have the same length");',
+     '    #[cfg(debug_assertions)]\n    assert_eq!(counters.len(), outputs.len(), "counters and outputs must have the same length");',
+     'release', 'Tweak'),
 ]
 
 

@@ -1,5 +1,6 @@
 import Walk.Model
 import BlockClaims
+import Tweak
 import Root.Join
 import Backend
 
@@ -28,6 +29,12 @@ import Backend
 #print axioms OneBlock.packed
 #print axioms OneBlock.Encode.invalid_width
 #print axioms OneBlock.instance_exists
+#print axioms Tweak.realized
+#print axioms Tweak.finish
+#print axioms Tweak.bad_width
+#print axioms Tweak.mismatch
+#print axioms Tweak.many
+#print axioms Tweak.xof
 #print axioms Top.place
 #print axioms Top.invalid
 #print axioms Top.last

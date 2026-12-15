@@ -33,6 +33,15 @@ def core.slice.SliceArray.as_flattened {T : Type u} {N : Usize} (s : Slice (Std.
   let flat := s.val.flatMap Std.Array.val
   if h : flat.length ≤ Usize.max then ok (.from flat h) else fail .panic
 
+/-- The packed prefix only. The Rust caller, scalar tail, and single-lane
+    compression are all translated rather than supplied by this slot. -/
+class TweakGroups where
+  run : {OUT : Usize} → Slice U8 → Usize → Slice U64 → CV → U8 →
+    Slice (Std.Array U8 OUT) → platform.Platform → Result (Usize × Slice (Std.Array U8 OUT))
+
+abbrev ffi_packed.hash_packed_tweak_groups [groups : TweakGroups] {OUT : Usize} :=
+  @TweakGroups.run groups OUT
+
 /-- The five methods of PlatformKernels that remain open. No slots for
     degree, the root parent, the generic algorithm, or hash_serial_on. -/
 class Pending where
