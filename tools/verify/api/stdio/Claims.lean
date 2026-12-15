@@ -1,11 +1,12 @@
 import WrappersAndIo
 
-/-! Top-level claims manifest for `tools/verify/api/stdio/` (22 public statements
+/-! Top-level claims manifest for `tools/verify/api/stdio/` (23 public statements
     across unmodified `blake3-servil` `threads/src/{block,io,wrappers}.rs`, zero
     `src/` or `threads/src/` edits). -/
 open StdioVerify
 
 #print axioms StdioVerify.runtime_consistent
+#print axioms StdioVerify.capped_reader_model
 #print axioms StdioVerify.owned_batch_new_exact
 #print axioms StdioVerify.owned_batch_new_refuses_slot_overflow
 #print axioms StdioVerify.owned_batch_new_refuses_mul_overflow

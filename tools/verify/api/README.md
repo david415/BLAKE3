@@ -120,7 +120,7 @@ The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `
 
 ## Owning batches, `std::io` adapters and streaming reads
 
-[stdio_check.py](stdio_check.py) checks **22 statements** about **19 definitions** in
+[stdio_check.py](stdio_check.py) checks **23 statements** covering a reader model and **19 definitions** in
 `threads/src/{block,io,wrappers}.rs` for `aarch64-apple-darwin` (1 MiB heap cap).
 
 * [OwnedAndPacked.lean](stdio/OwnedAndPacked.lean) checks `OwnedBatch` slot rounding,
@@ -134,6 +134,13 @@ The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `
   [ReadModel](stdio/Contract.lean) trace, `stream_heap` and `copy_wide` feed the bytes
   to the hasher in order **before** propagating a read error. After success, finalization
   yields the C2SP digest of the previous input followed by the bytes just read.
+* Reads may return any positive prefix that fits the supplied buffer. The theorem
+  `capped_reader_model` exhibits a reader returning one byte at a time from a single
+  chunk of arbitrary length, then an error. A trace fixes the positions of errors and
+  retries in advance, not the size of each read. It assumes successful reads leave the
+  unused tail alone and errors and EOF leave the buffer unchanged. It does not cover
+  every `Read` implementation (for example, an error on every third call rather than
+  at a particular byte offset). Other targets' 64 KiB heap cap is not checked here.
 * The model assumes `StdioContract` for the core calls, including successful updates on
   unpoisoned states within the cumulative `2^64 - 1` byte limit. The optional heap
   capacity is positive when present; it is **not** the user's raw length hint. This
@@ -194,7 +201,7 @@ python3 -I -B tools/verify/api/tree_controls.py "$HOME/tmp/controls-tree"
 # Zero-axiom Batch/Part/Prepared slot layout (#458), many::assert_slots (#419), and SME2 batch-sizing proofs (26 statements, 12 fault controls):
 python3 -I -B tools/verify/api/batch_check.py "$HOME/tmp/check-batch"
 python3 -I -B tools/verify/api/batch_controls.py "$HOME/tmp/controls-batch"
-# OwnedBatch, Packed<N>, std::io and streaming copy (22 statements, 12 fault controls):
+# OwnedBatch, Packed<N>, std::io and streaming copy (23 statements, 12 fault controls):
 python3 -I -B tools/verify/api/stdio_check.py "$HOME/tmp/check-stdio"
 python3 -I -B tools/verify/api/stdio_controls.py "$HOME/tmp/controls-stdio"
 ```

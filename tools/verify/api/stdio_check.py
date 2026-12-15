@@ -1,7 +1,7 @@
 """Extract unmodified blake3-servil (threads/) std::io wrappers (OutputReader::read,
 Hasher::{new, update, finalize, finalize_xof, write, flush}), progressive streaming
 I/O (io::{fill, stream_heap, copy_wide}), and heap-backed owning batches (OwnedBatch,
-Packed<N>) with Charon + Aeneas, prove 22 Lean claims against C2SP Blake3.lean, and
+Packed<N>) with Charon + Aeneas, prove 23 Lean claims against C2SP Blake3.lean, and
 replay the exported proof certificate with leanchecker in both dev and release profiles.
 
 Run from the repository root:
@@ -66,6 +66,7 @@ MODULES = ('Contract', 'OwnedAndPacked', 'WrappersAndIo', 'Claims')
 
 CLAIMS = (
     'StdioVerify.runtime_consistent',
+    'StdioVerify.capped_reader_model',
     'StdioVerify.owned_batch_new_exact',
     'StdioVerify.owned_batch_new_refuses_slot_overflow',
     'StdioVerify.owned_batch_new_refuses_mul_overflow',
@@ -115,6 +116,9 @@ SIGNATURES = """import Claims
 open Aeneas Aeneas.Std Result threads_std StdioVerify
 
 #check (runtime_consistent : ∃ rt : StdioRuntime, StdioContract rt)
+#check (capped_reader_model :
+    ∀ (e : core.io.error.Error), e.is_interrupted = false → ∀ (b : U8) (bs : List U8),
+      ReadModel (cappedReader e) (some (b :: bs)) [.chunk (b :: bs), .err e])
 #check (packed_fits_exact :
     ∀ [StdioRuntime] (N : Usize),
       (N.val = 16 ∨ N.val = 32 ∨ N.val = 64 → block.Packed.FITS N = ok ()) ∧
@@ -307,6 +311,8 @@ def main():
     if out_dir.is_relative_to(ROOT):
         raise SystemExit('stdio_check: choose a new directory outside the checkout')
     target = sys.argv[2] if len(sys.argv) > 2 else 'aarch64-apple-darwin'
+    if target != 'aarch64-apple-darwin':
+        raise SystemExit('stdio_check: only the AArch64 Darwin 1 MiB heap cap is modeled')
     out_dir.mkdir(parents=True)
     aeb = Path(os.environ['AEB']).resolve()
     leanbin = Path(os.environ['LEANBIN']).resolve()

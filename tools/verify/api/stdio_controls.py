@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -119,6 +120,16 @@ CASES: tuple[tuple[str, str, str, str, str, str], ...] = (
 )
 
 
+def proof_rejected(rc: int, output: str, module: str) -> bool:
+    """Require a proof diagnostic, not a timeout, typo or failing prerequisite."""
+    if rc != 1 or 'timeout' in output.lower() or 'unknown identifier' in output.lower():
+        return False
+    # An unused-simp-argument lint can precede the actual failed goal.
+    errors = re.findall(rf'^(?:.*/)?{re.escape(module)}\.lean:\d+:\d+: error: (.*)$', output, re.M)
+    proof_errors = ('unsolved goals', 'Tactic `', 'Type mismatch', 'Application type mismatch', 'omega could not')
+    return any(error.startswith(proof_errors) for error in errors)
+
+
 def reject(folder: Path, name: str, rel: str, old: str, new: str, expected_mod: str, prof: str, target: str = 'aarch64-apple-darwin') -> dict:
     t0 = time.monotonic()
     staged = stdio_check.stage_workspace(ROOT, folder / 'src')
@@ -168,10 +179,8 @@ def reject(folder: Path, name: str, rel: str, old: str, new: str, expected_mod: 
         assert p.returncode == 0, f'{name}: prereq {src.name} failed (rc={p.returncode}):\n{p.stdout[-1200:]}'
 
     p = try_lean(STDIO_DIR / f'{expected_mod}.lean', w / 'obj' / f'{expected_mod}.olean', STDIO_DIR)
-    assert p.returncode == 1, f'{name}: expected Lean rejection in {expected_mod}, got rc={p.returncode}'
-    assert any(f'{expected_mod}.lean:' in line and ': error:' in line for line in p.stdout.splitlines()), (
-        f'{name}: missing Lean error in {expected_mod}:\n{p.stdout[-1200:]}'
-    )
+    if not proof_rejected(p.returncode, p.stdout, expected_mod):
+        raise AssertionError(f'{name}: expected a proof error in {expected_mod}, rc={p.returncode}:\n{p.stdout[:1200]}')
     elapsed = round(time.monotonic() - t0, 2)
     print(f'[stdio-control] PASS {name} ({prof}) -> rejected in {expected_mod} ({elapsed}s)', flush=True)
     return {'name': name, 'profile': prof, 'rejected_in': expected_mod, 'seconds': elapsed}

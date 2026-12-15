@@ -1,14 +1,18 @@
 """Unit and planted-fault tests for tools/verify/api/run.py."""
 from __future__ import annotations
 
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from hashlib import sha256
 from importlib import import_module
+from io import StringIO
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 API = REPO / "tools" / "verify" / "api"
@@ -69,6 +73,80 @@ class ApiRunnerTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("FileExistsError", result.stderr)
                 self.assertEqual(sentinel.read_text(), "old result")
+
+    def test_reported_totals_match_the_manifests(self):
+        quality = (REPO / "QUALITY.md").read_text()
+        claims = sum(len(import_module(p.stem).CLAIMS) for p in API.glob("*check.py"))
+        controls = sum(len(import_module(p.stem).CASES) for p in API.glob("*controls.py"))
+        self.assertIn(f"{claims} statements", quality)
+        self.assertIn(f"{controls} planted Rust faults", quality)
+
+    def test_control_lifetime_and_failure_propagation(self):
+        # Exercise the CLI choice of output lifetime without provisioning any tools.
+        for keep, fail in ((False, False), (True, False), (True, True)):
+            with self.subTest(keep=keep, fail=fail), ExitStack() as stack:
+                root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+                seen = []
+
+                def reject(folder):
+                    self.assertEqual(os.environ.get("AEB"), str(root / "backends/lean"))
+                    folder.mkdir()
+                    seen.append(folder)
+                    if fail:
+                        raise RuntimeError("fault survived")
+
+                def tasks(out):
+                    return [("probe/case", reject, out / "case", ())]
+
+                for name, value in (("ensure_rust_toolchain", None), ("ensure_lean", root),
+                                    ("ensure_aeneas", root), ("ensure_cargo_cache", None),
+                                    ("ensure_gnu_timeout", None), ("run_suite", ("stdio", 0, {"dev": "d", "release": "r"}))):
+                    stack.enter_context(patch.object(api_run, name, return_value=value))
+                run = stack.enter_context(patch.object(api_run, "run_controls", wraps=api_run.run_controls))
+                stack.enter_context(patch.object(api_run, "control_tasks", tasks))
+                stack.enter_context(patch.dict(os.environ, AEB="before"))
+                stack.enter_context(redirect_stdout(StringIO()))
+                err = stack.enter_context(redirect_stderr(StringIO()))
+                args = ["--toolchain-dir", str(root), "--suite", "stdio", "--jobs", "1", "--controls"]
+                if keep:
+                    args += ["--out-dir", str(root / "results")]
+                if fail:
+                    with self.assertRaisesRegex(RuntimeError, "fault survived"):
+                        api_run.main(args)
+                    self.assertIn("probe/case", err.getvalue())
+                else:
+                    self.assertEqual(api_run.main(args), 0)
+                self.assertEqual(run.call_args.kwargs["discard"], not keep)
+                self.assertEqual(len(seen), 1)
+                self.assertEqual(seen[0].exists(), keep)
+                self.assertEqual(os.environ["AEB"], "before")
+
+    def test_stdio_rejections_must_be_proof_errors_in_the_expected_module(self):
+        from stdio_controls import proof_rejected
+        error = "path/WrappersAndIo.lean:4:3: error: unsolved goals"
+        self.assertTrue(proof_rejected(1, error, "WrappersAndIo"))
+        lint = error.replace("unsolved goals", "This simp argument is unused:")
+        self.assertFalse(proof_rejected(1, lint, "WrappersAndIo"))
+        self.assertTrue(proof_rejected(1, lint + "\n" + error, "WrappersAndIo"))
+        for rc in (0, 124, 137, -9):
+            self.assertFalse(proof_rejected(rc, error, "WrappersAndIo"))
+        self.assertFalse(proof_rejected(1, error, "OwnedAndPacked"))
+        for msg in ("unknown identifier `update`", "(deterministic) timeout at `whnf`", "unused variable"):
+            self.assertFalse(proof_rejected(1, error.replace("unsolved goals", msg), "WrappersAndIo"))
+
+    def test_stdio_profile_delta_catches_missing_release_checks(self):
+        from stdio_check import check_profile_delta
+        with tempfile.TemporaryDirectory() as td:
+            dev, rel = Path(td) / "dev", Path(td) / "release"
+            for d in (dev, rel):
+                folder = d / "gen/Api"
+                folder.mkdir(parents=True)
+                (folder / "Types.lean").write_text("same")
+                (folder / "Funs.lean").write_text("massert a\nmassert b\n" + ("wrapping_add " * 6 if d == rel else ""))
+            check_profile_delta(dev, rel)
+            (rel / "gen/Api/Funs.lean").write_text("massert a\n" + "wrapping_add " * 6)
+            with self.assertRaises(AssertionError):
+                check_profile_delta(dev, rel)
 
     def test_archive_manifest_has_valid_sha256_and_hosts(self):
         hex64 = re.compile(r"^[0-9a-f]{64}$")

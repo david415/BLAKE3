@@ -35,6 +35,7 @@ structure blake3_servil_core.incremental.Hasher where
   key : Std.Array U32 8#usize
   flags : U8
   absorbed : List U8
+  -- Effective heap capacity reported by the core, not the raw user hint.
   hint : Option U64
   poisoned : Bool
 

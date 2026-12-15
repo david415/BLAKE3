@@ -47,8 +47,9 @@ Its checks go further than most:
 
 - **Symbolic Z3 proofs** check assembly kernels. **Lean 4 source proofs** check parts of
   the Rust tree, dispatch, scalar compression, streaming hash and XOF against the C2SP
-  specification. They also cover batch layout and streaming I/O, including whether the
-  hasher receives bytes read before an I/O error. Run `python3 tools/verify/api/run.py`
+  specification. For AArch64 Darwin they also cover batch layout and how the hasher
+  receives bytes before a read error in a [finite stream model](tools/verify/api/README.md#owning-batches-stdio-adapters-and-streaming-reads).
+  Run `python3 tools/verify/api/run.py`
   to extract and replay both `dev` and `release` proofs as CI does (Rust `nightly-2026-11-25`,
   Charon `0.1.341`, Aeneas `nightly-2026.12.12-b89ab1e`, Lean `4.36.0` with `leanchecker`).
   [QUALITY.md](QUALITY.md) explains the assumptions and limits.

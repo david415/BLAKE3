@@ -433,7 +433,13 @@ def run_controls(out_dir: Path, env: dict[str, str], jobs: int, *, discard: bool
             done = 0
             for fut in as_completed(futs):
                 label, folder = futs[fut]
-                fut.result()
+                try:
+                    fut.result()
+                except BaseException:
+                    # Report before waiting for running tasks, and do not start the backlog.
+                    print(f"[controls] FAILED: {label}", file=sys.stderr, flush=True)
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
                 if discard:
                     # Bound peak disk use on CI. Keep explicit --out-dir artifacts.
                     shutil.rmtree(folder)

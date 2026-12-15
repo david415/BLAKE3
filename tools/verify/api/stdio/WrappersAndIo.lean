@@ -335,21 +335,22 @@ theorem io_fill_loop_spec [StdioRuntime] {R : Type _} (inst : alloc.io.read.Read
           exact fill_loop_done hstep
         | chunk bs =>
           unfold ReadModel at hrm; rcases hrm with ⟨hne, hread⟩
-          obtain ⟨k_u, r1, s1, hr1, hkv, hs1v, hrm1⟩ := hread s hspos
-          set k := min bs.length s.val.length
-          have hk_pos : 0 < k := by simp only [k]; omega
+          obtain ⟨⟨k, hk_pos, hk_le⟩, k_u, r1, s1, hr1, hkv, hs1v, hrm1⟩ := hread s hspos
+          -- Reduce the subtype projections before rewriting the dependent buffer.
+          change k_u.val = k at hkv
+          change s1.val = bs.take k ++ s.val.drop k at hs1v
+          have hk_bs : k ≤ bs.length := (le_min_iff.mp hk_le).1
           have hk_le_rem : k ≤ buf.val.length - filled.val := by
-            rw [← hslen']; exact Nat.min_le_right _ _
+            rw [← hslen']; exact (le_min_iff.mp hk_le).2
           have hbuf1_val : (back s1).val =
               buf.val.take filled.val ++ bs.take k ++ buf.val.drop (filled.val + k) := by
             rw [hback s1, hs1v, hsv, List.drop_drop]
-            have hp_len : (bs.take k).length = k := by rw [List.length_take]; simp only [k]; omega
+            have hp_len : (bs.take k).length = k := by rw [List.length_take, Nat.min_eq_left hk_bs]
             have h := list_setSlice_tail_eq buf.val (bs.take k) filled.val hle (by rw [hp_len]; exact hk_le_rem)
             simpa [hp_len, Nat.add_comm] using h
           have hbuf1_len : (back s1).val.length = buf.val.length := by
             rw [hbuf1_val, List.length_append, List.length_append, List.length_take, List.length_take,
                 List.length_drop]
-            have : k ≤ bs.length := Nat.min_le_left _ _
             omega
           obtain ⟨rem_u, hrem_u, hrem_uv⟩ := sub_usize_both (Slice.len (back s1)) filled
             (by rw [Slice.len_val, Slice.length, hbuf1_len]; exact hle)
@@ -398,7 +399,7 @@ theorem io_fill_loop_spec [StdioRuntime] {R : Type _} (inst : alloc.io.read.Read
           have hmid_eq : (buf'.val.drop filled.val).take (n.val - filled.val) =
               bs.take k ++ (buf'.val.drop filled1.val).take (n.val - filled1.val) := by
             have hlen_p : (buf.val.take filled.val).length = filled.val := by rw [List.length_take]; omega
-            have hlen_k : (bs.take k).length = k := by rw [List.length_take]; simp only [k]; omega
+            have hlen_k : (bs.take k).length = k := by rw [List.length_take, Nat.min_eq_left hk_bs]
             have hdrop_k : (buf'.val.drop filled.val).take k = bs.take k := by
               have h1 : (buf'.val.take filled1.val).drop filled.val = bs.take k := by
                 rw [htk, hbuf1_val, hf1_eq]
@@ -419,7 +420,7 @@ theorem io_fill_loop_spec [StdioRuntime] {R : Type _} (inst : alloc.io.read.Read
                   by rw [hbuf1_len] at hbl; exact hbl, htake_eq, ?_, ?_, hrm', by omega, ?_⟩
           · rw [fill_loop_cont hstep]; exact hloop
           · have hlen2 : (buf.val.take filled.val ++ bs.take k).length = filled.val + k := by
-              rw [List.length_append, List.length_take, List.length_take]; simp only [k]; omega
+              rw [List.length_append, List.length_take, List.length_take]; omega
             rw [hdr, hbuf1_val, List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append,
                 hlen2, List.drop_drop]
             congr 1; omega
@@ -722,8 +723,8 @@ theorem io_stream_heap_exact [rt : StdioRuntime] (hc : StdioContract rt)
       h' = { h with absorbed := h.absorbed ++ buf.val.take start.val ++ streamBytes steps } :=
   io_stream_heap_loop_spec hc inst (stepsMeasure steps) steps (le_refl _) r buf start h hrm hst hbl hp hroom
 
-/-- **Theorem (`StdioVerify.io_copy_wide_unhinted_exact`):** Without a length
-    hint (`h.hint = none`), `io::copy_wide` uses the 8 KiB stack fast path or
+/-- **Theorem (`StdioVerify.io_copy_wide_unhinted_exact`):** Without a heap
+    capacity (`h.hint = none`), `io::copy_wide` uses the 8 KiB stack fast path or
     promotes to a 64 KiB heap buffer, conserving every byte of `streamBytes steps`
     in order before returning `streamOutcome steps`. -/
 theorem io_copy_wide_unhinted_exact [rt : StdioRuntime] (hc : StdioContract rt)
@@ -818,7 +819,7 @@ theorem io_copy_wide_unhinted_exact [rt : StdioRuntime] (hc : StdioContract rt)
     · rw [hback_h, hs3_val]; simp only [streamBytes, List.append_nil] at hsb; rw [hsb]
 
 /-- **Theorem (`StdioVerify.io_copy_wide_hinted_exact`):** With any positive
-    length hint `h.hint = some cap` (`0 < cap`, including `cap > Usize.max`
+    heap capacity `h.hint = some cap` (`0 < cap`, including `cap > Usize.max`
     clamped safely to `MAX_HEAP_LEN`), `io::copy_wide` conserves every byte of
     `streamBytes steps` in order and returns `streamOutcome steps`. -/
 theorem io_copy_wide_hinted_exact [rt : StdioRuntime] (hc : StdioContract rt)

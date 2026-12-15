@@ -106,8 +106,6 @@ structure StdioContract (rt : StdioRuntime) : Prop where
       (back : blake3_servil_core.incremental.Hasher → blake3_servil_core.incremental.Hasher),
       rt.hasher_update h inp = ok (h', back) ∧
       back h' = { h with absorbed := h.absorbed ++ inp.val }
-  hasher_update_poisoned : ∀ (h : blake3_servil_core.incremental.Hasher) (inp : Slice U8),
-    h.poisoned = true → rt.hasher_update h inp = fail .panic
   hasher_finalize_exact : ∀ h : blake3_servil_core.incremental.Hasher,
     h.poisoned = false →
     ∃ out : blake3_servil_core.Hash,
@@ -131,8 +129,6 @@ structure StdioContract (rt : StdioRuntime) : Prop where
       buf'.val = (List.range buf.val.length).map (fun i => u8of (r.stream (r.pos.val + i)))
   xof_position_exact : ∀ r : blake3_servil_core.OutputReader,
     rt.xof_position r = ok r.pos
-  xof_set_position_exact : ∀ (r : blake3_servil_core.OutputReader) (p : U64),
-    rt.xof_set_position r p = ok { r with pos := p }
 
 /-- Constructive runtime witnessing `StdioContract`. -/
 @[instance_reducible]
@@ -167,15 +163,12 @@ def exampleRuntime : StdioRuntime where
 
 /-- **Theorem (`StdioVerify.runtime_consistent`):** `StdioContract` is constructively satisfiable. -/
 theorem runtime_consistent : ∃ rt : StdioRuntime, StdioContract rt := by
-  refine ⟨exampleRuntime, ⟨?_, ?_, ?_, ?_, ?_, fun _ => rfl, ?_, fun _ => rfl, fun _ _ => rfl⟩⟩
+  refine ⟨exampleRuntime, ⟨?_, ?_, ?_, ?_, fun _ => rfl, ?_, fun _ => rfl⟩⟩
   · intro m hint
     refine ⟨_, rfl, cvWords_fromWords _, u8ToWord_modeFlagsU8 m, rfl, ?_, rfl⟩
     intro cap h; cases h
   · intro h inp hp _hroom
     refine ⟨{ h with absorbed := h.absorbed ++ inp.val }, fun h' => h', ?_, rfl⟩
-    change (if h.poisoned then fail .panic else ok _) = _
-    rw [hp]; rfl
-  · intro h inp hp
     change (if h.poisoned then fail .panic else ok _) = _
     rw [hp]; rfl
   · intro h hp
@@ -272,8 +265,9 @@ def streamOutcome : List ReadStep → core.result.Result Unit core.io.error.Erro
   | .err e :: _ => .Err e
   | .chunk _ :: rest => streamOutcome rest
 
-/-- Well-behaved `alloc.io.read.Read` reader realizing `steps` (arbitrary chunk
-    boundaries, `Interrupted` retries, and non-`Interrupted` errors). -/
+/-- Finite traces with fixed data and error positions. Each positive read may
+    return any nonempty prefix fitting the buffer, leaving its tail untouched.
+    EOF and errors leave the entire buffer unchanged. -/
 def ReadModel {R : Type _} (inst : alloc.io.read.Read R) : R → List ReadStep → Prop
   | r, [] => ∀ s : Slice U8, 0 < s.val.length → inst.read r s = ok (.Ok 0#usize, r, s)
   | r, .interrupted e :: rest =>
@@ -287,18 +281,56 @@ def ReadModel {R : Type _} (inst : alloc.io.read.Read R) : R → List ReadStep �
   | r, .chunk bs :: rest =>
       0 < bs.length ∧
       ∀ s : Slice U8, 0 < s.val.length →
-        let k := min bs.length s.val.length
-        ∃ (n : Usize) (r' : R) (s' : Slice U8),
+        ∃ (k : {i : Nat // 0 < i ∧ i ≤ min bs.length s.val.length})
+          (n : Usize) (r' : R) (s' : Slice U8),
           inst.read r s = ok (.Ok n, r', s') ∧
-          n.val = k ∧
-          s'.val = bs.take k ++ s.val.drop k ∧
-          ReadModel inst r' (if k < bs.length then .chunk (bs.drop k) :: rest else rest)
+          n.val = k.val ∧
+          s'.val = bs.take k.val ++ s.val.drop k.val ∧
+          ReadModel inst r' (if k.val < bs.length then .chunk (bs.drop k.val) :: rest else rest)
 termination_by _ steps => stepsMeasure steps
 decreasing_by
   · simp [stepsMeasure, ReadStep.measure]
   · simp [stepsMeasure, ReadStep.measure]
   · split
-    · simp [stepsMeasure, ReadStep.measure, List.length_drop]; omega
+    · have := k.property.1
+      simp [stepsMeasure, ReadStep.measure, List.length_drop]; omega
     · simp [stepsMeasure, ReadStep.measure]
+
+private def putByte (b : U8) (s : Slice U8) (h : 0 < s.val.length) : Slice U8 :=
+  Slice.from (b :: s.val.drop 1) (by
+    rw [List.length_cons, List.length_drop, Nat.sub_add_cancel h]; exact s.property)
+
+/-- A reader capped at one byte per call, then one error, then stable EOF. -/
+def cappedReader (e : core.io.error.Error) : alloc.io.read.Read (Option (List U8)) where
+  read r s :=
+    match r with
+    | none => ok (.Ok 0#usize, none, s)
+    | some [] => ok (.Err e, none, s)
+    | some (b :: bs) =>
+      if h : 0 < s.val.length then ok (.Ok 1#usize, some bs, putByte b s h)
+      else ok (.Ok 0#usize, r, s)
+
+/-- A single multi-byte chunk can arrive through repeated short reads,
+    followed immediately by a non-Interrupted error. -/
+theorem capped_reader_model (e : core.io.error.Error) (he : e.is_interrupted = false)
+    (b : U8) (bs : List U8) :
+    ReadModel (cappedReader e) (some (b :: bs)) [.chunk (b :: bs), .err e] := by
+  induction bs generalizing b with
+  | nil =>
+    rw [ReadModel]; refine ⟨by simp, ?_⟩
+    intro s hs
+    refine ⟨⟨1, by simp; omega⟩, 1#usize, some [], putByte b s hs, ?_, rfl, ?_, ?_⟩
+    · simp [cappedReader, hs]
+    · simp [putByte, Slice.from_val]
+    · simp only [List.length_cons, List.length_nil, lt_self_iff_false, ↓reduceIte]
+      rw [ReadModel]; refine ⟨he, fun buf _ => ⟨none, rfl, ?_⟩⟩
+      rw [ReadModel]; exact fun _ _ => rfl
+  | cons c cs ih =>
+    rw [ReadModel]; refine ⟨by simp, ?_⟩
+    intro s hs
+    refine ⟨⟨1, by simp; omega⟩, 1#usize, some (c :: cs), putByte b s hs, ?_, rfl, ?_, ?_⟩
+    · simp [cappedReader, hs]
+    · simp [putByte, Slice.from_val]
+    · simpa using ih c
 
 end StdioVerify
