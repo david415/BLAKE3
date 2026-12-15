@@ -45,13 +45,13 @@ by line or audited it. You would be among its first users.
 
 Its checks go further than most:
 
-- Assembly kernels are checked against BLAKE3's specification with **symbolic Z3 proofs**,
-  and core Rust tree, dispatch, CPUID/XCR0 feature-lattice, pure-Rust scalar compression,
-  streaming `ChunkState`/`Output`, and seekable XOF `OutputReader` code is checked against
-  the C2SP BLAKE3 Lean 4 specification via **Charon/Aeneas Lean 4 source proofs** (`dev` +
-  `release`, replayed by `leanchecker` in CI and runnable locally in one command:
-  `python3 tools/verify/api/run.py`). [QUALITY.md](QUALITY.md) explains the proof coverage
-  and its scope.
+- **Symbolic Z3 proofs** check assembly kernels. **Lean 4 source proofs** check parts of
+  the Rust tree, dispatch, scalar compression, streaming hash and XOF against the C2SP
+  specification. They also cover batch layout and streaming I/O, including whether the
+  hasher receives bytes read before an I/O error. Run `python3 tools/verify/api/run.py`
+  to extract and replay both `dev` and `release` proofs as CI does (Rust `nightly-2026-11-25`,
+  Charon `0.1.341`, Aeneas `nightly-2026.12.12-b89ab1e`, Lean `4.36.0` with `leanchecker`).
+  [QUALITY.md](QUALITY.md) explains the assumptions and limits.
 - **Causal Testing and planted-fault controls:** every landing verifies red→green
   test causality (`cargo-causal`) alongside cross-family AI semantic
   fault planting and handcrafted fault controls for the concurrency model,

@@ -773,16 +773,14 @@ jobs:
         PYTHONPATH="$RUNNER_TEMP/z3" ${{ matrix.python }} -W default -m unittest discover -s tools/verify -t tools/verify -p 'test_*.py' -v
         ${{ matrix.python }} -W default tools/unsafe_reasons.py
 
-  # Rust-to-C2SP Lean 4 API source proofs (all 9 suites = 283 statements across
-  # blake3-servil-core and multi-threaded blake3-servil, both dev and release
-  # profiles replayed by leanchecker).
-  # Uses the exact same one-command hash-pinned runner documented for users.
+  # threads_isa covers both core changes and threads-only changes. Replay both
+  # profiles with the user runner; exercise all planted Rust faults weekly.
   api_proofs:
     name: Rust-to-C2SP Lean 4 API proofs
     needs: scope
-    if: needs.scope.outputs.core_isa == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: needs.scope.outputs.threads_isa == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: ${{ github.event_name == 'schedule' && 180 || 45 }}
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -792,4 +790,4 @@ jobs:
         restore-keys: |
           api-verify-v1-${{ runner.os }}-${{ runner.arch }}-
     - name: Run AArch64 + x86-64 Rust-to-C2SP Lean 4 proofs (dev + release + leanchecker)
-      run: python3 -I -B tools/verify/api/run.py --suite all --toolchain-dir "$HOME/.cache/blake3-servil-api-verify" --jobs 1
+      run: python3 -I -B tools/verify/api/run.py --suite all --jobs 1 ${{ github.event_name == 'schedule' && '--controls' || '' }}

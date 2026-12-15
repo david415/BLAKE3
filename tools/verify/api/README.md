@@ -118,6 +118,30 @@ The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `
 * **`many::assert_slots` (`#419`) and SME2 batch-sizing planner ([batch/ManySlots.lean](batch/ManySlots.lean)).** Proves `many::slot_len`, `many::packed`, `many::assert_slots` exact bounds/zero-padding acceptance and OOB refusal, and SME2 batch-sizing bounds.
 * **Planted semantic fault controls ([batch_controls.py](batch_controls.py)).** Twelve planted Rust faults across `src/block.rs` and `src/many.rs`, each translating cleanly and failing in its exact target Lean module (`BlockSlots` or `ManySlots`).
 
+## Owning batches, `std::io` adapters and streaming reads
+
+[stdio_check.py](stdio_check.py) checks **22 statements** about **19 definitions** in
+`threads/src/{block,io,wrappers}.rs` for `aarch64-apple-darwin` (1 MiB heap cap).
+
+* [OwnedAndPacked.lean](stdio/OwnedAndPacked.lean) checks `OwnedBatch` slot rounding,
+  multiplication overflow, zero initialization and the guard on `blocks_mut`.
+  `Packed<N>` accepts only 16, 32 and 64 bytes and rounds storage up to 128-byte lines.
+  These are arithmetic and layout claims in the vector model, not guarantees that a
+  native allocation will succeed or fit the allocator's limits.
+* [WrappersAndIo.lean](stdio/WrappersAndIo.lean) checks `OutputReader::read` up to
+  `u64::MAX` (including EOF and the untouched buffer tail), `Hasher` writes and flushes,
+  `fill` retries on `Interrupted`, and rejection of an oversized first read. For a finite
+  [ReadModel](stdio/Contract.lean) trace, `stream_heap` and `copy_wide` feed the bytes
+  to the hasher in order **before** propagating a read error. After success, finalization
+  yields the C2SP digest of the previous input followed by the bytes just read.
+* The model assumes `StdioContract` for the core calls, including successful updates on
+  unpoisoned states within the cumulative `2^64 - 1` byte limit. The optional heap
+  capacity is positive when present; it is **not** the user's raw length hint. This
+  suite does not prove the core implements the contract, cover infinite readers or
+  allocation failures, or extract `OutputReader::seek` or `Hasher::update_reader`.
+* [stdio_controls.py](stdio_controls.py) plants twelve faults, including truncating the
+  line count, omitting the write and propagating the read error before hashing.
+
 ## Run on a fresh checkout
 
 ### One-command runner (recommended for users and CI)
@@ -125,9 +149,10 @@ The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `
 Normal users and GitHub Actions CI (`Rust-to-C2SP Lean 4 API proofs` in `.github/workflows/ci.yml`) run the same hash-pinned script, which verifies and caches the exact pinned Rust nightly, Lean `4.36.0`, Aeneas/Charon, Mathlib prelude, and clean Cargo cache under `~/.cache/blake3-servil-api-verify`:
 
 ```sh
-python3 tools/verify/api/run.py                     # all 9 suites (283 statements), dev + release
+python3 tools/verify/api/run.py                     # one target per driver, dev + release
 python3 tools/verify/api/run.py --suite all-targets # also check x86_64-apple-darwin (53 + 35)
-python3 tools/verify/api/run.py --controls          # also run all 115 planted semantic fault controls
+python3 tools/verify/api/run.py --suite stdio       # only owning batches and I/O
+python3 tools/verify/api/run.py --controls          # also run every fault control (weekly CI)
 ```
 
 ### Manual driver invocation (bring your own toolchain)
@@ -169,9 +194,12 @@ python3 -I -B tools/verify/api/tree_controls.py "$HOME/tmp/controls-tree"
 # Zero-axiom Batch/Part/Prepared slot layout (#458), many::assert_slots (#419), and SME2 batch-sizing proofs (26 statements, 12 fault controls):
 python3 -I -B tools/verify/api/batch_check.py "$HOME/tmp/check-batch"
 python3 -I -B tools/verify/api/batch_controls.py "$HOME/tmp/controls-batch"
+# OwnedBatch, Packed<N>, std::io and streaming copy (22 statements, 12 fault controls):
+python3 -I -B tools/verify/api/stdio_check.py "$HOME/tmp/check-stdio"
+python3 -I -B tools/verify/api/stdio_controls.py "$HOME/tmp/controls-stdio"
 ```
 
-Each command requires a new output directory outside the checkout. The driver builds two clean copies offline using the release lock. It checks development (overflow and UB checks on) and release (off) **independently**. Rust contract checks are off in both. Each proof uses the actual operators it gets. The driver then checks the arithmetic lowering differences without depending on local variable names. `passed.json` is written only after both successes. It records the target, both proof digests, theorem/definition inventories and external correctness hypotheses by claim. These labels are a review aid, not a derivation of assumptions. Read the precise statements for input conditions. The driver does not run the native proofs. Each profile has a `checked.json` with source, compiler and proof fingerprints, `raw/` for LLBC and the original translation, `gen/` for Lean inputs, logs and a `proof.ndjson` kernel export. No template is compiled as axioms.
+Each command requires a new output directory outside the checkout. The driver builds two clean copies offline using the release lock. It checks development (overflow and UB checks on) and release (off) **independently**. Rust contract checks are off in both. Each proof uses the actual operators it gets. The driver then checks the arithmetic lowering differences without depending on local variable names. The `stdio` driver records its two certificates, claim counts and arithmetic differences in `summary.json`. For drivers using the policy format below, `passed.json` is written only after both successes. It records the target, both proof digests, theorem/definition inventories and external correctness hypotheses by claim. These labels are a review aid, not a derivation of assumptions. Read the precise statements for input conditions. The driver does not run the native proofs. Each profile has a `checked.json` with source, compiler and proof fingerprints, `raw/` for LLBC and the original translation, `gen/` for Lean inputs, logs and a `proof.ndjson` kernel export. No template is compiled as axioms.
 
 The controls change only disposable copies. A split off by one must stop the proof after successful translation. Removing the short-length assertion in release only must leave the development proof green and stop the release proof. The walk checks must also catch a counter advanced in bytes instead of chunks, stopping at three children, reversing the pair, losing the whole-tree guard and dropping the right length from `ahead`. The one-block controls cover the root bit, counter, length shift, byte order, padding and width. The stored-root controls change the level encoding, maximum right length, child order and total-length check. The adapter checks change NEON's degree and omit the root flag from its parent. A timeout or unrelated compilation error is not success.
 

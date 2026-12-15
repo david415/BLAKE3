@@ -141,7 +141,12 @@ class VerifyCompletenessTests(unittest.TestCase):
         runner = (api_dir / "run.py").read_text()
         for drv in check_drivers:
             self.assertIn(f'"{drv}"', runner, f"tools/verify/api/{drv} missing from tools/verify/api/run.py")
-        self.assertIn("tools/verify/api/run.py", self.ci, "tools/verify/api/run.py must run in .github/workflows/ci.yml")
+        # threads_isa includes core changes; core_isa alone skips threads-only PRs.
+        job = self.ci.split("\n  api_proofs:\n", 1)[1]
+        job = re.split(r"\n  [\w-]+:", job, maxsplit=1)[0]
+        self.assertIn("if: needs.scope.outputs.threads_isa == 'true'", job)
+        self.assertIn("tools/verify/api/run.py --suite all", job)
+        self.assertIn("github.event_name == 'schedule' && '--controls'", job)
         readme = (REPO / "README.md").read_text()
         quality = (REPO / "QUALITY.md").read_text()
         self.assertIn("tools/verify/api/run.py", readme, "README.md must document one-command tools/verify/api/run.py")

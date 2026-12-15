@@ -4,9 +4,9 @@
 Used identically by normal users and GitHub Actions CI so formal verification
 stays automated, reproducible, and free of maintainer-only setup steps:
 
-    python3 tools/verify/api/run.py                 # all 9 suites (283 statements), dev + release
+    python3 tools/verify/api/run.py                 # all default suites, dev + release
     python3 tools/verify/api/run.py --suite all-targets  # also x86-64 macOS (53 + 35)
-    python3 tools/verify/api/run.py --controls      # run all 115 planted semantic Rust fault controls
+    python3 tools/verify/api/run.py --controls      # also run all planted semantic Rust fault controls
     python3 tools/verify/api/run.py --bootstrap-only
 
 Downloads are verified by SHA-256 before extraction into `--toolchain-dir`
@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from hashlib import sha256
+from importlib import import_module
 import json
 import os
 from pathlib import Path
@@ -85,6 +86,7 @@ SUITES: dict[str, tuple[str, ...]] = {
     "inc": ("inc_check.py",),
     "tree": ("tree_check.py",),
     "batch": ("batch_check.py",),
+    "stdio": ("stdio_check.py",),
 }
 
 ENV_STRIP_EXACT = frozenset({
@@ -380,21 +382,9 @@ def ensure_cargo_cache(cargo_home: Path) -> None:
 
 def resolve_suites(choice: str) -> list[str]:
     if choice == "all":
-        return ["aarch64", "x86-linux", "stream-x86", "hasher", "extra", "threads", "inc", "tree", "batch"]
+        return [name for name in SUITES if name not in ("x86-macos", "stream-x86-macos")]
     if choice == "all-targets":
-        return [
-            "aarch64",
-            "x86-linux",
-            "x86-macos",
-            "stream-x86",
-            "stream-x86-macos",
-            "hasher",
-            "extra",
-            "threads",
-            "inc",
-            "tree",
-            "batch",
-        ]
+        return list(SUITES)
     return [choice]
 
 
@@ -415,49 +405,23 @@ def run_suite(name: str, out_dir: Path, env: dict[str, str]) -> tuple[str, float
     return name, elapsed, digests
 
 
-def run_controls(out_dir: Path, env: dict[str, str], jobs: int) -> None:
+def control_tasks(out_dir: Path):
+    """Pair each default *check.py driver with its *controls.py exactly once."""
     sys.path.insert(0, str(API))
-    import batch_controls
-    import controls as aarch64_controls
-    import extra_controls
-    import hasher_controls
-    import inc_controls
-    import stream_controls
-    import threads_controls
-    import tree_controls
-    import x86_controls
+    tasks = []
+    for name in resolve_suites("all"):
+        prefix = SUITES[name][0].removesuffix("check.py")
+        controls = import_module(prefix + "controls")
+        group = prefix.rstrip("_") or "aarch64"
+        root = out_dir / f"controls-{group}"
+        root.mkdir()
+        for case in controls.CASES:
+            tasks.append((f"{group}/{case[0]}", controls.reject, root / case[0], case))
+    return tasks
 
-    tasks: list[tuple[str, object, Path, tuple[object, ...]]] = []
-    for case in aarch64_controls.CASES:
-        tasks.append((f"aarch64/{case[0]}", aarch64_controls.reject, out_dir / "controls-aarch64" / case[0], case))
-    for case in x86_controls.CASES:
-        tasks.append((f"x86/{case[0]}", x86_controls.reject, out_dir / "controls-x86" / case[0], case))
-    for case in stream_controls.CASES:
-        tasks.append((f"stream/{case[0]}", stream_controls.reject, out_dir / "controls-stream" / case[0], case))
-    for case in hasher_controls.CASES:
-        tasks.append((f"hasher/{case[0]}", hasher_controls.reject, out_dir / "controls-hasher" / case[0], case))
-    for case in extra_controls.CASES:
-        tasks.append((f"extra/{case[0]}", extra_controls.reject, out_dir / "controls-extra" / case[0], case))
-    for case in threads_controls.CASES:
-        tasks.append((f"threads/{case[0]}", threads_controls.reject, out_dir / "controls-threads" / case[0], case))
-    for case in inc_controls.CASES:
-        tasks.append((f"inc/{case[0]}", inc_controls.reject, out_dir / "controls-inc" / case[0], case))
-    for case in tree_controls.CASES:
-        tasks.append((f"tree/{case[0]}", tree_controls.reject, out_dir / "controls-tree" / case[0], case))
-    for case in batch_controls.CASES:
-        tasks.append((f"batch/{case[0]}", batch_controls.reject, out_dir / "controls-batch" / case[0], case))
-    for sub in (
-        "controls-aarch64",
-        "controls-x86",
-        "controls-stream",
-        "controls-hasher",
-        "controls-extra",
-        "controls-threads",
-        "controls-inc",
-        "controls-tree",
-        "controls-batch",
-    ):
-        (out_dir / sub).mkdir(parents=True, exist_ok=True)
+
+def run_controls(out_dir: Path, env: dict[str, str], jobs: int, *, discard: bool = False) -> None:
+    tasks = control_tasks(out_dir)
 
     old_env = os.environ.copy()
     os.environ.clear()
@@ -465,11 +429,14 @@ def run_controls(out_dir: Path, env: dict[str, str], jobs: int) -> None:
     try:
         print(f"[controls] running {len(tasks)} planted semantic Rust fault controls (jobs={jobs})...", flush=True)
         with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-            futs = {pool.submit(fn, folder, *case): label for label, fn, folder, case in tasks}
+            futs = {pool.submit(fn, folder, *case): (label, folder) for label, fn, folder, case in tasks}
             done = 0
             for fut in as_completed(futs):
-                label = futs[fut]
+                label, folder = futs[fut]
                 fut.result()
+                if discard:
+                    # Bound peak disk use on CI. Keep explicit --out-dir artifacts.
+                    shutil.rmtree(folder)
                 done += 1
                 print(f"[controls] ({done}/{len(tasks)}) rejected: {label}", flush=True)
     finally:
@@ -478,12 +445,14 @@ def run_controls(out_dir: Path, env: dict[str, str], jobs: int) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if not __debug__:
+        raise SystemExit("Proof controls require Python assertions; do not use -O")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--suite",
         choices=("all", "all-targets", *SUITES.keys()),
         default="all",
-        help="proof suite(s) to run (default: all = 9 suites, 283 statements)",
+        help="proof suite(s) to run (default: one target per driver)",
     )
     parser.add_argument(
         "--toolchain-dir",
@@ -503,7 +472,7 @@ def main(argv: list[str] | None = None) -> int:
         default=min(2, os.cpu_count() or 1),
         help="parallel workers for proof suites / controls",
     )
-    parser.add_argument("--controls", action="store_true", help="also run all 115 planted semantic fault controls")
+    parser.add_argument("--controls", action="store_true", help="also run all planted semantic fault controls, regardless of --suite")
     parser.add_argument("--bootstrap-only", action="store_true", help="only provision and verify the pinned toolchain")
     args = parser.parse_args(argv)
 
@@ -548,7 +517,7 @@ def main(argv: list[str] | None = None) -> int:
                     flush=True,
                 )
         if args.controls:
-            run_controls(out_dir, env, max(1, args.jobs))
+            run_controls(out_dir, env, max(1, args.jobs), discard=tmp_ctx is not None)
         print(f"[verify] ALL {len(results)} suite(s) PASSED (dev + release + leanchecker).")
         return 0
     finally:

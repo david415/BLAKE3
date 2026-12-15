@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from hashlib import sha256
+from importlib import import_module
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,40 +19,56 @@ import run as api_run  # noqa: E402
 class ApiRunnerTests(unittest.TestCase):
     def test_pinned_versions_match_check_drivers(self):
         drivers = sorted(p.name for p in API.glob("*check.py"))
-        self.assertGreaterEqual(
-            len(drivers),
-            9,
-            "expected aarch64, x86, stream, hasher, extra, threads, inc, tree, and batch check drivers",
-        )
+        self.assertIn("stdio_check.py", drivers)
         for drv_name in drivers:
             src = (API / drv_name).read_text(encoding="utf-8")
             self.assertIn(f"RUST = '{api_run.RUST_COMMIT}'", src, f"RUST commit drift in {drv_name}")
             self.assertIn(f"LEAN = '{api_run.LEAN_COMMIT}'", src, f"LEAN commit drift in {drv_name}")
             self.assertIn(f"AENEAS = '{api_run.AENEAS_TAG}'", src, f"AENEAS tag drift in {drv_name}")
 
-    def test_resolve_suites_includes_all_nine_proof_suites(self):
-        self.assertEqual(
-            api_run.resolve_suites("all"),
-            ["aarch64", "x86-linux", "stream-x86", "hasher", "extra", "threads", "inc", "tree", "batch"],
+    def test_default_runs_each_driver_once_and_all_targets_includes_macos(self):
+        default = api_run.resolve_suites("all")
+        self.assertIn("stdio", default)
+        self.assertCountEqual(
+            [api_run.SUITES[s][0] for s in default],
+            [p.name for p in API.glob("*check.py")],
         )
-        self.assertEqual(
-            api_run.resolve_suites("all-targets"),
-            [
-                "aarch64",
-                "x86-linux",
-                "x86-macos",
-                "stream-x86",
-                "stream-x86-macos",
-                "hasher",
-                "extra",
-                "threads",
-                "inc",
-                "tree",
-                "batch",
-            ],
-        )
-        for s in ("stream-x86", "hasher", "extra", "threads", "inc", "tree", "batch"):
+        self.assertCountEqual(api_run.resolve_suites("all-targets"), [*default, "x86-macos", "stream-x86-macos"])
+        for s in api_run.SUITES:
             self.assertEqual(api_run.resolve_suites(s), [s])
+        for s in ("x86-macos", "stream-x86-macos"):
+            self.assertEqual(api_run.SUITES[s][1], "x86_64-apple-darwin")
+
+    def test_every_control_is_scheduled_once_in_its_own_directory(self):
+        expected = []
+        for p in API.glob("*controls.py"):
+            mod = import_module(p.stem)
+            self.assertTrue(mod.CASES, p.name)
+            expected.extend((mod.reject, case) for case in mod.CASES)
+        with tempfile.TemporaryDirectory() as td:
+            tasks = api_run.control_tasks(Path(td))
+            self.assertCountEqual([(fn, case) for _, fn, _, case in tasks], expected)
+            self.assertEqual(len({folder for _, _, folder, _ in tasks}), len(expected))
+            for label, _, folder, case in tasks:
+                self.assertEqual(folder, Path(td) / f"controls-{label}")
+                self.assertEqual(folder.name, case[0])
+                self.assertTrue(folder.parent.is_dir())
+                self.assertFalse(folder.exists())
+
+    def test_stdio_drivers_refuse_existing_output_before_starting_work(self):
+        for driver in ("stdio_check.py", "stdio_controls.py"):
+            with self.subTest(driver=driver), tempfile.TemporaryDirectory() as td:
+                out = Path(td) / "previous"
+                out.mkdir()
+                sentinel = out / "keep"
+                sentinel.write_text("old result")
+                result = subprocess.run(
+                    [sys.executable, "-I", "-B", str(API / driver), str(out)],
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("FileExistsError", result.stderr)
+                self.assertEqual(sentinel.read_text(), "old result")
 
     def test_archive_manifest_has_valid_sha256_and_hosts(self):
         hex64 = re.compile(r"^[0-9a-f]{64}$")
