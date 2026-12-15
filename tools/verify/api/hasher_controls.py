@@ -18,6 +18,7 @@ API = ROOT / 'tools' / 'verify' / 'api'
 HASHER_DIR = API / 'hasher'
 sys.path.insert(0, str(API))
 import hasher_check
+from control_result import require_rejection
 
 # (name, rel_path, old_text, new_text, expected_module, profile)
 CASES: tuple[tuple[str, str, str, str, str, str], ...] = (
@@ -188,8 +189,7 @@ def reject(folder: Path, name: str, rel: str, old: str, new: str, expected_mod: 
         if m != expected_mod:
             assert rc == 0, f'{name}: earlier module {m} failed (rc={rc}):\n{out[-1000:]}'
         else:
-            assert rc != 0 and rc != 124, f'{name}: expected Lean rejection in {m}, got rc={rc}'
-            assert 'error:' in out or 'error(' in out, f'{name}: missing Lean error in {m}:\n{out[-1000:]}'
+            require_rejection(name, m, rc, out)
             elapsed = round(time.monotonic() - t0, 2)
             print(f'[hasher-control] PASS {name} ({prof}) -> rejected in {m} ({elapsed}s)', flush=True)
             return {'name': name, 'profile': prof, 'rejected_in': m, 'seconds': elapsed}

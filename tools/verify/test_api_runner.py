@@ -141,18 +141,81 @@ class ApiRunnerTests(unittest.TestCase):
                 self.assertEqual(seen[0].exists(), keep)
                 self.assertEqual(os.environ["AEB"], "before")
 
-    def test_stdio_rejections_must_be_proof_errors_in_the_expected_module(self):
-        from stdio_controls import proof_rejected
+    def test_serial_controls_release_space_before_next_and_stop_on_failure(self):
+        # A single worker is the weekly CI configuration. Neither the global
+        # TemporaryDirectory cleanup nor a race with a second worker can help.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            started = []
+
+            def control(folder):
+                started.append(folder.name)
+                if folder.name == "second":
+                    self.assertFalse((root / "first").exists(), "retained first control workspace")
+                    raise RuntimeError("survived")
+                folder.mkdir()
+
+            tasks = [(name, control, root / name, ()) for name in ("first", "second", "third")]
+            with patch.object(api_run, "control_tasks", return_value=tasks), redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                with self.assertRaisesRegex(RuntimeError, "survived"):
+                    api_run.run_controls(root, {"AEB": "fixture"}, jobs=1, discard=True)
+            self.assertEqual(started, ["first", "second"])
+
+    def test_stdio_refuses_other_targets_before_creating_output(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "new"
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", str(API / "stdio_check.py"), str(out), "x86_64-unknown-linux-gnu"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("aarch64-apple-darwin", result.stderr)
+            self.assertFalse(out.exists())
+
+    def test_driver_failure_requires_the_lean_exit_code_and_correct_profile(self):
+        from control_result import driver_failure
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td)
+            stage = folder / "check/release"
+            (stage / "obj/Api").mkdir(parents=True)
+            (stage / "obj/Api/Funs.olean").touch()
+            (stage / "obj/Signatures.olean").touch()
+            (stage / "log").mkdir()
+            error = "Walk/Wide.lean:3:4: error: unsolved goals"
+            (stage / "log/Walk-Wide.log").write_text(error)
+            log = folder / "run.log"
+            log.write_text("Walk/Wide: exit 1\n")
+            args = (folder, "fixture", "release", "Walk-Wide", 1)
+            with self.assertRaisesRegex(AssertionError, "dev should still pass"):
+                driver_failure(*args)
+            (folder / "check/dev").mkdir()
+            (folder / "check/dev/checked.json").touch()
+            self.assertEqual(driver_failure(*args), (error, error))
+            for status in ("Walk/Wide: exit 124", "Walk/Wide: exit 137", "Walk/Children: exit 1"):
+                log.write_text(status + "\n")
+                with self.assertRaises(AssertionError):
+                    driver_failure(*args)
+
+    def test_rejections_must_be_proof_errors_in_the_expected_module(self):
+        from control_result import proof_error as proof_rejected, require_rejection
+
         error = "path/WrappersAndIo.lean:4:3: error: unsolved goals"
         self.assertTrue(proof_rejected(1, error, "WrappersAndIo"))
         lint = error.replace("unsolved goals", "This simp argument is unused:")
+        with self.assertRaisesRegex(AssertionError, "expected a proof error"):
+            require_rejection("fixture", "WrappersAndIo", 1, lint)
         self.assertFalse(proof_rejected(1, lint, "WrappersAndIo"))
         self.assertTrue(proof_rejected(1, lint + "\n" + error, "WrappersAndIo"))
         for rc in (0, 124, 137, -9):
             self.assertFalse(proof_rejected(rc, error, "WrappersAndIo"))
         self.assertFalse(proof_rejected(1, error, "OwnedAndPacked"))
-        for msg in ("unknown identifier `update`", "(deterministic) timeout at `whnf`", "unused variable"):
-            self.assertFalse(proof_rejected(1, error.replace("unsolved goals", msg), "WrappersAndIo"))
+        for msg in ("unknown identifier `update`", "(deterministic) timeout at `whnf`", "maximum recursion depth has been reached"):
+            mixed = error + "\n" + error.replace("unsolved goals", msg)
+            self.assertFalse(proof_rejected(1, mixed, "WrappersAndIo"), msg)
+        self.assertFalse(proof_rejected(1, error.replace("unsolved goals", "unexpected text: unsolved goals"), "WrappersAndIo"))
+        self.assertTrue(proof_rejected(1, "timeout-lab/" + error, "WrappersAndIo"))
+        self.assertTrue(proof_rejected(1, error.replace("WrappersAndIo", "Walk/Wide"), "Walk/Wide"))
+        self.assertFalse(proof_rejected(1, error.replace("WrappersAndIo", "Walk/NotWide"), "Walk/Wide"))
 
     def test_stdio_profile_delta_catches_missing_release_checks(self):
         from stdio_check import check_profile_delta
@@ -164,9 +227,10 @@ class ApiRunnerTests(unittest.TestCase):
                 (folder / "Types.lean").write_text("same")
                 (folder / "Funs.lean").write_text("massert a\nmassert b\n" + ("wrapping_add " * 6 if d == rel else ""))
             check_profile_delta(dev, rel)
-            (rel / "gen/Api/Funs.lean").write_text("massert a\n" + "wrapping_add " * 6)
-            with self.assertRaises(AssertionError):
-                check_profile_delta(dev, rel)
+            for bad in ("massert a\n" + "wrapping_add " * 6, "massert a\nmassert b\n" + "wrapping_add " * 5):
+                (rel / "gen/Api/Funs.lean").write_text(bad)
+                with self.assertRaises(AssertionError):
+                    check_profile_delta(dev, rel)
 
     def test_archive_manifest_has_valid_sha256_and_hosts(self):
         hex64 = re.compile(r"^[0-9a-f]{64}$")

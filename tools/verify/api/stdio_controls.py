@@ -8,7 +8,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import time
@@ -18,6 +17,7 @@ API = ROOT / 'tools' / 'verify' / 'api'
 STDIO_DIR = API / 'stdio'
 sys.path.insert(0, str(API))
 import stdio_check
+from control_result import require_rejection
 
 # (name, rel_path, old_text, new_text, expected_module, profile)
 CASES: tuple[tuple[str, str, str, str, str, str], ...] = (
@@ -120,17 +120,7 @@ CASES: tuple[tuple[str, str, str, str, str, str], ...] = (
 )
 
 
-def proof_rejected(rc: int, output: str, module: str) -> bool:
-    """Require a proof diagnostic, not a timeout, typo or failing prerequisite."""
-    if rc != 1 or 'timeout' in output.lower() or 'unknown identifier' in output.lower():
-        return False
-    # An unused-simp-argument lint can precede the actual failed goal.
-    errors = re.findall(rf'^(?:.*/)?{re.escape(module)}\.lean:\d+:\d+: error: (.*)$', output, re.M)
-    proof_errors = ('unsolved goals', 'Tactic `', 'Type mismatch', 'Application type mismatch', 'omega could not')
-    return any(error.startswith(proof_errors) for error in errors)
-
-
-def reject(folder: Path, name: str, rel: str, old: str, new: str, expected_mod: str, prof: str, target: str = 'aarch64-apple-darwin') -> dict:
+def reject(folder: Path, name: str, rel: str, old: str, new: str, expected_mod: str, prof: str) -> dict:
     t0 = time.monotonic()
     staged = stdio_check.stage_workspace(ROOT, folder / 'src')
     fpath = staged / rel
@@ -145,7 +135,7 @@ def reject(folder: Path, name: str, rel: str, old: str, new: str, expected_mod: 
     for d in ('raw', 'gen/Api', 'obj/Api'):
         (w / d).mkdir(parents=True, exist_ok=True)
     c_env = dict(env, CARGO_TARGET_DIR=str(folder / 'cargo-target'))
-    stdio_check.extract_and_stage(prof, target, w, staged, c_env)
+    stdio_check.extract_and_stage(prof, stdio_check.TARGET, w, staged, c_env)
 
     libs = [str(w / 'obj'), str(aeb / '.lake/build/lib/lean')]
     for pkg in sorted((aeb / '.lake/packages').iterdir()):
@@ -179,8 +169,7 @@ def reject(folder: Path, name: str, rel: str, old: str, new: str, expected_mod: 
         assert p.returncode == 0, f'{name}: prereq {src.name} failed (rc={p.returncode}):\n{p.stdout[-1200:]}'
 
     p = try_lean(STDIO_DIR / f'{expected_mod}.lean', w / 'obj' / f'{expected_mod}.olean', STDIO_DIR)
-    if not proof_rejected(p.returncode, p.stdout, expected_mod):
-        raise AssertionError(f'{name}: expected a proof error in {expected_mod}, rc={p.returncode}:\n{p.stdout[:1200]}')
+    require_rejection(name, expected_mod, p.returncode, p.stdout)
     elapsed = round(time.monotonic() - t0, 2)
     print(f'[stdio-control] PASS {name} ({prof}) -> rejected in {expected_mod} ({elapsed}s)', flush=True)
     return {'name': name, 'profile': prof, 'rejected_in': expected_mod, 'seconds': elapsed}

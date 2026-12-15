@@ -18,6 +18,7 @@ API = ROOT / 'tools' / 'verify' / 'api'
 EXTRA_DIR = API / 'extra'
 sys.path.insert(0, str(API))
 import extra_check
+from control_result import require_rejection
 
 # (name, rel_path, old_text, new_text, expected_module, profile)
 CASES: tuple[tuple[str, str, str, str, str, str], ...] = (
@@ -176,8 +177,7 @@ def reject(folder: Path, name: str, rel: str, old: str, new: str, expected_mod: 
         assert p.returncode == 0, f'{name}: prereq {src.name} failed (rc={p.returncode}):\n{p.stdout[-1200:]}'
 
     p = try_lean(EXTRA_DIR / f'{expected_mod}.lean', w / 'obj' / f'{expected_mod}.olean', EXTRA_DIR)
-    assert p.returncode not in (0, 124), f'{name}: expected Lean rejection in {expected_mod}, got rc={p.returncode}'
-    assert 'error:' in p.stdout or 'error(' in p.stdout, f'{name}: missing Lean error in {expected_mod}:\n{p.stdout[-1200:]}'
+    require_rejection(name, expected_mod, p.returncode, p.stdout)
     elapsed = round(time.monotonic() - t0, 2)
     print(f'[extra-control] PASS {name} ({prof}) -> rejected in {expected_mod} ({elapsed}s)', flush=True)
     return {'name': name, 'profile': prof, 'rejected_in': expected_mod, 'seconds': elapsed}

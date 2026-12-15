@@ -15,9 +15,10 @@ Downloads are verified by SHA-256 before extraction into `--toolchain-dir`
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from hashlib import sha256
 from importlib import import_module
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -428,23 +429,28 @@ def run_controls(out_dir: Path, env: dict[str, str], jobs: int, *, discard: bool
     os.environ.update(env)
     try:
         print(f"[controls] running {len(tasks)} planted semantic Rust fault controls (jobs={jobs})...", flush=True)
-        with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-            futs = {pool.submit(fn, folder, *case): (label, folder) for label, fn, folder, case in tasks}
-            done = 0
-            for fut in as_completed(futs):
-                label, folder = futs[fut]
-                try:
-                    fut.result()
-                except BaseException:
-                    # Report before waiting for running tasks, and do not start the backlog.
-                    print(f"[controls] FAILED: {label}", file=sys.stderr, flush=True)
-                    pool.shutdown(wait=False, cancel_futures=True)
-                    raise
-                if discard:
-                    # Bound peak disk use on CI. Keep explicit --out-dir artifacts.
-                    shutil.rmtree(folder)
-                done += 1
-                print(f"[controls] ({done}/{len(tasks)}) rejected: {label}", flush=True)
+        # Submit at most one case per worker. Reap its result and optional
+        # workspace before admitting another. A failed run has no queued tail.
+        remaining = iter(tasks)
+        active = {}
+        jobs = max(1, jobs)
+        done = 0
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            while done < len(tasks):
+                for label, fn, folder, case in islice(remaining, jobs - len(active)):
+                    active[pool.submit(fn, folder, *case)] = (label, folder)
+                finished, _ = wait(active, return_when=FIRST_COMPLETED)
+                for fut in finished:
+                    label, folder = active.pop(fut)
+                    try:
+                        fut.result()
+                    except BaseException:
+                        print(f"[controls] FAILED: {label}", file=sys.stderr, flush=True)
+                        raise
+                    if discard:
+                        shutil.rmtree(folder)
+                    done += 1
+                    print(f"[controls] ({done}/{len(tasks)}) rejected: {label}", flush=True)
     finally:
         os.environ.clear()
         os.environ.update(old_env)

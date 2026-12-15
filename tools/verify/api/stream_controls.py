@@ -5,12 +5,11 @@ exact intended Lean proof module (never by compiler error or timeout).
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
-API = Path('tools/verify/api')
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from control_result import check_mutation
 
 XOF_END = '        assert!(buf.len() as u64 <= self.remaining(), "BLAKE3\'s output ends at 2^64 - 1 bytes");'
 CHUNK_CAP = '        assert!(input.len() <= CHUNK_LEN - self.count(), "ChunkState::update exceeded one chunk");'
@@ -60,26 +59,7 @@ CASES = [
 
 
 def reject(folder, name, file, old, new, profile, module):
-    folder.mkdir()
-    copy = folder / 'candidate'
-    shutil.copytree(ROOT, copy, symlinks=True, ignore=shutil.ignore_patterns(
-        '.git', '.lake', 'target', 'tmp', '__pycache__', '*.olean*'))
-    path = copy / 'src' / file
-    text = path.read_text()
-    assert text.count(old) == 1, 'update control: ' + name
-    path.write_text(text.replace(old, new))
-    work = folder / 'check'
-    with (folder / 'run.log').open('xb') as log:
-        result = subprocess.run(['timeout', '-k', '3s', '360s', sys.executable, '-I', '-B', '-u',
-                                 copy / API / 'stream_check.py', work], timeout=370, stdout=log, stderr=log)
-    assert result.returncode == 1 and not (work / 'passed.json').exists(), name
-    if profile == 'release':
-        assert (work / 'dev/checked.json').exists(), 'dev should still pass: ' + name
-    stage = work / profile
-    assert (stage / 'obj/Api/Funs.olean').exists() and (stage / 'obj/Signatures.olean').exists(), name
-    errors = (stage / 'log' / (module + '.log')).read_text()
-    assert 'timeout' not in errors.lower() and 'unknown identifier' not in errors.lower(), name
-    proof_error = next(s for s in errors.splitlines() if '.lean:' in s and ': error:' in s and 'unused' not in s.lower())
+    proof_error, _ = check_mutation('stream_check.py', folder, name, file, old, new, profile, module, 360)
     print(f'{name}: rejected in {profile} at {proof_error}', flush=True)
 
 

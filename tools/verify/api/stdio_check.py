@@ -5,7 +5,7 @@ Packed<N>) with Charon + Aeneas, prove 23 Lean claims against C2SP Blake3.lean, 
 replay the exported proof certificate with leanchecker in both dev and release profiles.
 
 Run from the repository root:
-    python3 tools/verify/api/stdio_check.py NEW_DIRECTORY [TARGET]
+    python3 tools/verify/api/stdio_check.py NEW_DIRECTORY [aarch64-apple-darwin]
 """
 from hashlib import sha256
 import json
@@ -29,6 +29,7 @@ AENEAS = 'nightly-2026.12.12-b89ab1e'
 LEAN = '611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9'
 SPEC_SHA256 = 'ef233d0586e1ba85ea3634be9fefb6721937504579ec50d73b47f300d092fd65'
 NS = 'threads_std'
+TARGET = 'aarch64-apple-darwin'
 
 START_FROM = (
     'crate::wrappers',
@@ -306,13 +307,13 @@ def verify_profile(prof: str, target: str, out_dir: Path, staged_src: Path, env:
 
 def main():
     if not __debug__ or len(sys.argv) not in (2, 3):
-        raise SystemExit('Usage: python3 -I -B stdio_check.py NEW_DIRECTORY [TARGET]')
+        raise SystemExit(f'Usage: python3 -I -B stdio_check.py NEW_DIRECTORY [{TARGET}]')
     out_dir = Path(sys.argv[1]).resolve()
     if out_dir.is_relative_to(ROOT):
         raise SystemExit('stdio_check: choose a new directory outside the checkout')
-    target = sys.argv[2] if len(sys.argv) > 2 else 'aarch64-apple-darwin'
-    if target != 'aarch64-apple-darwin':
-        raise SystemExit('stdio_check: only the AArch64 Darwin 1 MiB heap cap is modeled')
+    target = sys.argv[2] if len(sys.argv) > 2 else TARGET
+    if target != TARGET:
+        raise SystemExit(f'stdio_check: only {TARGET} is extracted (1 MiB heap cap)')
     out_dir.mkdir(parents=True)
     aeb = Path(os.environ['AEB']).resolve()
     leanbin = Path(os.environ['LEANBIN']).resolve()
