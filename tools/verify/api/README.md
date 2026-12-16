@@ -64,6 +64,45 @@ UTF-8 with embedded NULs, exact 1 KiB chunks, 16 KiB and 64 KiB boundaries,
 and the last representable XOF block. These 1,938 hash and 456 window
 comparisons exercise the host, not a cross target.
 
+## From initialization to a short hash on Arm64 macOS
+
+[Launch.short](Initialize.lean) checks an explicit sequence: `initialize()`,
+`convenience::hash` or `hash_with`, then `Hash::as_bytes`. The message
+and a raw derive-key context may each contain 0–1,024 bytes. The result
+is the same 32 C2SP bytes as above under the ordinary scalar chunk
+contract. The proof **derives** successful detection from the observed
+startup rather than assuming `Ready`.
+
+The sequence models an **uncontended first caller**. The proof supplies
+responses to individual operations and checks the requests made by the
+extracted Rust. It leaves the six-case self-test's reply arbitrary:
+
+* [Publication](Publication.lean) checks both zero initializers, the
+  acquire check of the low byte, and the relaxed read used by hashing.
+  With zero in that byte, even if the high byte is nonzero, plain hashing
+  fails at the pre-initialization panic before using a worker. Only the
+  two `repr(u8)` tags 6 (NEON) and 7 (SME2) license the `transmute` in
+  this model. It marks any other tag undefined.
+* The first caller claims the barrier with bit 32 set and the process
+  ID in the low 32 bits. A successful self-test supplies a platform. The
+  publication must install its tag, preserving the high byte read at that
+  point, which may differ from the earlier high byte. `Launch.record_step`
+  also checks which word a failed exchange passes to the next iteration.
+  `Launch.first` checks the release store of the completion value 2 with
+  an arbitrary reply. A self-test failure propagates through the model.
+* `Launch.invoke` uses a successful completion store and feeds the
+  candidate published word to later reads. A mismatched word fails the
+  monitor; that rejection is **not** an extra runtime assertion. On a
+  match, detection returns the self-tested platform. `Launch.reused`
+  separately checks a second initialization with every startup service
+  except the read set to fail.
+
+The model assumes the stated OS and atomic replies, including first-try
+success and visibility of publication. It does not verify the self-test
+worker (`run_checks`), CPU capabilities, unwinding, the memory model,
+concurrent waiting or progress after `fork`. The [separate machine
+check](#checking-the-arm64-macos-chunk-call) covers the scalar worker.
+
 ## Tree split
 
 [Split.lean](Split.lean) checks the Rust `throughput::left_len` and the internal `tree::left_len`. For **every** representable length above 1024 bytes the result is
@@ -88,11 +127,11 @@ in mathematical integers. It is positive, strictly smaller than the input length
 
 The following are the obligations at the one-block boundary. Read the [models](Api/Block.lean), [contract](Kernel.lean) and [binding checks](block.py) together.
 
-1. `Platform::detect` must already succeed. Neither initialization nor self-test is proved. The selected platform paths and the `false` branch for this compression are checked.
+1. `Platform::detect` must succeed. [Publication](Publication.lean) proves this for an observed, valid platform tag. The selected platform paths and the `false` branch for this compression are checked.
 2. `call_in_place` must meet `C1`: one 64-byte block (including the actual padding), the original key, counter, and `length * 2^24 + flags` give the low eight compression words. The proof checks packing **above** this boundary. The native shim uses `x0 = x6` for the block and `x2 = x5` for the in-place result. Run `python3 tools/verify/prove_hybrid.py c1 c1u` separately on a supported assembly-proof host. This includes both joint aliases, and retains the separate input and last-block cases. The solver and its instruction model are not Lean. The symbol choice in the shim, memory representation, valid accesses, no other effects, trace hook, calling convention and return still need justification. The driver checks reviewed fingerprints to flag drift, not to prove these properties.
 3. Only `DeriveKey(str)` needs a successful `context_key` with the right first-phase bytes. `Entry.window` discharges that premise using the full serial argument above. Plain, keyed and `DeriveKeyWith` need no such premise. A prepared key is used as supplied.
 
-The driver inserts the external parameters (`Runtime`, `Pending`, `TweakGroups` and `RootCalls`), qualifies shadowed `platform` and `domain` names and binds the three mutable-row callback types described below. Each transform must be reversible byte-for-byte. It checks every template signature. Aeneas warns about missing mixed zip; we supply the forward mutable/shared cases, chunk views, writebacks and conversions. [Compare.lean](Compare.lean) runs two translated iterator bodies on 380 shapes per profile against [ordinary Rust](fixture.rs), including empty inputs, unequal lengths in both directions, trailing bytes and untouched destinations. This is a model check, not a proof of the standard library.
+The driver inserts the external parameters (`Runtime`, `Pending`, `TweakGroups` and `RootCalls`), qualifies shadowed `platform` and `domain` names and binds the three mutable-row callback types described below. Each transform must be reversible byte-for-byte. The driver checks the template signatures, specializing the single `transmute` site to `u8 → Platform`. For the PID tag the release translation supplies `32_i32` where the pinned wrapping shift takes a `u32`. The driver inserts the count conversion at just this site. Lean checks both shifts produce `2^32`. Aeneas warns about missing mixed zip; we supply the forward mutable/shared cases, chunk views, writebacks and conversions. [Compare.lean](Compare.lean) runs two translated iterator bodies on 380 shapes per profile against [ordinary Rust](fixture.rs), including empty inputs, unequal lengths in both directions, trailing bytes and untouched destinations. This is a model check, not a proof of the standard library.
 
 ## Short messages on AArch64
 
@@ -168,8 +207,8 @@ checks the handoffs before using any lower digest law. Pinning requests NEON;
 the large-input result holds for either platform returned. This proof neither
 justifies the accelerator's atomics nor proves its availability or cleanup.
 The translation has **no call** for implicit destruction. The driver checks
-that `Sme2Turn::drop` is the sole unused opaque local signature, checks the
-signature and source fingerprint, and supplies no body for it.
+the signatures and source fingerprints of both unused destructors,
+`Sme2Turn::drop` and `self_test::Failed::drop`, and supplies no body for either.
 
 **What does a scalar call have to do?** [ChunkInput](ChunkInput.lean)
 checks both wrappers including the release arithmetic and their refusals
@@ -222,9 +261,12 @@ The [checker](chunk_call.py) builds the release source snapshot that passed
 Lean, using the same Rust compiler, target and lock. It retains the core and
 version archives and their matching Rust metadata under
 `../chunk-proof/aarch64/release/lib/`. It compiles [a client](chunk_client.rs)
-against those files, linking and running it on an Arm64 Mac. Other hosts
-cross-compile the client to an object file. To use the same library again
-on an Arm64 Mac, pass **both** core files to the pinned compiler:
+against those files. On an Arm64 Mac the client runs the real initializer,
+checks the first hash, initializes again and checks the empty and 1,024-byte
+official vectors for plain, keyed and derived outputs. To rerun that same
+executable, use `../chunk-proof/aarch64/release/chunk_client`. Other hosts
+retain `chunk_client.o` without linking or running it. To build your own
+client on an Arm64 Mac, pass **both** core files to the pinned compiler:
 
 ```sh
 lib=../chunk-proof/aarch64/release/lib
@@ -518,7 +560,7 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (112 statements, 56 fault controls):
+# AArch64 (125 statements, 62 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
 # x86-64 Linux & Intel macOS (74 statements each, 19 fault controls):
@@ -557,8 +599,8 @@ Each command requires a new output directory outside the checkout. The driver bu
 Every suite requires **both** kernel checkers to accept the same bytes and
 records both tool digests. For the two full entry suites, the [term
 audit](certificate.py) checks 33 proof paths and, separately, 39 execution
-paths. Arm adds 19 proof paths from the public calls through the chunk
-contract to the checked rows. The execution paths must reach translated
+paths. Arm adds 34 proof paths and 16 execution paths for the startup
+sequence and checked chunk programs. The execution paths must reach translated
 definitions without following theorem bodies or calling the specification
 or witness machines. In particular a repeated `TreeHasher::hash` cannot
 reach context setup. This guards against drift; it does not establish the
@@ -568,7 +610,10 @@ The [entry controls](entry_faults.py) alter the context tag, prepared mode,
 scratch key, material flags and plain hash on both architectures. They also
 change Arm's prefetch and turn threshold and x86's worker and tree flags.
 Reversing Arm's size guard must put an atomic load opposite the expected
-unheld turn in the same failed goal.
+unheld turn in the same failed goal. The startup faults weaken the acquire
+check or release publication, confuse the whole word with the low byte,
+change the owner tag, lose a high bit or store a wrong completion value.
+The high-bit and completion faults affect only the release build.
 They require the changed and expected operands in the failed equations;
 repeating the first key word must fail all three non-plain cases. The
 three-chunk x86 level control requires the explicit disagreement between

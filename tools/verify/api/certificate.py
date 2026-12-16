@@ -31,9 +31,15 @@ PROOF_PATHS = {
     'Entry.window': ('OneBlock.derive', 'Entry.context', 'actual_api.throughput.TreeHasher.compress_at',
                      'Blake3.derive_key'),
 }
-# The Arm export must use the checked programs in both scalar variants.
-# A separate unused theorem about the table would also be exportable.
-CHUNK_PATHS = {
+# Require actual use of the publication and compression results on Arm.
+# Unused theorems about the same operations would also be exportable.
+ARM_PATHS = {
+    'Launch.reused': ('Launch.inspected',),
+    'Launch.short': ('Launch.invoke', 'Launch.first', 'Launch.published',
+                     'Serial.plain_short', 'Serial.keyed_short', 'Serial.derive_short',
+                     'actual_api.convenience.hash', 'actual_api.convenience.hash_with'),
+    'Launch.first': ('Launch.inspected', 'Launch.slow', 'Launch.record_step', 'Launch.replace'),
+    'Launch.too_early': ('Launch.premature', 'actual_api.convenience.hash'),
     'Serial.plain_short': ('Serial.short', 'Blake3.hash'),
     'Serial.keyed_short': ('Serial.short', 'Blake3.keyed_hash'),
     'Serial.derive_short': ('Serial.short', 'Entry.context_from', 'Entry.first', 'Blake3.derive_key'),
@@ -41,6 +47,16 @@ CHUNK_PATHS = {
     'HashAll.one_plain': ('ChunkKernel.unrolled', 'ChunkKernel.one', 'ChunkKernel.calls_iff'),
     'ChunkKernel.calls_iff': ('ChunkProgram.unique', 'ChunkKernel.agreement'),
     'ChunkKernel.agreement': ('ChunkProgram.checked', 'ChunkProgram.leading', 'ChunkProgram.run'),
+}
+ARM_CODE_PATHS = {
+    'Launch.invoke': tuple('actual_api.' + n for n in (
+        'initialize', 'self_test.ensure', 'platform.is_initialized', 'self_test.ensure_slow_loop.body',
+        'self_test.run_checks', 'platform.Platform.record_loop.body', 'platform.with_platform',
+        'core.sync.atomic.AtomicU64Align8U64.compare_exchange', 'core.sync.atomic.AtomicU64Align8U64.store',
+        'core.sync.atomic.AtomicU16Align2U16.compare_exchange_weak', 'Hash.as_bytes')),
+    'actual_api.platform.Platform.detect': ('actual_api.platform.not_initialized',
+        'actual_api.core.intrinsics.transmute', 'actual_api.core.sync.atomic.AtomicU16Align2U16.load'),
+    'actual_api.convenience.hash': ('actual_api.platform.Platform.detect', 'actual_api.hash_serial_cold'),
 }
 WALK = tuple('actual_api.' + name for name in (
     'hash_serial_on', 'tree.hash', 'tree.hash_tree', 'tree.root_children', 'tree.wide',
@@ -99,9 +115,10 @@ def require_paths(names, declarations, bodies, edges, paths, *, code):
 def inspect(path, claims, definitions):
     names = {0: ''}
     declarations = {}
-    chunk = 'ChunkKernel.Calls' in definitions or bool(CHUNK_PATHS.keys() & set(claims))
-    paths = PROOF_PATHS | CHUNK_PATHS if chunk else PROOF_PATHS
-    entry = chunk or bool(PROOF_PATHS.keys() & set(claims)) or 'Entry.prepare' in definitions
+    arm = 'ChunkKernel.Calls' in definitions or bool(ARM_PATHS.keys() & set(claims))
+    paths = PROOF_PATHS | ARM_PATHS if arm else PROOF_PATHS
+    code = CODE_PATHS | ARM_CODE_PATHS if arm else CODE_PATHS
+    entry = arm or bool(PROOF_PATHS.keys() & set(claims)) or 'Entry.prepare' in definitions
     bodies = {}
     # At most three outgoing expression edges; -1 empty and -2-i name i.
     edges = array('i')
@@ -162,10 +179,10 @@ def inspect(path, claims, definitions):
     result = dict(lean=meta['lean'], declarations=len(declarations), axioms=sorted(AXIOMS),
                   claims=list(claims), definitions=sorted(set(definitions)))
     if entry:
-        assert paths.keys() <= set(claims) and CODE_PATHS.keys() <= set(definitions)
+        assert paths.keys() <= set(claims) and code.keys() <= set(definitions)
         graph = names, declarations, bodies, edges
         result.update(proof_paths=require_paths(*graph, paths, code=False),
-                      execution_paths=require_paths(*graph, CODE_PATHS, code=True))
+                      execution_paths=require_paths(*graph, code, code=True))
     return result
 
 

@@ -85,9 +85,9 @@ def equalities(name, proof_error, errors):
         assert kind == 'unsolved goals', (name, kind)
         lines = re.findall(r'(?m)^⊢ [^\n]*(?:\n +[^\n]*)*', detail)
         assert len(lines) == detail.count('⊢') == 1, (name, lines)
-        # Lean also prints `= true` inside an if guard or a Boolean
-        # field such as `{ ..., held := decide ¬b2 = true }`.
-        sides = re.split(r' = (?!true (?:then |}))', ' '.join(lines[0][2:].split()))
+        # Ignore the nested comparisons in Boolean and platform-word
+        # guards, and in the field `{ ..., held := decide ¬b2 = true }`.
+        sides = re.split(r' = (?!(?:true|0#u16) then |true })', ' '.join(lines[0][2:].split()))
         assert len(sides) == 2, (name, lines)
         results.append((detail.partition('⊢')[0], *sides))
     assert results, name

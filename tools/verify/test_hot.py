@@ -103,7 +103,7 @@ class HotPaths(unittest.TestCase):
 
     def test_charon_input_bytes_match_the_checkout(self):
         common = ('lib', 'throughput', 'ffi_packed', 'platform', 'tree', 'hasher', 'trace', 'convenience')
-        for arm, native in ((True, ('ffi_neon_hybrid',)), (False, ('ffi_chunk_root', 'ffi_avx512', 'ffi_sse41'))):
+        for arm, native in ((True, ('ffi_neon_hybrid', 'self_test')), (False, ('ffi_chunk_root', 'ffi_avx512', 'ffi_sse41'))):
             paths = [f'src/{p}.rs' for p in common + native]
             original = {p: sha256(p.encode()).hexdigest() for p in paths}
             files = [dict(crate_name='blake3_servil_core', name={'Local': p}, contents=p) for p in paths]
@@ -169,11 +169,62 @@ class HotPaths(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(AssertionError):
                 block.bind_prefix(bad)
 
-    def test_template_excludes_only_unused_drop_and_binds_only_matching_pointers(self):
+    def test_startup_is_transparent_and_only_platform_tags_are_converted(self):
+        self.assertIn('initialize', check.ROOTS)
+        for name in ('platform::_::detect', 'platform::_::record', 'self_test::ensure',
+                     'self_test::ensure_slow', 'self_test::run'):
+            self.assertNotIn(name, block.CUTS)
+        self.assertIn('self_test::run_checks', block.CUTS)
+        self.assertEqual(check.CLAIMS['Launch.short'], ['ChunkKernel.Calls false'])
+        for name in ('Launch.first', 'Launch.published', 'Launch.record_step', 'Launch.too_early'):
+            self.assertEqual(check.CLAIMS[name], [])
+        cast = 'core.intrinsics.transmute'
+        call = (b'def platform.Platform.detect : Result platform.Platform := do\n'
+                b'  core.intrinsics.transmute platform.Platform code1')
+        template = 'axiom ' + cast + ' {Src : Type _} (Dst : Type _) : Src → Result Dst'
+        def generate(code, declaration=template):
+            return block.signatures(declaration, code, {cast}, cuts={})
+        self.assertIn('U8 → Result platform.Platform', generate(call))
+        for bad in (b'', call + b'\n' + call, call.replace(b'transmute platform.Platform', b'transmute Other'),
+                    call.replace(b'Platform.detect', b'Platform.other'), call + b'\ncore.intrinsics.transmute Other code1'):
+            with self.assertRaises(AssertionError):
+                generate(bad)
+        with self.assertRaises(AssertionError):
+            generate(call, template.replace('Src →', 'U16 →'))
+
+    def test_only_the_release_pid_shift_needs_a_count_cast(self):
+        start = b'def self_test.ensure_slow : Result Unit := do\n'
+        checked = '  let i ← 1#u64 <<< 32#i32\n'.encode()
+        release = '  let i ← lift (Std.U64.wrapping_shl 1#u64 32#i32)\n'.encode()
+        self.assertEqual(block.bind_shift(start + checked, False), start + checked)
+        self.assertEqual(block.bind_shift(start + release, True),
+                         start + release.replace(b'32#i32', b'(IScalar.hcast .U32 32#i32)'))
+        for wrong in (release, start + checked, start + release*2, start + release.replace(b'32#', b'33#')):
+            with self.assertRaises(AssertionError):
+                block.bind_shift(wrong, True)
+        with self.assertRaises(AssertionError):
+            block.bind_shift(start + release, False)
+
+    def test_only_the_two_unlinked_startup_symbols(self):
+        names = [*block.CUTS.values(), 'self_test.ensure_slow.getpid', 'self_test.ensure_slow.usleep']
+        opaque = dict(enumerate(names))
+        def unlinked(name):
+            return {'Extern': {'symbol': name, 'definition': 'Unlinked'}}
+        bodies = dict.fromkeys(opaque, 'Opaque')
+        i = len(names)-2
+        bodies.update({i: unlinked('getpid'), i+1: unlinked('usleep')})
+        block.check_local(opaque, bodies)
+        for bad in (bodies | {i: unlinked('other')}, bodies | {i: 'Opaque'},
+                    bodies | {0: unlinked('usleep')}, bodies | {i+2: 'Opaque'}):
+            with self.assertRaises(AssertionError):
+                block.check_local(opaque, bad)
+
+    def test_templates_check_unused_drops_and_bind_only_matching_pointers(self):
         # Minimal template to isolate the inventory (Lean checks the real types).
         models = {'core.slice.Slice.as_ptr'}
         signatures = {name: ': Unit' for name in block.CUTS.values()}
         signatures[block.DROP] = ': platform.Sme2Turn → Result platform.Sme2Turn'
+        signatures[block.GUARD] = ': self_test.Failed → Result self_test.Failed'
         signatures['core.slice.Slice.as_ptr'] = '{T : Type _} : Slice T → Result (ConstRawPtr T)'
         signatures['neon_hybrid.hash_chunk_with'] = '(UNROLLED : Bool) : ConstRawPtr Std.U8 → Result Unit'
         template = '\n\n'.join(f'axiom {name} {sig}' for name, sig in signatures.items())
@@ -181,13 +232,16 @@ class HotPaths(unittest.TestCase):
         self.assertNotIn('axiom', generated)
         self.assertNotIn('ConstRawPtr', generated)
         self.assertNotIn(block.DROP, generated)
+        self.assertNotIn(block.GUARD, generated)
         self.assertEqual(generated.count('PrefixPtr'), 2)
         self.assertEqual(generated.count('example (r : RootCalls)'), 2)
         self.assertEqual(generated.count('example (r : Pending)'), 4)
         self.assertIn('@actual_api.neon_hybrid.hash_chunk_with r UNROLLED', generated)
-        with self.assertRaises(AssertionError):
-            block.signatures(template, block.DROP.encode(), models)
+        for destructor in (block.DROP, block.GUARD):
+            with self.assertRaises(AssertionError):
+                block.signatures(template, destructor.encode(), models)
         for bad in (template.replace('Result platform.Sme2Turn', 'Result Unit'),
+                    template.replace('Result self_test.Failed', 'Result Unit'),
                     template.replace(block.DROP, 'other.drop'), template + '\n\naxiom extra : Unit',
                     template.replace('ConstRawPtr T', 'T'), template.replace('ConstRawPtr Std.U8', 'PrefixPtr Std.U8'),
                     template.replace(': Unit', ': ConstRawPtr Std.U8', 1)):
@@ -197,11 +251,11 @@ class HotPaths(unittest.TestCase):
     def test_reviewed_boundaries_reject_a_changed_pair_service_or_cleanup(self):
         src = self.before.parent / 'src'
         src.mkdir()
-        for name in ('platform.rs', 'ffi_neon_hybrid.rs', 'trace.rs', 'lib.rs'):
+        for name in ('platform.rs', 'ffi_neon_hybrid.rs', 'trace.rs', 'lib.rs', 'self_test.rs'):
             (src / name).write_bytes((API.parents[2] / 'src' / name).read_bytes())
         block.reviewed(src.parent, block.NATIVE)
-        for file, snippet in (('platform.rs', 'impl Drop for Sme2Turn {'),
-                              ('ffi_neon_hybrid.rs', 'pub fn hash_two_chunks_unrolled(')):
+        for file, snippet in (('platform.rs', 'impl Drop for Sme2Turn {'), ('self_test.rs', 'impl Drop for Failed {'),
+                              ('self_test.rs', 'fn run_checks()'), ('ffi_neon_hybrid.rs', 'pub fn hash_two_chunks_unrolled(')):
             path = src / file
             original = path.read_text()
             path.write_text(original.replace(snippet, snippet + ' '))
@@ -212,7 +266,7 @@ class HotPaths(unittest.TestCase):
     def test_fault_controls_check_both_operands_in_the_failed_goal(self):
         # Excerpts from the actual disputed handoffs. Both cutoffs leave
         # later branches unsolved as well as the one at the boundary.
-        parent = 'Runtime.detect aarch64_parent_compress s.domain.key'
+        parent = 'platform.Platform.detect aarch64_parent_compress s.domain.key'
         serial = 'hash_serial_on x s.domain.key s.domain.flags turn.platform'
         evidence = {
             'hot-pad': ('Array.repeat 64#usize 1#u8', 'token (padded x h)'),
@@ -231,7 +285,7 @@ class HotPaths(unittest.TestCase):
             'chunk-bounds': ('Usize.div_ceil (Slice.len x) BLOCK_LEN', 'fail Error.assertionFailure'),
             'chunk-adapter': ('hash_one_chunk_root x k.key 0#u8', 'hash_one_chunk_root x k.key k.flags'),
             'route-counter': ('s.domain.key 1#u64 s.domain.flags', 's.domain.key 0#u64 s.domain.flags'),
-            'route-chunk': ('Slice.len x < CHUNK_LEN', 'Runtime.detect RootCalls.chunk true', parent, serial),
+            'route-chunk': ('Slice.len x < CHUNK_LEN', 'platform.Platform.detect RootCalls.chunk true', parent, serial),
             'route-pair': ('Slice.len x < 2048#usize', parent, serial),
             'route-order': ('4#u8 ||| 8#u8) r l', '4#u8 ||| 8#u8) l r'),
             'route-threshold': ('Slice.len x > 16384#usize', '16384 ≤ (↑x).length'),

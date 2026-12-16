@@ -89,10 +89,10 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(inspect(1, 6)['execution_paths'], 1)
             # A separate root (the checked programs on Arm) must reach
             # its own dependencies, even if Entry.derive already uses them.
-            with patch.object(certificate, 'CHUNK_PATHS', {'witness': ('raw',)}):
+            with patch.multiple(certificate, ARM_PATHS={'witness': ('raw',)}, ARM_CODE_PATHS={}):
                 roots = ['Entry.derive', 'witness']
                 self.assertEqual(certificate.inspect(path, roots, ['Entry.prepare', 'raw'])['proof_paths'], 3)
-                certificate.CHUNK_PATHS['witness'] = ('Entry.prepare',)
+                certificate.ARM_PATHS['witness'] = ('Entry.prepare',)
                 with self.assertRaisesRegex(AssertionError, 'witness: missing dependency paths'):
                     certificate.inspect(path, roots, ['Entry.prepare', 'raw'])
             for code, proof in [(0, 6), (3, 6), (5, 6), (1, 3), (1, 4)]:
@@ -152,7 +152,7 @@ class ContextTests(unittest.TestCase):
         seen = set()
         for arm, suite in ((True, controls), (False, x86_controls)):
             cases = entry_faults.cases(arm)
-            self.assertEqual(len(cases), 8 if arm else 7)
+            self.assertEqual(len(cases), 14 if arm else 7)
             for case in cases:
                 name, file, old, new, profile, target = case
                 self.assertEqual(suite.CASES.count(case), 1, name)
@@ -180,6 +180,19 @@ class ContextTests(unittest.TestCase):
                         with self.assertRaises(AssertionError):
                             suite.reject(None, *case)
         self.assertEqual(seen, set(entry_faults.GOALS))
+
+    def test_empty_tag_rejection_cannot_borrow_the_panic_from_the_guard(self):
+        line = 'Publication.lean:85:49: error: unsolved goals'
+        read = 'read : Runtime.startup.read { initial := 0#u16 } core.sync.atomic.Ordering.Relaxed = ok (slot hi 0#u8)'
+        goal = (f'{line}\n{read}\n⊢ (do\n  let code1 ← if slot hi 0#u8 = 0#u16 then fail Error.panic else ok 0#u8\n'
+                '  core.intrinsics.transmute platform.Platform code1) =\n  fail Error.panic')
+        name = 'arm-entry-premature'
+        entry_faults.require(name, 'dev', line, goal)
+        for bad in (goal.replace('0#u16 then', '1#u16 then'), goal.replace('else ok 0#u8', 'else ok 6#u8'),
+                    goal.replace('  fail Error.panic', '  fail Error.undef'),
+                    goal.replace('  fail Error.panic', '  other\nHint: fail Error.panic')):
+            with self.assertRaises(AssertionError):
+                entry_faults.require(name, 'dev', line, bad)
 
     def test_power_guards_and_ring_require_actual_disagreements(self):
         # None of these three controls may pass on a stuck tactic.
@@ -224,11 +237,15 @@ class ContextTests(unittest.TestCase):
             before = b'namespace actual_api\nplatform.Platform.compress_in_place platform '
             before += b'\n\ndef platform.Sme2Turn.take\n  (platform : platform.Platform) (sme2_sized : Bool) :\n  Result platform.Sme2Turn'
             if arm:
-                before += ' := do\n  let b ← platform.SME2_BUSY'.encode()
+                before += (' := do\n  let b ← platform.SME2_BUSY\n\ndef self_test.run : Result Std.Usize := do\n'
+                           '  let (platform, checked) ← self_test.run_checks\n  platform.Platform.record platform\n'
+                           '  ok checked').encode()
             raw = b'\n\n'.join([before, platform, keys, other])
             bound = block.services(raw, arm)
             self.assertEqual(bound.count(b'variable [host : Runtime]'), 1)
-            self.assertEqual(bound.count(b'actual_api.platform.'), 6 if arm else 4)
+            self.assertEqual(bound.count(b'actual_api.platform.'), 7 if arm else 4)
+            if arm:
+                self.assertIn(b'actual_api.platform.Platform.record platform', bound)
             self.assertIn(b'Result actual_api.platform.Sme2Turn', bound)
             self.assertEqual(bound.count(b'actual_api.platform.SME2_BUSY'), int(arm))
             self.assertEqual(bound.count(b'actual_api.domain.'), 2)

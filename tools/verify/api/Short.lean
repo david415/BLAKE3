@@ -9,7 +9,7 @@ variable [host : Runtime] [pending : Pending] [hot : RootCalls]
 variable (ready : Ready host) (native : ChunkKernel.Calls hot false)
 include ready native
 
-private theorem cold (x : Input) (small : x.val.length ≤ 1024) : Entry.Exact hash_serial_cold x := by
+theorem cold (x : Input) (small : x.val.length ≤ 1024) : Entry.Exact hash_serial_cold x := by
   intro k f
   obtain ⟨v,call,_,value⟩ := short ready native x k f small
   exact ⟨v,call,value⟩

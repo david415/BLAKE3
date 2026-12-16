@@ -19,7 +19,7 @@ def C1out (r : RootCalls) : Prop :=
 /-- The count-one contract and in-place contract hold together, even
     when all multi-block requests, pair and atomic services fail. -/
 theorem realized (p : platform.Platform) :
-    ∃ (r : RootCalls) (h : Runtime), C1out r ∧ C1 h ∧ h.detect = ok p ∧
+    ∃ (r : RootCalls) (h : Runtime), C1out r ∧ C1 h ∧ @platform.Platform.detect h = ok p ∧
       (∀ x k t f, r.pair x k t f = fail .panic) ∧ (∀ q o, r.load q o = fail .panic) ∧
       (∀ q v o, r.store q v o = fail .panic) ∧
       ∀ u ptr blocks b n cv t f start last out, blocks ≠ 1#usize →
@@ -32,7 +32,7 @@ theorem realized (p : platform.Platform) :
       if u ∧ blocks = 1#usize ∧ n.val ≤ 64 then
         ok (Walk.pack (words (compressed cv b t n.val (f ||| start ||| last).val)))
       else fail .panic }
-  refine ⟨calls,exampleHost p,?_,(consistent p).1,rfl,fun _ _ _ _ => rfl,fun _ _ => rfl,fun _ _ _ => rfl,?_⟩
+  refine ⟨calls,exampleHost p,?_,(consistent p).1,(consistent p).2,fun _ _ _ _ => rfl,fun _ _ => rfl,fun _ _ _ => rfl,?_⟩
   · intro ptr b n cv t f start last out hn
     simp +instances only [calls,hn,and_self,↓reduceIte]
   · intro u ptr blocks b n cv t f start last out many
@@ -89,11 +89,10 @@ variable [host : Runtime] [pending : Pending]
 /-- Detection and the long-worker response are arbitrary here. -/
 theorem route (s : TreeHasher) (x : S U8) : s.hash x =
     if x.val.length ≤ 64 then
-      Std.bind host.detect (fun _ => hash_one_block_root x s.domain.key s.domain.flags)
+      Std.bind platform.Platform.detect (fun _ => hash_one_block_root x s.domain.key s.domain.flags)
     else s.hash_long x := by
   have e : x.len ≤ BLOCK_LEN ↔ x.val.length ≤ 64 := by rw [UScalar.le_equiv,BLOCK_LEN]; rfl
-  simp only [TreeHasher.hash,e,platform.Platform.detect,domain.Domain.impl.key,domain.Domain.impl.flags,
-    bind_ok]
+  simp only [TreeHasher.hash,e,domain.Domain.impl.key,domain.Domain.impl.flags,bind_ok]
 
 omit hot host pending in
 private theorem startEnd (f : U8) : f ||| 1#u8 ||| 10#u8 = OneBlock.root f := by

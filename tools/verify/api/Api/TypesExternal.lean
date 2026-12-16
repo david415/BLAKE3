@@ -10,8 +10,10 @@ structure actual_api.core.slice.iter.ChunksExactMut (T : Type) where
   width : Nat
   offset : Nat
 
-/-- Identity of the single static cell by initializer; loads are independent
-    services, not projections of this value. No layout or memory model. -/
+/-- One static cell of each type, identified by its initializer. Loads
+    are service replies. No memory layout or concurrency model. -/
 abbrev actual_api.core.sync.atomic.private.Align1 (T : Type) := T
+abbrev actual_api.core.sync.atomic.private.Align2 (T : Type) := T
+abbrev actual_api.core.sync.atomic.private.Align8 (T : Type) := T
 structure actual_api.core.sync.atomic.Atomic (T _storage : Type) where
   initial : T

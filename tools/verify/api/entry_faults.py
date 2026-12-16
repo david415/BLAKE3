@@ -18,6 +18,18 @@ SHARED = (
      'crate::hash_serial_cold(input, IV, 1)', 'dev', 'Entry'),
 )
 ARM = (
+    ('acquire', 'platform.rs', 'is_initialized_word(DETECTED.load(core::sync::atomic::Ordering::Acquire))',
+     'is_initialized_word(DETECTED.load(core::sync::atomic::Ordering::Relaxed))', 'dev', 'Publication'),
+    ('premature', 'platform.rs', '        if code == 0 {',
+     '        if code == 0 && DETECTED.load(core::sync::atomic::Ordering::Relaxed) == 0 {', 'dev', 'Publication'),
+    ('mask', 'platform.rs', '(detected & 0xff00) + platform as u16',
+     '(detected & if cfg!(debug_assertions) { 0xff00 } else { 0x7f00 }) + platform as u16', 'release', 'Publication'),
+    ('owner', 'self_test.rs', '| u64::from(unsafe { getpid() }.cast_unsigned());',
+     '| u64::from(unsafe { getpid() }.cast_unsigned()) | 1;', 'dev', 'Initialize'),
+    ('publish', 'platform.rs', 'with_platform(detected, self as u8), Release, Relaxed)',
+     'with_platform(detected, self as u8), Relaxed, Relaxed)', 'dev', 'Initialize'),
+    ('finish', 'self_test.rs', 'INIT_STATE.store(2, Release);',
+     'INIT_STATE.store(if cfg!(debug_assertions) { 2 } else { 1 }, Release);', 'release', 'Initialize'),
     ('turn', 'platform.rs', 'if sme2_sized && matches!(platform,',
      'if !sme2_sized && matches!(platform,', 'dev', 'Route'),
     ('prefetch', 'lib.rs', 'prefetch_cold(input.len(), turn.platform(), false);',
@@ -49,6 +61,19 @@ GOALS = {
     'scratch': ('some (Array.repeat 8#usize i)', 'ok ((d.key, d.flags), some d.key)'),
     'material': ('hash_serial_cold x k 0#u8', 'ok v', 'run : hash_serial_cold x k f = ok v'),
     'plain': ('hash_serial_cold x IV 1#u8', 'ok v', 'run : hash_serial_cold x IV 0#u8 = ok v'),
+    'acquire': ('Runtime.startup.read { initial := 0#u16 } core.sync.atomic.Ordering.Relaxed',
+                'ok (lo != 0#u8)',
+                'read : Runtime.startup.read { initial := 0#u16 } core.sync.atomic.Ordering.Acquire = ok (slot hi lo)'),
+    'premature': ('if slot hi 0#u8 = 0#u16 then fail Error.panic else ok 0#u8 '
+                  'core.intrinsics.transmute platform.Platform code1', 'fail Error.panic',
+                  'read : Runtime.startup.read { initial := 0#u16 } core.sync.atomic.Ordering.Relaxed = ok (slot hi 0#u8)'),
+    'mask': ('U16.wrapping_add (slot hi old &&& 32512#u16)', 'ok (slot hi new)',
+             'x : UScalar UScalarTy.U16 := slot hi old &&& 65280#u16'),
+    'owner': ('self_test.ensure_slow_loop (owner pid ||| 1#u64) 0#u64', 'self_test.ensure_slow_loop (owner pid) 0#u64'),
+    'publish': ('(slot hi (tag p)) core.sync.atomic.Ordering.Relaxed core.sync.atomic.Ordering.Relaxed',
+                '(slot hi (tag p)) core.sync.atomic.Ordering.Release core.sync.atomic.Ordering.Relaxed'),
+    'finish': ('Runtime.startup.finish { initial := 0#u64 } 1#u64 core.sync.atomic.Ordering.Release', 'reply',
+               'finish : Runtime.startup.finish { initial := 0#u64 } 2#u64 core.sync.atomic.Ordering.Release = reply'),
     'turn': ('let b2 ← core.sync.atomic.AtomicBoolAlign1U8.load b1 core.sync.atomic.Ordering.Relaxed',
              'ok { platform := p, held := false }'),
     'prefetch': ('Runtime.prefetch (Slice.len x) turn.platform true',
@@ -62,7 +87,7 @@ GOALS = {
 
 def require(name, profile, proof_error, errors):
     tag = name.rsplit('-', 1)[1]
-    assert profile == ('release' if tag in ('material', 'wide', 'tree') else 'dev'), name
+    assert profile == ('release' if tag in ('material', 'wide', 'tree', 'mask', 'finish') else 'dev'), name
     left, right, *required = GOALS[tag]
     goals = equalities(name, proof_error, errors)
     # Only the three non-plain modes write scratch. Require all three.

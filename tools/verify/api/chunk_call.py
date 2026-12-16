@@ -161,6 +161,7 @@ def retain(lib, dep, work, folder, host):
     else:
         print('Cross-compiled the client; linking and running require an Arm64 Mac.')
     dest.rename(work/'lib')
+    client.rename(work/client.name)
     return work/'lib'/core.name
 
 

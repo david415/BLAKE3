@@ -21,7 +21,7 @@ def Prefetch (h : Runtime) : Prop := ∀ n p, 1025 ≤ n.val ∧ n.val < 65536 �
 
 /-- Witness for the joint convenience/throughput statement. -/
 theorem realized (p : platform.Platform) :
-    ∃ h b r, h.detect = ok p ∧ Lower h b r ∧ Prefetch h ∧ HashAll.Inputs h b r := by
+    ∃ h b r, @platform.Platform.detect h = ok p ∧ Lower h b r ∧ Prefetch h ∧ HashAll.Inputs h b r := by
   obtain ⟨h,b,r,det,laws,scalar⟩ := HashAll.realized p
   let h' : Runtime := { h with prefetch := fun _ _ _ => ok () }
   refine ⟨h',b,r,det,⟨laws.ready,laws.turns,laws.ordinary,scalar,?_⟩,fun _ _ _ => rfl,
@@ -93,7 +93,7 @@ theorem short (ready : Ready host) (native : ChunkKernel.Calls hot false)
   let k : Backend.K := ⟨key,f,p⟩
   have run := Backend.chunk native k x small
   refine ⟨_,?_,?_,HashAll.shortOutput (Backend.domain k) x small⟩
-  all_goals simp only [hash_serial_cold,hash_serial,platform.Platform.detect,hp,bind_ok,
+  all_goals simp only [hash_serial_cold,hash_serial,hp,bind_ok,
     route,tiny,decide_false,local_turn,no,false_and,↓reduceIte,Bool.false_eq_true,
     hash_serial_on,tree.hash,fit,run,k]
 

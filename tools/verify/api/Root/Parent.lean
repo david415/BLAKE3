@@ -13,9 +13,9 @@ def C1u (host : Runtime) : Prop :=
   ∀ (cv : CV) (b : Block) (f : U8), host.kernel true cv b 0#u64 (abi 64#u8 f) =
     ok (compressed cv b 0#u64 64 f.val)
 
-theorem compatible (p : platform.Platform) : ∃ r, r.detect = ok p ∧ C1 r ∧ C1u r := by
-  have h := (consistent p).1
-  refine ⟨{exampleHost p with kernel := fun _ => (exampleHost p).kernel false},rfl,h,?_⟩
+theorem compatible (p : platform.Platform) : ∃ r, @platform.Platform.detect r = ok p ∧ C1 r ∧ C1u r := by
+  obtain ⟨h,found⟩ := consistent p
+  refine ⟨{exampleHost p with kernel := fun _ => (exampleHost p).kernel false},found,h,?_⟩
   exact fun cv b f => h cv b 0#u64 64#u8 f (by decide)
 
 def joined (l r : Digest) : Block := .from (l.val ++ r.val)

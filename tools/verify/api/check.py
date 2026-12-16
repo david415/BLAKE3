@@ -32,14 +32,15 @@ LEAN = '611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9'
 AENEAS = 'nightly-2026.12.12-b89ab1e'
 ROOTS = block.ROOTS + ['tree::wide', 'tree::root_children', 'tree::hash', 'throughput::Cv::at',
                        'throughput::LastCv::at', 'throughput::Cv::unset', 'throughput::TreeHasher::root_hash',
-                       'hash_serial_on', 'ffi_packed::run_packed_aarch64', 'throughput::TreeHasher::hash'] + block.ENTRY
+                       'hash_serial_on', 'ffi_packed::run_packed_aarch64', 'throughput::TreeHasher::hash',
+                       'initialize'] + block.ENTRY
 MODELS = block.MODELS | {'Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from',
                         'core.num.error.TryFromIntError.Insts.CoreFmtDebug.fmt', 'core.ops.range.RangeInclusive.contains'}
 MODULES = ('Api/TypesExternal Api/Types Api/Block Api/Scratch Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
            'Checked Dispatch Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
-           'Walk/Hash Walk/Model Window Bytes Chaining Key Initial Kernel Encode Packed Public BlockClaims Tweak '
+           'Walk/Hash Walk/Model Window Bytes Chaining Key Initial Publication Kernel Encode Packed Public BlockClaims Tweak '
            'Root/Place Root/Last Root/Parent Root/Join Hot ChunkInput ChunkProgram ChunkSteps ChunkKernel '
-           'Backend HashRoute HashAll Route Entry Short Flow FlowCheck Claims').split()
+           'Backend HashRoute HashAll Route Entry Short Initialize Flow FlowCheck Claims').split()
 # External correctness hypotheses, not ordinary domain conditions on inputs.
 CLAIMS = {'Split.left_len': [], 'Split.walk': [], 'Split.refused': []}
 NATIVE = ('not run here: prove_hybrid.py c1 c1u for scalar kernels, prove_packed_aarch64.py for selected '
@@ -57,6 +58,8 @@ CLAIMS.update({'Top.place': [], 'Top.invalid': [], 'Top.last': [], 'Top.check': 
                'Top.compatible': [], 'Top.parent': ['C1u'], 'Top.join': ['Ready','C1u'],
                'Top.rebuild': ['Ready','C1u'], 'Top.configured': ['Ready','C1u','DomainOf']})
 PATH_CHECKS = tuple('HotFlow.checked'+label for label in hot.READERS)
+FEWER_AXIOMS = {'ChunkProgram.checked': 'propext', 'Dispatch.realized': 'propext, Quot.sound',
+                'ChunkInput.range': 'propext, Quot.sound', 'Launch.owner_value': 'propext, Quot.sound'}
 CLAIMS.update({name: [] for name in PATH_CHECKS})
 CLAIMS.update({'Hot.realized': [], 'Hot.arguments': [], 'Hot.too_long': [], 'Hot.route': [],
                'Hot.single': ['C1out'], 'Hot.hash': ['Ready','C1out'], 'Hot.same': ['Ready','C1out','C1'],
@@ -79,16 +82,20 @@ CLAIMS.update({'HashAll.one': ['Ready',UNROLLED], 'HashAll.one_plain': ['Ready',
 CLAIMS['Serial.local_turn'] = []
 for name in ('short', 'plain_short', 'keyed_short', 'derive_short'):
     CLAIMS['Serial.'+name] = ['Ready', ORDINARY]
+CLAIMS.update({'Launch.'+name: [] for name in ('initial', 'tags', 'replace', 'inspected', 'published', 'premature',
+              'owner_value', 'slow', 'record_step', 'first', 'reused', 'too_early')})
+CLAIMS['Launch.short'] = [ORDINARY]
 CLAIMS.update(block.entry_claims(arm=True))
 REQUIRED = ['Blake3.'+n for n in ('BLAKE3_COMPRESS', 'blake3', 'keyed_hash', 'hash', 'derive_key', 'leftCount', 'tree.go')]
-REQUIRED += block.ENTRY_DEFS
+REQUIRED += block.ENTRY_DEFS + ['Launch.invoke', 'Launch.expected', 'Launch.cold', 'Launch.warm',
+                                'actual_api.initialize', 'actual_api.platform.Platform.detect']
 REQUIRED += ['HotFlow.'+n+label for label in hot.READERS for n in ('original','separated')]
 REQUIRED += ['HotFlow.execute', 'HotFlow.run', 'Hot.C1out', 'Hot.padded', 'Hot.token', 'Hot.call',
              'actual_api.PrefixPtr.source', 'Blake3.chunkNode', 'Stream.Chunk.chainBlocks',
              'ChunkInput.length', 'ChunkInput.whole', 'ChunkInput.suffix', 'ChunkInput.last', 'ChunkInput.used',
              'ChunkProgram.programs', 'ChunkProgram.step', 'ChunkProgram.run', 'ChunkKernel.target',
              'ChunkKernel.compress', 'ChunkKernel.Calls', 'ChunkKernel.finish', 'HashAll.Pairs', 'HashAll.Available']
-LOWERINGS = Counter({'U64.sub': 2, 'U32.sub': 3, 'U64.shl': 6, 'U64.mul': 2, 'U64.shr': 2,
+LOWERINGS = Counter({'U64.sub': 2, 'U32.sub': 3, 'U64.shl': 7, 'U64.mul': 2, 'U64.shr': 2, 'U16.add': 1,
                      'Usize.mul': 8, 'Usize.add': 5, 'Usize.sub': 5, 'U64.add': 4, 'U32.add': 1})
 
 
@@ -158,12 +165,13 @@ def bind(raw, gen, diagnostics, profile, original):
     assert crate['runtime_checks'] == dict(ub_checks=dev, overflow_checks=dev, contract_checks=False)
     flow = hot.validate(raw/'charon.llbc', raw/'api.llbc', gen/'FlowCheck.lean')
     warnings = block.bind(raw, gen, tr, crate, diagnostics, MODELS)
-    # No model or call for implicit destruction. Check the sole unused
-    # opaque declaration, and require every other symbol in the export.
-    drop, = [d for d in tr['functions'] if d['lean_name'] == block.DROP]
-    assert drop['is_local'] and drop['is_opaque'] and drop['lean_file'] == 'FunsExternal_Template.lean'
-    functions = [('actual_api.' if d['is_opaque'] else '') + d['lean_name'] for d in tr['functions'] if d is not drop]
-    return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS, flow=flow, unused=block.DROP,
+    # No implicit destruction. All other symbols must reach the export.
+    drops = [d for d in tr['functions'] if d['lean_name'] in block.DROPS]
+    assert sorted(d['lean_name'] for d in drops) == sorted(block.DROPS)
+    assert all(d['is_local'] and d['is_opaque'] and d['lean_file'] == 'FunsExternal_Template.lean' for d in drops)
+    functions = [('actual_api.' if d['is_opaque'] else '') + d['lean_name'].replace('«initialize»','initialize')
+                 for d in tr['functions'] if d['lean_name'] not in block.DROPS]
+    return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS, flow=flow, unused=sorted(block.DROPS),
                 captured=block.source_files(crate, original, arm=True),
                 cuts=sorted(block.CUTS.values()), functions=functions, warnings=warnings,
                 raw={p.name:digest(p) for p in raw.iterdir() if p.is_file()})
@@ -290,8 +298,7 @@ def check(work, profile):
                 if n in PATH_CHECKS:
                     expected.append(f"'{n}' does not depend on any axioms")
                     continue
-                axioms = {'ChunkProgram.checked': 'propext', 'Dispatch.realized': 'propext, Quot.sound',
-                          'ChunkInput.range': 'propext, Quot.sound'}.get(n, 'propext, Classical.choice, Quot.sound')
+                axioms = FEWER_AXIOMS.get(n, 'propext, Classical.choice, Quot.sound')
                 expected.append(f"'{n}' depends on axioms: [{axioms}]")
             assert msg.splitlines() == expected
     # Same mixed zip, both directions. Compare the translated loop bodies

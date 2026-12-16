@@ -63,6 +63,6 @@ omit host pending hot in
 /-- Initialized detection and C1 are simultaneously satisfiable on every
     platform. No assumption on context derivation. -/
 theorem instance_exists (p : platform.Platform) :
-    ∃ r : Runtime, r.detect = ok p ∧ Ready r ∧ C1 r :=
-  ⟨exampleHost p,rfl,⟨p,rfl⟩,(consistent p).1⟩
+    ∃ r : Runtime, @platform.Platform.detect r = ok p ∧ Ready r ∧ C1 r :=
+  ⟨exampleHost p,(consistent p).2,⟨p,(consistent p).2⟩,(consistent p).1⟩
 end OneBlock

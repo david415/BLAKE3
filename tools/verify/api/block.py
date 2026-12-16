@@ -6,7 +6,8 @@ ENTRY = ['throughput::context_key', 'convenience::hash', 'convenience::hash_with
 ROOTS = ['throughput::TreeHasher::new', 'throughput::TreeHasher::on_this_core',
          'throughput::TreeHasher::compress_at', 'Hash::as_bytes',
          'throughput::TreeHasher::compress_many_at_trunc16']
-CUTS = {'platform::_::detect': 'platform.Platform.detect',
+EXTERNS = {'self_test.ensure_slow.' + n: n for n in ('getpid', 'usleep')}
+CUTS = {'self_test::run_checks': 'self_test.run_checks',
         'prefetch_cold': 'prefetch_cold',
         'neon_hybrid::call_in_place': 'neon_hybrid.call_in_place'}
 PENDING = {f'tree::_::{n}':f'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.{n}'
@@ -17,16 +18,22 @@ CUTS['ffi_packed::hash_packed_tweak_groups'] = GROUPS
 HOT = {'neon_hybrid::hash_chunk_with': 'neon_hybrid.hash_chunk_with',
        'neon_hybrid::hash_two_chunks_unrolled': 'neon_hybrid.hash_two_chunks_unrolled'}
 CUTS.update(HOT)
-# The backend does not translate implicit cleanup calls. Keep the opaque
-# signature in the inventory but never provide an executable replacement.
+# No implicit cleanup call is translated. Check both signatures but supply no bodies.
 DROP = 'platform.Sme2Turn.Insts.CoreOpsDropDrop.drop'
-CUTS['platform::_::drop'] = DROP
+GUARD = 'self_test.Failed.Insts.CoreOpsDropDrop.drop'
+DROPS = {DROP: 'platform.Sme2Turn', GUARD: 'self_test.Failed'}
+CUTS.update({'platform::_::drop': DROP, 'self_test::_::drop': GUARD})
 CHUNKS = 'core.slice.iter.ChunksExactMut'
 SLOT = 'core.mem.maybe_uninit.MaybeUninit'
 ENTRY_MODELS = {SLOT + '.write', SLOT + '.uninit', 'core.str.Str.as_bytes'}
 ATOMIC = 'core.sync.atomic.AtomicBoolAlign1U8.'
 OBSERVATIONS = {ATOMIC + 'load', ATOMIC + 'store'}
-MODELS = ENTRY_MODELS | OBSERVATIONS | {ATOMIC + 'new', 'core.ops.range.Range.contains',
+WORD = 'core.sync.atomic.AtomicU16Align2U16.'
+LATCH = 'core.sync.atomic.AtomicU64Align8U64.'
+STARTUP = {WORD+'load', WORD+'compare_exchange_weak', LATCH+'compare_exchange', LATCH+'store', *EXTERNS}
+MODELS = ENTRY_MODELS | OBSERVATIONS | STARTUP | {
+          WORD+'new', LATCH+'new', 'core.intrinsics.transmute', 'core.mem.forget',
+          ATOMIC+'new', 'core.ops.range.Range.contains',
           'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut', 'core.slice.Slice.as_ptr',
           'core.slice.SliceArray.as_flattened', 'core.num.U64.trailing_zeros',
           CHUNKS+'.Insts.CoreIterTraitsIteratorIteratorMutASlice.next',
@@ -98,7 +105,10 @@ def reviewed(root, inputs):
         assert inputs[name] == digest, f'review native evidence: {name}'
     src = (root/'src/ffi_neon_hybrid.rs').read_text()
     trace = (root/'src/trace.rs').read_text()
+    startup = (root/'src/self_test.rs').read_text()
     for text, start, digest in (
+        (startup, 'fn run_checks()', '093fbd9b9628487ac8c6824dd96065f29d0738010df9a9ed85b26df09dcb529e'),
+        (startup, 'impl Drop for Failed {', '4072bd7d8ef838cd4f0eaffe0a0e8ebb43826896d45c69e71915a701580f7956'),
         (src, 'unsafe fn hash_chunk_with<', '9d6fc7a05e158e9c6be6ff211130cafac6b7bf0939f0b1d437d4564ec6ef21b9'),
         (src, 'pub fn hash_two_chunks_unrolled(', 'f4627cd67d413f9d4168dcf836648d82e346819b176434efbdf9f7c407d0c625'),
         (src, 'fn call_in_place<', '9c277a5d2d453ad070503aaa5ed9c276a0fd56654f2506b0aa85501f452cbfc2'),
@@ -175,7 +185,7 @@ def source_files(crate, original, arm):
             seen.add(name)
     required = {'src/lib.rs', 'src/throughput.rs', 'src/ffi_packed.rs', 'src/convenience.rs',
                 'src/tree.rs', 'src/platform.rs', 'src/hasher.rs', 'src/trace.rs'}
-    required |= {'src/ffi_neon_hybrid.rs'} if arm else {'src/ffi_chunk_root.rs', 'src/ffi_avx512.rs', 'src/ffi_sse41.rs'}
+    required |= {'src/ffi_neon_hybrid.rs', 'src/self_test.rs'} if arm else {'src/ffi_chunk_root.rs', 'src/ffi_avx512.rs', 'src/ffi_sse41.rs'}
     assert required <= seen, required - seen
     return sorted(seen)
 
@@ -183,7 +193,7 @@ def source_files(crate, original, arm):
 def storage(raw, tr, *, arm=False):
     names = [SLOT, CHUNKS]
     if arm:
-        names += ['core.sync.atomic.private.Align1', 'core.sync.atomic.Atomic']
+        names += ['core.sync.atomic.private.Align' + n for n in ('1', '2', '8')] + ['core.sync.atomic.Atomic']
     assert names == [d['lean_name'] for d in tr['types'] if d['lean_file'] == 'TypesExternal_Template.lean']
     expected = [n + ' (T : Type _) : Type' for n in names]
     if arm:
@@ -203,6 +213,10 @@ def services(funs, arm):
     assert args not in funs and funs.count(ns) == funs.count(use) == 1
     assert b'actual_api.' not in funs
     bound = funs.replace(ns, ns + host).replace(use, b'actual_api.' + use)
+    if arm:
+        record = 'let (platform, checked) ← self_test.run_checks\n  platform.Platform.record platform'.encode()
+        assert bound.count(record) == 1
+        bound = bound.replace(record, record.replace(b'platform.Platform.', b'actual_api.platform.Platform.'))
     for name, prefix, count in ((b'hash_serial_from', b'platform.Sme2Turn.', 3 if arm else 2),
                                 (b'Mode.key_and_flags', b'domain.Domain.impl.', 2)):
         header = b'def ' + name + b'\n'
@@ -225,13 +239,32 @@ def services(funs, arm):
     return bound
 
 
+def bind_shift(funs, release):
+    """The release prelude's wrapping_shl requires a u32. Convert only
+    the literal i32 count on the PID tag; Lean checks its value in both profiles.
+    """
+    start = b'def self_test.ensure_slow : Result Unit := do\n'
+    shift = b'Std.U64.wrapping_shl 1#u64 32#i32'
+    cast = b'Std.U64.wrapping_shl 1#u64 (IScalar.hcast .U32 32#i32)'
+    assert funs.count(start) == 1 and cast not in funs
+    assert funs.count(shift) == funs.count(start + '  let i ← lift ('.encode() + shift + b')\n') == int(release)
+    bound = funs.replace(shift, cast)
+    assert bound.replace(cast, shift) == funs
+    return bound
+
+
+def check_local(opaque, bodies):
+    names = set(CUTS.values()) | EXTERNS.keys()
+    assert set(opaque.values()) == names and len(opaque) == len(names)
+    assert bodies == {i: {'Extern': {'symbol': EXTERNS[name], 'definition': 'Unlinked'}}
+                      if name in EXTERNS else 'Opaque' for i, name in opaque.items()}
+
+
 def bind(raw, gen, tr, crate, diagnostics, models):
     """Check Runtime, Pending, TweakGroups and RootCalls in LLBC and Aeneas."""
     opaque = {d['def_id']: d['lean_name'] for d in tr['functions'] if d['is_opaque'] and d['is_local']}
-    assert set(opaque.values()) == set(CUTS.values()) and len(opaque) == len(CUTS)
-    local = [d for d in crate['fun_decls'] if d and d['item_meta']['is_local']]
-    assert all(d['body'] == 'Opaque' or 'Structured' in d['body'] for d in local)
-    assert set(opaque) == {d['def_id'] for d in local if d['body'] == 'Opaque'}
+    check_local(opaque, {d['def_id']: d['body'] for d in crate['fun_decls']
+                         if d and d['item_meta']['is_local'] and 'Structured' not in d['body']})
     assert {d['lean_name'] for d in tr['functions'] if d['is_opaque']} == models | set(CUTS.values())
     assert {p.name for p in raw.glob('*.lean')} == {
         'Funs.lean','Types.lean','FunsExternal_Template.lean','TypesExternal_Template.lean'}
@@ -240,7 +273,7 @@ def bind(raw, gen, tr, crate, diagnostics, models):
     warnings = iterator_models(diagnostics, funs)
     assert funs.count(b'Iterator.zip.trait_default') == 3
     assert funs.count(b'Zip.Insts.CoreIterTraitsIteratorIteratorPair.next') == 3
-    bound = services(funs, arm=True)
+    bound = bind_shift(services(funs, arm=True), not crate['runtime_checks']['overflow_checks'])
     (gen/'Api').mkdir()
     (gen/'Api/Types.lean').write_bytes((raw/'Types.lean').read_bytes())
     (gen/'Api/Funs.lean').write_bytes(bind_prefix(bind_dispatch(bound)))
@@ -259,13 +292,23 @@ def signatures(template, funs, models, cuts=CUTS, pending=PENDING, hot=HOT):
     for name, sig in re.findall(r'^axiom\s+([\w.]+)(.*?)(?=\n\n|\Z)', template, re.M | re.S):
         assert name not in seen
         seen.add(name)
-        if name == DROP:
-            assert ' '.join(sig.split()) == ': platform.Sme2Turn → Result platform.Sme2Turn'
+        if name in DROPS:
+            ty = DROPS[name]
+            assert ' '.join(sig.split()) == f': {ty} → Result {ty}'
+            continue
+        if name == 'core.intrinsics.transmute':
+            # The sole specialization is u8 -> this repr(u8) platform. No generic transmute model.
+            assert ' '.join(sig.split()) == '{Src : Type _} (Dst : Type _) : Src → Result Dst'
+            header = b'def platform.Platform.detect : Result platform.Platform := do\n'
+            assert funs.count(header) == 1
+            body = funs.partition(header)[2].partition(b'\n\n')[0]
+            assert funs.count(name.encode()) == body.count(b'core.intrinsics.transmute platform.Platform ') == 1
+            examples.append('example : U8 → Result platform.Platform := actual_api.core.intrinsics.transmute platform.Platform')
             continue
         pointer = name in ('core.slice.Slice.as_ptr', 'neon_hybrid.hash_chunk_with')
         assert sig.count('ConstRawPtr') == int(pointer) and 'PrefixPtr' not in sig
         sig = sig.replace('ConstRawPtr', 'PrefixPtr')
-        ext = name in cuts.values() or name in OBSERVATIONS
+        ext = name in cuts.values() or name in OBSERVATIONS or name in STARTUP
         slot = ('RootCalls' if name in hot.values() or name in OBSERVATIONS else 'TweakGroups' if name == GROUPS
                 else 'Pending' if name in pending.values() else 'Runtime')
         args = (' r' if ext else '') + ''.join(' '+v for v in re.findall(r'[({](\w+)\s*:\s+', sig))

@@ -47,14 +47,14 @@ abbrev Exact (run : Input → CV → U8 → Result Hash) (x : Input) :=
 
 theorem regular (law : Lower host pending hot) (x : Input) : Exact hash_serial x := by
   intro key f
-  obtain ⟨p,detected⟩ := law.ready
-  rw [hash_serial,platform.Platform.detect,detected,bind_ok]
+  obtain ⟨p,detected⟩ : ∃ p, platform.Platform.detect = ok p := law.ready
+  rw [hash_serial,detected,bind_ok]
   exact from_platform law p x key f false (by simp)
 
 theorem cold (law : Lower host pending hot) (hint : Prefetch host) (x : Input) : Exact hash_serial_cold x := by
   intro key f
-  obtain ⟨p,detected⟩ := law.ready
-  rw [hash_serial_cold,platform.Platform.detect,detected,bind_ok]
+  obtain ⟨p,detected⟩ : ∃ p, platform.Platform.detect = ok p := law.ready
+  rw [hash_serial_cold,detected,bind_ok]
   exact from_platform law p x key f true (fun _ => hint)
 
 theorem context_from (ctx : Str) (serial : Exact hash_serial ctx) :

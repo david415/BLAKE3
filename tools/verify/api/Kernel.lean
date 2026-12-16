@@ -1,4 +1,4 @@
-import Bytes
+import Publication
 import Walk.Steps
 
 /-! The only native compression premise. No assumed root flag, padding,
@@ -30,11 +30,11 @@ abbrev exampleHost (p : platform.Platform) : Runtime where
   kernel unrolled cv b t packed :=
     if unrolled then fail .panic else
     ok (compressed cv b t (packed.val / 2^24) (packed.val % 256))
-  detect := ok p
+  startup := Launch.warm (Launch.slot 0#u8 (Launch.tag p))
   prefetch _ _ _ := ok ()
 
-theorem consistent (p : platform.Platform) : C1 (exampleHost p) ∧ (exampleHost p).detect = ok p := by
-  refine ⟨?_,rfl⟩
+theorem consistent (p : platform.Platform) : C1 (exampleHost p) ∧ @platform.Platform.detect (exampleHost p) = ok p := by
+  refine ⟨?_,Launch.published _ 0#u8 p rfl⟩
   intro cv b t n f _
   have g : f.val < 256 := f.hBounds
   have len : (abi n f).val / 2^24 = n.val := by rw [fields]; omega

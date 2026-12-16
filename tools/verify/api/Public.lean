@@ -6,13 +6,13 @@ import Initial
 open Aeneas Aeneas.Std Result actual_api actual_api.throughput Checked
 namespace OneBlock
 
-def Ready (host : Runtime) := ∃ p, host.detect = ok p
+def Ready (host : Runtime) := ∃ p, @platform.Platform.detect host = ok p
 variable [host : Runtime]
 
-theorem selected (s : TreeHasher) (p : platform.Platform) (h : host.detect = ok p) :
+theorem selected (s : TreeHasher) (p : platform.Platform) (h : platform.Platform.detect = ok p) :
     s.platform = ok (if s.on_this_core then platform.Platform.NEON else p) := by
   cases p <;> cases e : s.on_this_core <;>
-    simp [TreeHasher.platform,platform.Platform.own_core,platform.Platform.detect,h,e]
+    simp [TreeHasher.platform,platform.Platform.own_core,h,e]
 
 omit host in
 private theorem size32 (k : KeyWords) (m : UInt32) (b : ByteArray) (t : UInt64) :

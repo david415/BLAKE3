@@ -64,6 +64,26 @@ def core.sync.atomic.AtomicBoolAlign1U8.new (x : Bool) : Result platform.Busy :=
 abbrev core.sync.atomic.AtomicBoolAlign1U8.load [hot : RootCalls] := hot.load
 abbrev core.sync.atomic.AtomicBoolAlign1U8.store [hot : RootCalls] := hot.store
 
+def core.sync.atomic.AtomicU16Align2U16.new (x : U16) : Result Detected := ok ⟨x⟩
+def core.sync.atomic.AtomicU64Align8U64.new (x : U64) : Result Barrier := ok ⟨x⟩
+def core.mem.forget {T : Type u} (_ : T) : Result Unit := ok ()
+
+/-- Only the checked u8 to Platform site. The error branch excludes any
+    other tag from successful executions; Rust requires a valid tag. -/
+def core.intrinsics.transmute (_ : Type) (code : U8) : Result platform.Platform :=
+  if code = 6#u8 then ok .NEON else if code = 7#u8 then ok .SME2 else fail .undef
+
+section
+variable [host : Runtime]
+abbrev core.sync.atomic.AtomicU16Align2U16.load := host.startup.read
+abbrev core.sync.atomic.AtomicU16Align2U16.compare_exchange_weak := host.startup.record
+abbrev core.sync.atomic.AtomicU64Align8U64.compare_exchange := host.startup.enter
+abbrev core.sync.atomic.AtomicU64Align8U64.store := host.startup.finish
+abbrev self_test.ensure_slow.getpid := host.startup.pid
+abbrev self_test.ensure_slow.usleep := host.startup.wait
+abbrev self_test.run_checks := host.startup.checks
+end
+
 /-- The pinned prelude's `FnMut` has no writeback for a mutable argument.
     Here each of the three callbacks takes one mutable output slice. Aeneas
     returns that slice after the result and the updated closure state. -/

@@ -1,5 +1,7 @@
 """The ABI check must reject changes to a real rustc tail call."""
 from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -110,12 +112,47 @@ class ChunkCall(unittest.TestCase):
                 hybrid.prove_c1(None, invalid, False)
 
     def test_chunk_proof_dependency_policy(self):
-        paths = certificate.CHUNK_PATHS
+        paths = certificate.ARM_PATHS
         self.assertTrue(paths.keys() <= chunk.check.CLAIMS.keys())
         self.assertIn('ChunkKernel.calls_iff', paths['Serial.short'])
         self.assertIn('ChunkKernel.calls_iff', paths['HashAll.one_plain'])
         self.assertIn('ChunkProgram.checked', paths['ChunkKernel.agreement'])
         self.assertIn('ChunkKernel.agreement', paths['ChunkKernel.calls_iff'])
+
+    def test_keep_only_the_client_that_passed(self):
+        for target, failed in [(chunk.check.TARGET, False), (chunk.check.TARGET, True), ('x86_64-unknown-linux-gnu', False)]:
+            with self.subTest(target=target, failed=failed), TemporaryDirectory() as td:
+                work = Path(td)
+                scratch = work/'scratch'
+                scratch.mkdir()
+                lib, dep = scratch/'core.rlib', scratch/'version.rlib'
+                for src in (lib, dep):
+                    for suffix in ('.rlib', '.rmeta'):
+                        src.with_suffix(suffix).write_bytes(suffix.encode())
+                native = target == chunk.check.TARGET
+                client = work/('chunk_client' if native else 'chunk_client.o')
+                executed = []
+
+                def run(*args):
+                    if args[0] == 'rustc':
+                        self.assertIn('--emit=link' if native else '--emit=obj', args)
+                        args[args.index('-o') + 1].write_bytes(b'compiled')
+                    else:
+                        executed.append(args[0].read_bytes())
+                        if failed:
+                            raise RuntimeError('client failed')
+                    return b''
+
+                with patch.object(chunk, 'run', run), patch('builtins.print'):
+                    if failed:
+                        with self.assertRaisesRegex(RuntimeError, 'client failed'):
+                            chunk.retain(lib, dep, work, scratch, target)
+                        self.assertFalse(client.exists() or (work/'lib').exists())
+                    else:
+                        archive = chunk.retain(lib, dep, work, scratch, target)
+                        self.assertEqual(client.read_bytes(), b'compiled')
+                        self.assertEqual(len(list(archive.parent.iterdir())), 4)
+                self.assertEqual(executed, [b'compiled'] if native else [])
 
     def test_tail(self):
         code = instructions(BODY)

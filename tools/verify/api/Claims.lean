@@ -7,6 +7,7 @@ import FlowCheck
 import Hot
 import Entry
 import Short
+import Initialize
 
 #print axioms Split.left_len
 #print axioms Split.walk
@@ -102,6 +103,19 @@ import Short
 #print axioms Serial.plain_short
 #print axioms Serial.keyed_short
 #print axioms Serial.derive_short
+#print axioms Launch.initial
+#print axioms Launch.tags
+#print axioms Launch.replace
+#print axioms Launch.inspected
+#print axioms Launch.published
+#print axioms Launch.premature
+#print axioms Launch.owner_value
+#print axioms Launch.slow
+#print axioms Launch.record_step
+#print axioms Launch.first
+#print axioms Launch.reused
+#print axioms Launch.too_early
+#print axioms Launch.short
 #print axioms HashRoute.start
 #print axioms OneBlock.load
 #print axioms OneBlock.setup

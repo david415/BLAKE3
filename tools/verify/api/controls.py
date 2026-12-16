@@ -121,7 +121,7 @@ def handoff_failure(name, profile, proof_error, errors):
     # Every failed goal must show the mutant on the left of the equality
     # and the expected call on the right. A wrong cutoff affects the arm at
     # the boundary *and* every subsequent proof that the arm was skipped.
-    parent = 'Runtime.detect aarch64_parent_compress s.domain.key'
+    parent = 'platform.Platform.detect aarch64_parent_compress s.domain.key'
     serial = 'hash_serial_on x s.domain.key s.domain.flags turn.platform'
     expected, left, *right = {
         'hot-pad': ('dev', 'Array.repeat 64#usize 1#u8', 'token (padded x h)'),
@@ -140,7 +140,7 @@ def handoff_failure(name, profile, proof_error, errors):
         'chunk-bounds': ('release', 'Usize.div_ceil (Slice.len x) BLOCK_LEN', 'fail Error.assertionFailure'),
         'chunk-adapter': ('dev', 'hash_one_chunk_root x k.key 0#u8', 'hash_one_chunk_root x k.key k.flags'),
         'route-counter': ('dev', 's.domain.key 1#u64 s.domain.flags', 's.domain.key 0#u64 s.domain.flags'),
-        'route-chunk': ('dev', 'Slice.len x < CHUNK_LEN', 'Runtime.detect RootCalls.chunk true', parent, serial),
+        'route-chunk': ('dev', 'Slice.len x < CHUNK_LEN', 'platform.Platform.detect RootCalls.chunk true', parent, serial),
         'route-pair': ('dev', 'Slice.len x < 2048#usize', parent, serial),
         'route-order': ('dev', '4#u8 ||| 8#u8) r l', '4#u8 ||| 8#u8) l r'),
         'route-threshold': ('release', 'Slice.len x > 16384#usize', '16384 ≤ (↑x).length'),

@@ -12,17 +12,29 @@ abbrev twiceMaxDegree : Usize := 256#usize
 theorem maxDegree_le : maxDegree.val ≤ 128 := by decide
 theorem twiceMaxDegree_eq : twiceMaxDegree.val = 2 * maxDegree.val := by decide
 
-/-- External observations, not statements that they are correct. Only the
-    in-place shim, initialized platform and cold prefetch can come from here.
-    In particular no slot for context hashing or key decoding. -/
+abbrev Order := core.sync.atomic.Ordering
+abbrev Detected := core.sync.atomic.Atomic U16 (core.sync.atomic.private.Align2 U16)
+abbrev Barrier := core.sync.atomic.Atomic U64 (core.sync.atomic.private.Align8 U64)
+abbrev Exchange (T : Type) := T → T → Order → Order → Result (core.result.Result T T)
+
+/-- Atomic and OS observations and the six-case self-test worker. No
+    replacement for initialize, the startup barrier, publication or detect. -/
+structure Startup where
+  read : Detected → Order → Result U16
+  record : Detected → Exchange U16
+  enter : Barrier → Exchange U64
+  finish : Barrier → U64 → Order → Result Unit
+  pid : Result I32
+  wait : U32 → Result I32
+  checks : Result (platform.Platform × Usize)
+
 class Runtime where
   kernel : Bool → CV → Block → U64 → U64 → Result CV
-  detect : Result platform.Platform
+  startup : Startup
   prefetch : Usize → platform.Platform → Bool → Result Unit
 
 variable [host : Runtime]
 abbrev neon_hybrid.call_in_place := host.kernel
-abbrev platform.Platform.detect := host.detect
 abbrev prefetch_cold := host.prefetch
 
 /- Additional conversion not yet specialized in the pinned prelude. -/

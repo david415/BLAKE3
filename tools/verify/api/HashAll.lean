@@ -112,7 +112,7 @@ structure Inputs (h : Runtime) (b : Pending) (r : RootCalls) : Prop where
 /-- The assumptions can all hold at once, even together with the ordinary
     separate-output law used in `same`. This is a value witness only. -/
 theorem realized (p : platform.Platform) :
-    ∃ h b r, h.detect = ok p ∧ Inputs h b r ∧ ChunkKernel.Calls r false := by
+    ∃ h b r, @platform.Platform.detect h = ok p ∧ Inputs h b r ∧ ChunkKernel.Calls r false := by
   obtain ⟨h,detected,c1,c1u⟩ := Top.compatible p
   let r : RootCalls := {
     chunk _ ptr blocks last n cv t f first finish _ :=
