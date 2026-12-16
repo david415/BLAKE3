@@ -492,7 +492,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--controls", action="store_true", help="also run all planted semantic fault controls, regardless of --suite")
     parser.add_argument("--bootstrap-only", action="store_true", help="only provision and verify the pinned toolchain")
+    parser.add_argument('--arm-chunk', action='store_true', help='also prove the Darwin release chunk call and kernels (requires z3)')
     args = parser.parse_args(argv)
+    if args.arm_chunk and ('aarch64' not in resolve_suites(args.suite) or args.bootstrap_only):
+        parser.error('--arm-chunk requires a run including the aarch64 suite')
 
     tc_dir = args.toolchain_dir.expanduser().resolve()
     tc_dir.mkdir(parents=True, exist_ok=True)
@@ -534,6 +537,9 @@ def main(argv: list[str] | None = None) -> int:
                     f"dev={digests['dev']} release={digests['release']}",
                     flush=True,
                 )
+        if args.arm_chunk:
+            subprocess.run([sys.executable, '-I', '-B', API / 'chunk_call.py', out_dir / 'aarch64/release',
+                            str(max(1, args.jobs))], env=env, check=True, timeout=1200)
         if args.controls:
             run_controls(out_dir, env, max(1, args.jobs), discard=tmp_ctx is not None)
         print(f"[verify] ALL {len(results)} suite(s) PASSED (dev + release + leanchecker + leanchecker-paranoid).")

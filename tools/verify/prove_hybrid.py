@@ -64,14 +64,28 @@ def same(a, b):
     return s.check() == unsat
 
 
+class Image(NamedTuple):
+    """One kernel's instructions and readable text from an already built object."""
+    symbols: dict
+    text: dict
+    code: dict
+
+    def __repr__(self):
+        return f'Image({self.symbols})'
+
+
 class Setup:
     """A machine at a kernel's entry: symbolic junk in every register, the
     stack, the return address, and the regions the caller gives."""
     def __init__(self, obj, entry_name, stop_name, regions, start_name=None):
-        syms = aarch64.symbols(obj)
-        text = aarch64.text_bytes(obj)
+        if isinstance(obj, Image):
+            syms, text, code = obj
+            assert min(code) == syms[start_name or entry_name] and max(code) < syms[stop_name]
+        else:
+            syms = aarch64.symbols(obj)
+            text = aarch64.text_bytes(obj)
+            code = aarch64.disassemble(obj, syms[start_name or entry_name], syms[stop_name])
         self.entry = syms[entry_name]
-        code = aarch64.disassemble(obj, syms[start_name or entry_name], syms[stop_name])
         regions = dict(regions)
         regions["text"] = Region("text", max(text) + 1, False, lambda o: BitVecVal(text[o], 8))
         regions["stack"] = Region("stack", STACK, True, None)
@@ -110,6 +124,11 @@ def byte_symbols(name, n):
     return [BitVec(f"{name}{i}", 8) for i in range(n)]
 
 
+def c1_args(inp, blocks, last, last_len, key, counter, flags, start, end, out):
+    """x0..x6 at entry. Also the postcondition of the Rust chunk shim."""
+    return inp, blocks, key, counter, ZeroExt(32, Concat(last_len, end, start, flags)), out, last
+
+
 def prove_c1(obj, blocks, alias, entry="blake3_servil_hybrid_c1", end="blake3_servil_hybrid_k1_end", *, input_is_last=False):
     """c1/c1u(input, blocks, key, counter, packed, out, last): the chaining
     value of `blocks` blocks, the first blocks-1 from `input`, the last
@@ -134,14 +153,10 @@ def prove_c1(obj, blocks, alias, entry="blake3_servil_hybrid_c1", end="blake3_se
     counter = BitVec("counter", 64)
     flags, start, end, last_len = (BitVec(n, 8) for n in ("flags", "start", "end", "last_len"))
     m = s.m
-    m.x[0], m.x[1], m.x[2], m.x[3] = Ptr("input", 0), BitVecVal(blocks, 64), Ptr("key", 0), counter
-    m.x[4] = ZeroExt(32, Concat(last_len, end, start, flags))
-    m.x[5] = Ptr("key" if alias else "out", 0)
-    m.x[6] = Ptr("last", 0)
-    if input_is_last:
-        # hash_one_block_root passes the same block twice but writes
-        # a separate result; call_in_place also passes the CV twice.
-        m.x[0] = m.x[6]
+    args = c1_args(Ptr("last" if input_is_last else "input", 0), BitVecVal(blocks, 64),
+                   Ptr("last", 0), last_len, Ptr("key", 0), counter, flags, start, end,
+                   Ptr("key" if alias else "out", 0))
+    m.x.update(enumerate(args))
     s.run_and_check_abi()
     cv = spec.words(key)
     for i in range(blocks):

@@ -743,7 +743,8 @@ jobs:
         echo "$sha  $RUNNER_TEMP/pypy.tar.gz" | shasum -a 256 -c
         tar -xzf "$RUNNER_TEMP/pypy.tar.gz" -C "$RUNNER_TEMP"
         echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
-    - name: z3-solver 5.4.1.0 wheel, by SHA-256 (unpacked directly, no pip)
+    - &z3_wheel
+      name: z3-solver 5.4.1.0 wheel, by SHA-256 (unpacked directly, no pip)
       run: |
         case "$(uname -sm)" in
           "Linux x86_64")
@@ -760,7 +761,7 @@ jobs:
         esac
         curl -sSfL -o "$RUNNER_TEMP/z3.whl" "$url"
         echo "$sha  $RUNNER_TEMP/z3.whl" | shasum -a 256 -c
-        ${{ matrix.python }} -m zipfile -e "$RUNNER_TEMP/z3.whl" "$RUNNER_TEMP/z3"
+        python3 -m zipfile -e "$RUNNER_TEMP/z3.whl" "$RUNNER_TEMP/z3"
     - name: Python tool test suites and unsafe-reasons check
       run: |
         set -eu
@@ -791,5 +792,10 @@ jobs:
         key: api-verify-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/verify/api/run.py', 'tools/release/Cargo.lock') }}
         restore-keys: |
           api-verify-v1-${{ runner.os }}-${{ runner.arch }}-
-    - name: Run AArch64 + x86-64 Rust-to-C2SP Lean 4 proofs (dev + release + both kernel checkers)
-      run: python3 -I -B tools/verify/api/run.py --suite all --jobs 1 ${{ github.event_name == 'schedule' && '--controls' || '' }}
+    - *z3_wheel
+    - name: Run Rust-to-C2SP proofs and the Arm64 Darwin chunk handoff
+      run: |
+        python3 -m venv --without-pip "$RUNNER_TEMP/env"
+        py="$RUNNER_TEMP/env/bin/python"
+        echo "$RUNNER_TEMP/z3" > "$("$py" -c 'import sysconfig;print(sysconfig.get_path("purelib"))')/solver.pth"
+        "$py" -I -B tools/verify/api/run.py --suite all --jobs 1 --arm-chunk ${{ github.event_name == 'schedule' && '--controls' || '' }}

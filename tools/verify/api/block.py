@@ -67,8 +67,8 @@ def entry_claims(arm):
 # files. The proofs are conditional on the stated service contracts.
 NATIVE = {
     'c/blake3_neon_hybrid_aarch64.S': '9fdbaa9f62b9b0dcd945aecac304e4f7a511a00f8f2e63f0ef548a2729c4d730',
-    'tools/verify/prove_hybrid.py': 'befe10a014cf8b8e590efb8f149c74c8a53e14e5e6ca86b21b9da44a3fc01622',
-    'tools/verify/aarch64.py': 'fd8476e7433cd692269c6ac09e226fda8b2d52c6cddc4a89527d3794f6111536',
+    'tools/verify/prove_hybrid.py': '14f519e14f2ee2a459a4f42a5286e83f11d4c80f7dc14859e233ce3d8481ec9f',
+    'tools/verify/aarch64.py': '68667600c074ad3430cd9824bd4757b3ff36b76e6a766c6422c22c8bbc438393',
     'tools/verify/canon.py': '54eca59a839ee764baacc348cc973001169e43aef0d1348d6c7bad482c3b9d1a',
     'tools/verify/mem_contract.py': 'd15aa699cc54f20240873b398568972a580e9c89502010d7f526b64478795aff',
     'tools/verify/terms.py': 'a0c9c171163bfb4fc90aafe0d1d8b4a3d1cb778cc702959c69ce74e693d972eb',

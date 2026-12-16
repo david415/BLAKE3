@@ -54,7 +54,9 @@ Its checks go further than most:
   the context itself. It assumes startup and the stated native worker contracts.
   On [Arm64 macOS](tools/verify/api/README.md#whole-messages-on-aarch64),
   for messages up to 1,024 bytes an existing hasher needs only successful
-  startup and a scalar kernel. Longer messages rely on child values or batch operations,
+  startup and a scalar kernel. Add [--arm-chunk](tools/verify/api/README.md#checking-the-arm64-macos-chunk-call)
+  to check the compiled scalar handoff and the kernels in a fresh release library.
+  Longer messages rely on child values or batch operations,
   parent compression and, above 2,048 bytes, successful platform acquisition.
   On **0–64 bytes** the result also agrees with `compress_at(input, 0)`
   under [its separate contract](tools/verify/api/README.md#short-messages-on-aarch64).

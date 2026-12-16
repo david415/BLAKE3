@@ -67,7 +67,8 @@ CLAIMS.update({'ChunkKernel.one': [UNROLLED], 'ChunkKernel.value': [], 'ChunkKer
 CLAIMS.update({'Backend.degree': [], 'Backend.parent': ['C1'], 'Backend.chunkArgs': [], 'Backend.chunk': [ORDINARY],
                'Backend.serial': ['C1',ORDINARY+' if length <= 1024','Walk.Batches'], 'Backend.witness': []})
 CLAIMS.update({'HashRoute.medium': [], 'HashRoute.children': ['pair result'], 'HashRoute.serial': ['Ready']})
-CLAIMS.update({'HashAll.one': ['Ready',UNROLLED], 'HashAll.same': ['Ready',UNROLLED,ORDINARY],
+CLAIMS.update({'HashAll.one': ['Ready',UNROLLED], 'HashAll.one_plain': ['Ready',UNROLLED],
+               'HashAll.same': ['Ready',UNROLLED,ORDINARY],
                'HashAll.two': ['Ready','HashAll.Pairs','C1u'],
                'HashAll.many': ['Ready','HashAll.Available','C1','Walk.Batches'], 'HashAll.realized': [],
                'HashAll.hash': ['HashAll.Inputs'], 'HashAll.configured': ['HashAll.Inputs','DomainOf'],

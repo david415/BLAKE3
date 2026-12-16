@@ -180,7 +180,8 @@ model. The kernel result can depend on only the first `64 * (blocks - 1)`
 bytes via that argument. This says nothing about actual addresses read,
 prefetch, alias safety, ABI, implicit cleanup, or code generation. The
 `hash_chunk_with` and `hash_two_chunks_unrolled` bodies are fingerprinted
-review boundaries, not translated proofs of those bodies.
+review boundaries. The optional [machine-code check](#checking-the-arm64-macos-chunk-call)
+covers the first of these separately.
 
 For a separate native check, `every_tail_through_two_chunks_matches_official`
 in [tree_shape.rs](../../../tests/tree_shape.rs) compares `TreeHasher::hash`
@@ -188,6 +189,55 @@ with and without pinning and `convenience::hash_with` against official BLAKE3
 1.8.7. It tries all four modes, every byte length from 0 through 2,049 and
 16 KiB minus one, exactly and plus one. This samples the native services;
 it does not discharge the Lean hypotheses.
+
+## Checking the Arm64 macOS chunk call
+
+[HashAll.one_plain](HashAll.lean) follows `TreeHasher::new(Mode::Plain)`,
+optional `on_this_core`, `hash` and `as_bytes` to the 32 C2SP hash bytes.
+For **0 through 1,024 bytes** it needs successful detection and the
+separate-output unrolled worker. To check
+that worker and its ordinary counterpart, install `z3-solver` in a Python
+virtual environment (CI uses 5.4.1.0) and choose a new directory outside the checkout:
+
+```sh
+python3 tools/verify/api/run.py --suite aarch64 --arm-chunk --out-dir ../chunk-proof
+```
+
+The [checker](chunk_call.py) builds the release source snapshot that passed
+Lean, using the same Rust compiler, target and lock. It retains the core and
+version archives and their matching Rust metadata under
+`../chunk-proof/aarch64/release/lib/`. It compiles [a client](chunk_client.rs)
+against those files, linking and running it on an Arm64 Mac. Other hosts
+cross-compile the client to an object file. To use the same library again
+on an Arm64 Mac, pass **both** core files to the pinned compiler:
+
+```sh
+lib=../chunk-proof/aarch64/release/lib
+rustc +nightly-2026-11-25 --edition=2024 -O --target aarch64-apple-darwin \
+  --extern blake3_servil_core="$lib/libblake3_servil_core.rlib" \
+  --extern blake3_servil_core="$lib/libblake3_servil_core.rmeta" \
+  -L dependency="$lib" tools/verify/api/chunk_client.rs -o ../chunk-proof/client &&
+  ../chunk-proof/client
+```
+
+The proof reads the two scalar kernels **from that core archive**, including the round
+schedule. For each kernel it checks all 16 block counts plus the one-block
+case where the prefix and last-block pointers coincide.
+
+`hash_chunk_with` is private and always inlined. A separate build adds two
+C entry points to expose its ordinary and unrolled instances. Starting with
+symbolic arguments, the checker follows the compiled moves, loads and flag
+packing up to the tail branch. It checks the branch relocation and all seven
+arguments against the [assembly prover's entry state](../prove_hybrid.py).
+That prover compares the resulting 32 bytes with chained C2SP compressions.
+
+This is separate evidence for [the Lean worker contract](ChunkKernel.lean),
+not a Lean proof of the machine model or a check of every inlined caller.
+It trusts the probe signatures, Darwin calling convention, LLVM tools,
+instruction model, symbolic comparison and the correspondence of the two
+contract statements. It assumes valid buffers as in the assembly proofs.
+It does not check the final link, startup, multi-chunk workers, in-place calls
+or an application binary.
 
 ## Per-lane compression with independent counters
 
@@ -442,7 +492,7 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (103 statements, 55 fault controls):
+# AArch64 (104 statements, 55 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
 # x86-64 Linux & Intel macOS (74 statements each, 19 fault controls):

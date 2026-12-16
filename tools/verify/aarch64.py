@@ -440,7 +440,9 @@ def disassemble(obj, start, stop, llvm=False):
         m = re.match(r"\s+([0-9a-f]+):\s*\t(\S+)\s*(.*)", line)
         if not m:
             continue
-        addr, mnem, ops = int(m.group(1), 16), m.group(2), m.group(3).split("//")[0].strip()
+        # LLVM prints immediate annotations with ';' on Mach-O and '//' on ELF.
+        addr, mnem = int(m.group(1), 16), m.group(2)
+        ops = m.group(3).split("//")[0].split(";")[0].strip()
         code[addr] = (mnem, split_operands(ops))
     return code
 

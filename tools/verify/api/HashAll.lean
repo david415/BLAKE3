@@ -42,6 +42,16 @@ theorem one (ready : Ready host) (native : ChunkKernel.Calls hot true) (s : Tree
   rw [HashRoute.medium s x (by omega) short,hp,bind_ok]
   exact run
 
+/-- From the plain public constructor to the 32 output bytes, with just
+    detection and the separate-output C1u contract. No batch, parent,
+    turn, prefetch or context service law. -/
+theorem one_plain (ready : Ready host) (native : ChunkKernel.Calls hot true)
+    (own : Bool) (x : Input) (short : x.val.length ≤ 1024) :
+    Hot.call .Plain own x = ok (Blake3.hash (bytes x.val) 32).data.toList := by
+  obtain ⟨s,_,key,flags,use⟩ := Hot.receiver (host := host) (pending := pending) (hot := hot) .plain own x
+  obtain ⟨out,run,value⟩ := one ready native s x short
+  rw [use,run,bind_ok,value,key,flags]; rfl
+
 /-- Same complete hash under the two different shims, even when the
     short-message worker passes a padded block as the prefix pointer. -/
 theorem same (ready : Ready host) (unrolled : ChunkKernel.Calls hot true)

@@ -82,6 +82,7 @@ import Entry
 #print axioms HashRoute.children
 #print axioms HashRoute.serial
 #print axioms HashAll.one
+#print axioms HashAll.one_plain
 #print axioms HashAll.same
 #print axioms HashAll.two
 #print axioms HashAll.many
