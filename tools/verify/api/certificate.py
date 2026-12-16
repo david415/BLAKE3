@@ -18,7 +18,7 @@ AXIOMS = {'Classical.choice', 'Quot.sound', 'propext'}
 
 
 # Additional path policy for the two suites with the full serial caller.
-# Old policies and the other suites still require all their listed names.
+# All suites also require every name in the supplied policy.
 PROOF_PATHS = {
     'Entry.derive': ('Entry.equivalent', 'Entry.first', 'Entry.context', 'Blake3.derive_key'),
     'Entry.equivalent': ('Entry.receiver', 'Entry.hash_with', 'actual_api.Hash.as_bytes', 'Entry.output'),
@@ -30,6 +30,17 @@ PROOF_PATHS = {
                        'actual_api.throughput.TreeHasher.hash'),
     'Entry.window': ('OneBlock.derive', 'Entry.context', 'actual_api.throughput.TreeHasher.compress_at',
                      'Blake3.derive_key'),
+}
+# The Arm export must use the checked programs in both scalar variants.
+# A separate unused theorem about the table would also be exportable.
+CHUNK_PATHS = {
+    'Serial.plain_short': ('Serial.short', 'Blake3.hash'),
+    'Serial.keyed_short': ('Serial.short', 'Blake3.keyed_hash'),
+    'Serial.derive_short': ('Serial.short', 'Entry.context_from', 'Entry.first', 'Blake3.derive_key'),
+    'Serial.short': ('Serial.local_turn', 'ChunkKernel.ordinary', 'ChunkKernel.calls_iff'),
+    'HashAll.one_plain': ('ChunkKernel.unrolled', 'ChunkKernel.one', 'ChunkKernel.calls_iff'),
+    'ChunkKernel.calls_iff': ('ChunkProgram.unique', 'ChunkKernel.agreement'),
+    'ChunkKernel.agreement': ('ChunkProgram.checked', 'ChunkProgram.leading', 'ChunkProgram.run'),
 }
 WALK = tuple('actual_api.' + name for name in (
     'hash_serial_on', 'tree.hash', 'tree.hash_tree', 'tree.root_children', 'tree.wide',
@@ -88,7 +99,9 @@ def require_paths(names, declarations, bodies, edges, paths, *, code):
 def inspect(path, claims, definitions):
     names = {0: ''}
     declarations = {}
-    entry = bool(PROOF_PATHS.keys() & set(claims)) or 'Entry.prepare' in definitions
+    chunk = 'ChunkKernel.Calls' in definitions or bool(CHUNK_PATHS.keys() & set(claims))
+    paths = PROOF_PATHS | CHUNK_PATHS if chunk else PROOF_PATHS
+    entry = chunk or bool(PROOF_PATHS.keys() & set(claims)) or 'Entry.prepare' in definitions
     bodies = {}
     # At most three outgoing expression edges; -1 empty and -2-i name i.
     edges = array('i')
@@ -149,9 +162,9 @@ def inspect(path, claims, definitions):
     result = dict(lean=meta['lean'], declarations=len(declarations), axioms=sorted(AXIOMS),
                   claims=list(claims), definitions=sorted(set(definitions)))
     if entry:
-        assert PROOF_PATHS.keys() <= set(claims) and CODE_PATHS.keys() <= set(definitions)
+        assert paths.keys() <= set(claims) and CODE_PATHS.keys() <= set(definitions)
         graph = names, declarations, bodies, edges
-        result.update(proof_paths=require_paths(*graph, PROOF_PATHS, code=False),
+        result.update(proof_paths=require_paths(*graph, paths, code=False),
                       execution_paths=require_paths(*graph, CODE_PATHS, code=True))
     return result
 

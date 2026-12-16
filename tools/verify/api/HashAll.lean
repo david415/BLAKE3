@@ -122,7 +122,7 @@ theorem realized (p : platform.Platform) :
       ok (pairBytes (chunk d x t.val 0).cv (chunk d x t.val 1).cv)
     load _ _ := ok false
     store _ _ _ := ok () }
-  have scalar (u : Bool) : ChunkKernel.Calls r u := by unfold ChunkKernel.Calls; intros; rfl
+  have scalar (u : Bool) : ChunkKernel.Calls r u := by rw [ChunkKernel.calls_iff]; intros; rfl
   have pairs : Pairs r := by unfold Pairs; intros; rfl
   have turns : Available r := by
     intro q large

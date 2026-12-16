@@ -19,8 +19,9 @@ import time
 
 ROOT = Path(__file__).resolve().parents[3]
 API = Path('tools/verify/api')
-sys.path.insert(0, str(ROOT/API))
+sys.path[:0] = [str(ROOT/API), str(ROOT/API.parent)]
 import block
+import c1
 import hot
 from certificate import replay
 SPEC = Path('c2sp/BLAKE3')
@@ -37,8 +38,8 @@ MODELS = block.MODELS | {'Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_f
 MODULES = ('Api/TypesExternal Api/Types Api/Block Api/Scratch Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
            'Checked Dispatch Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
            'Walk/Hash Walk/Model Window Bytes Chaining Key Initial Kernel Encode Packed Public BlockClaims Tweak '
-           'Root/Place Root/Last Root/Parent Root/Join Hot ChunkInput ChunkKernel Backend HashRoute HashAll '
-           'Route Entry Short Flow FlowCheck Claims').split()
+           'Root/Place Root/Last Root/Parent Root/Join Hot ChunkInput ChunkProgram ChunkSteps ChunkKernel '
+           'Backend HashRoute HashAll Route Entry Short Flow FlowCheck Claims').split()
 # External correctness hypotheses, not ordinary domain conditions on inputs.
 CLAIMS = {'Split.left_len': [], 'Split.walk': [], 'Split.refused': []}
 NATIVE = ('not run here: prove_hybrid.py c1 c1u for scalar kernels, prove_packed_aarch64.py for selected '
@@ -61,6 +62,7 @@ CLAIMS.update({'Hot.realized': [], 'Hot.arguments': [], 'Hot.too_long': [], 'Hot
                'Hot.single': ['C1out'], 'Hot.hash': ['Ready','C1out'], 'Hot.same': ['Ready','C1out','C1'],
                'Hot.receiver': ['DomainOf'], 'Hot.configured': ['Ready','C1out','DomainOf']})
 CLAIMS.update({'ChunkInput.'+name: [] for name in ('cover','range','used_val','arguments','refused')})
+CLAIMS.update({'ChunkProgram.checked': [], 'ChunkKernel.agreement': [], 'ChunkKernel.calls_iff': []})
 ORDINARY, UNROLLED = 'ChunkKernel.Calls false', 'ChunkKernel.Calls true'
 CLAIMS.update({'ChunkKernel.one': [UNROLLED], 'ChunkKernel.value': [], 'ChunkKernel.child': [UNROLLED],
                'ChunkKernel.ordinary': [ORDINARY], 'ChunkKernel.unrolled': [UNROLLED]})
@@ -84,6 +86,7 @@ REQUIRED += ['HotFlow.'+n+label for label in hot.READERS for n in ('original','s
 REQUIRED += ['HotFlow.execute', 'HotFlow.run', 'Hot.C1out', 'Hot.padded', 'Hot.token', 'Hot.call',
              'actual_api.PrefixPtr.source', 'Blake3.chunkNode', 'Stream.Chunk.chainBlocks',
              'ChunkInput.length', 'ChunkInput.whole', 'ChunkInput.suffix', 'ChunkInput.last', 'ChunkInput.used',
+             'ChunkProgram.programs', 'ChunkProgram.step', 'ChunkProgram.run', 'ChunkKernel.target',
              'ChunkKernel.compress', 'ChunkKernel.Calls', 'ChunkKernel.finish', 'HashAll.Pairs', 'HashAll.Available']
 LOWERINGS = Counter({'U64.sub': 2, 'U32.sub': 3, 'U64.shl': 6, 'U64.mul': 2, 'U64.shr': 2,
                      'Usize.mul': 8, 'Usize.add': 5, 'Usize.sub': 5, 'U64.add': 4, 'U32.add': 1})
@@ -270,10 +273,11 @@ def check(work, profile):
         '-split-files', '-no-progress-bar', '-emit-json', '-max-heartbeats', '8000000', '-max-recdepth',
         '16000', '-print-error-emitters', '-filter-trait-methods', llbc])
     interface = bind(raw, gen, diagnostics, profile, original)
+    (gen/'ChunkSteps.lean').write_bytes(c1.lean().encode())
     sources = {}
     for name in MODULES:
         cwd = (root/SPEC if name in ('Blake3','Theorems') else gen
-               if name in ('Api/Types','Api/Funs','Signatures','FlowCheck') else root/API)
+               if name in ('Api/Types','Api/Funs','Signatures','FlowCheck','ChunkSteps') else root/API)
         output = obj/(name+'.olean')
         output.parent.mkdir(exist_ok=True)
         sources[name] = digest(cwd/(name+'.lean'))
@@ -286,8 +290,8 @@ def check(work, profile):
                 if n in PATH_CHECKS:
                     expected.append(f"'{n}' does not depend on any axioms")
                     continue
-                constructive = n in ('Dispatch.realized', 'ChunkInput.range')
-                axioms = 'propext, Quot.sound' if constructive else 'propext, Classical.choice, Quot.sound'
+                axioms = {'ChunkProgram.checked': 'propext', 'Dispatch.realized': 'propext, Quot.sound',
+                          'ChunkInput.range': 'propext, Quot.sound'}.get(n, 'propext, Classical.choice, Quot.sound')
                 expected.append(f"'{n}' depends on axioms: [{axioms}]")
             assert msg.splitlines() == expected
     # Same mixed zip, both directions. Compare the translated loop bodies

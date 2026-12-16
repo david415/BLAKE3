@@ -182,6 +182,11 @@ keep both cases with no bytes readable through `input`. Also run both with
 separate `out` and a read-only key, while `call_in_place` also sets
 `key = out` (one writable 32-byte CV). The packed bytes remain symbolic,
 including the cases with start and end zero and with distinct start/end flags.
+For both variants, [the per-count programs](c1.py) select the prefix offsets,
+last block, lengths and flags for the reference calculation. The [Arm64
+macOS API check](api/README.md#checking-the-arm64-macos-chunk-call) also
+checks these programs in Lean and relates their result to the bytes the
+Rust caller needs.
 
 **Induction** (`induction.py`): two successive arrivals at a loop's head are
 generalized into one state at a symbolic iteration K (positions equal in

@@ -4,6 +4,7 @@ Run by run.py after the AArch64 suite. Compile the unchanged crate first.
 An extra build exposes both instantiations of the private inline function at
 an Apple C ABI so the checker can give every argument a symbolic value.
 """
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -105,8 +106,9 @@ class Object:
 
 
 def prove(case):
-    image, name, stop, count, same = case
-    steps = hybrid.prove_c1(image, count, False, name, stop, input_is_last=same)
+    image, name, stop, count, same, expected = case
+    steps, program = hybrid.prove_c1(image, count, False, name, stop, input_is_last=same)
+    assert program == expected, (name, count, 'wrong C1 program')
     return (name, count, same), steps
 
 
@@ -162,11 +164,20 @@ def retain(lib, dep, work, folder, host):
     return work/'lib'/core.name
 
 
+def require_programs(receipt):
+    # Hash the programs the native verifier actually imports, using the
+    # encoding checked in the Lean export for this release snapshot.
+    digest = sha256(hybrid.c1.lean().encode()).hexdigest()
+    assert digest == receipt['sources']['ChunkSteps'], 'C1 programs differ from the Lean proof'
+    return hybrid.c1.PROGRAMS
+
+
 def main(work, jobs):
     assert jobs > 0
     source = work/'source'
     receipt = json.loads((work/'checked.json').read_bytes())
     assert receipt['target'] == check.TARGET and receipt['profile'] == 'release'
+    programs = require_programs(receipt)
     assert check.inputs(source) == receipt['inputs'] == check.inputs(check.ROOT)
     assert check.digest(source/'Cargo.lock') == receipt['inputs']['tools/release/Cargo.lock']
     version = run('rustc', '-vV').decode()
@@ -182,9 +193,9 @@ def main(work, jobs):
             stop = '_blake3_servil_hybrid_k1' + suffix + '_end'
             shim.shim(choice, name)
             image = kernel.kernel(name, stop)
-            cases.extend((image, name, stop, n, False) for n in range(1, 17))
-            cases.append((image, name, stop, 1, True))
-        expected = {(name, count, same) for _, name, _, count, same in cases}
+            cases.extend((image, name, stop, n, False, row) for n, row in enumerate(programs, 1))
+            cases.append((image, name, stop, 1, True, programs[0]))
+        expected = {(name, n, same) for _, name, _, n, same, _ in cases}
         assert len(expected) == 34
         for case, steps in workers.each(prove, cases, jobs):
             expected.remove(case)

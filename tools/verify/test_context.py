@@ -87,6 +87,14 @@ class ContextTests(unittest.TestCase):
                 path.write_text(''.join(json.dumps(r) + '\n' for r in rows + extra))
                 return certificate.inspect(path, ['Entry.derive'], ['Entry.prepare', 'raw'])
             self.assertEqual(inspect(1, 6)['execution_paths'], 1)
+            # A separate root (the checked programs on Arm) must reach
+            # its own dependencies, even if Entry.derive already uses them.
+            with patch.object(certificate, 'CHUNK_PATHS', {'witness': ('raw',)}):
+                roots = ['Entry.derive', 'witness']
+                self.assertEqual(certificate.inspect(path, roots, ['Entry.prepare', 'raw'])['proof_paths'], 3)
+                certificate.CHUNK_PATHS['witness'] = ('Entry.prepare',)
+                with self.assertRaisesRegex(AssertionError, 'witness: missing dependency paths'):
+                    certificate.inspect(path, roots, ['Entry.prepare', 'raw'])
             for code, proof in [(0, 6), (3, 6), (5, 6), (1, 3), (1, 4)]:
                 with self.assertRaises(AssertionError):
                     inspect(code, proof)

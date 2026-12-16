@@ -86,6 +86,31 @@ private theorem unpack (a b c d : UInt8) : octets (assemble a b c d) = [a,b,c,d]
     apply UInt8.toBitVec_inj.mp <;> apply BitVec.eq_of_getLsbD_eq <;> intro i hi <;>
     simp (disch := omega) [assemble, decide_eq_true, decide_eq_false]
 
+/-- The four bytes of a decoded word, also used to recover all 32 output bytes. -/
+theorem fourBytes (k : Key) (i : Fin 8) :
+    octets (Blake3.wordsLE (bytes k.val) 0 8)[i.val] = ((k.val.map byte).drop (i.val * 4)).take 4 := by
+  have val : (Blake3.wordsLE (bytes k.val) 0 8)[i.val] =
+      assemble ((bytes k.val).get! (i.val * 4)) ((bytes k.val).get! (i.val * 4+1))
+        ((bytes k.val).get! (i.val * 4+2)) ((bytes k.val).get! (i.val * 4+3)) := by
+    simp only [Blake3.wordsLE,Vector.getElem_ofFn,Nat.zero_add,Nat.add_zero,
+      Nat.mul_zero, Nat.mul_comm 4, show (0 : Nat).toUInt32 = 0 by rfl, UInt32.shiftLeft_zero]
+    rfl
+  rw [val,unpack]
+  symm
+  have atByte (l : Nat) (hl : l < 4) : (bytes k.val).get! (i.val * 4 + l) =
+      (k.val.map byte)[i.val * 4+l]'(by rw [List.length_map, k.property]; change _ < 32; omega) := by
+    rw [get, List.getElem?_eq_getElem (by rw [List.length_map, k.property]; change _ < 32; omega)]
+    rfl
+  have h := atByte 0 (by decide)
+  simp only [Nat.add_zero] at h
+  rw [h, atByte 1 (by decide), atByte 2 (by decide), atByte 3 (by decide)]
+  apply List.ext_getElem (by simp; omega)
+  intro j _ hj
+  rw [List.getElem_take,List.getElem_drop]
+  change j < 4 at hj
+  have cases : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 := by omega
+  rcases cases with rfl|rfl|rfl|rfl <;> rfl
+
 /-- The shared iterator at word i supplies exactly the four indicated bytes. -/
 theorem decode (x : Four) (k : Key) (i : Fin 8)
     (view : x.val = (k.val.drop (i.val * 4)).take 4) :
@@ -96,25 +121,7 @@ theorem decode (x : Four) (k : Key) (i : Fin 8)
     apply Std.Array.ext
     apply (List.map_injective_iff.mpr (show Function.Injective byte from
       fun a b e => congrArg (fun u : UInt8 => (⟨u.toBitVec⟩ : U8)) e))
-    rw [encode, show as32 y = w from rfl]
-    have val : w = assemble ((bytes k.val).get! (i.val * 4)) ((bytes k.val).get! (i.val * 4+1))
-        ((bytes k.val).get! (i.val * 4+2)) ((bytes k.val).get! (i.val * 4+3)) := by
-      simp only [w,Blake3.wordsLE,Vector.getElem_ofFn,Nat.zero_add,Nat.add_zero,
-        Nat.mul_zero, Nat.mul_comm 4, show (0 : Nat).toUInt32 = 0 by rfl, UInt32.shiftLeft_zero]
-      rfl
-    rw [val,unpack,view, List.map_take, List.map_drop]
-    have atByte (l : Nat) (hl : l < 4) : (bytes k.val).get! (i.val * 4 + l) =
-        (k.val.map byte)[i.val * 4+l]'(by rw [List.length_map, k.property]; change _ < 32; omega) := by
-      rw [get, List.getElem?_eq_getElem (by rw [List.length_map, k.property]; change _ < 32; omega)]
-      rfl
-    have h := atByte 0 (by decide)
-    simp only [Nat.add_zero] at h
-    rw [h, atByte 1 (by decide), atByte 2 (by decide), atByte 3 (by decide)]
-    apply List.ext_getElem (by simp; omega)
-    intro j _ hj
-    rw [List.getElem_take,List.getElem_drop]
-    change j < 4 at hj
-    have cases : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 := by omega
-    rcases cases with rfl|rfl|rfl|rfl <;> rfl
+    rw [encode, view, List.map_take, List.map_drop]
+    exact (fourBytes k i).symm
   rw [eq,roundtrip]; rfl
 end OneBlock

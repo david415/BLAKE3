@@ -175,10 +175,13 @@ signature and source fingerprint, and supplies no body for it.
 checks both wrappers including the release arithmetic and their refusals
 above 1,024 bytes. They send 1–16 blocks. The last length is zero only for
 empty input and **64**, not zero, for positive multiples of 64.
-[ChunkKernel](ChunkKernel.lean) requires chaining the first `blocks - 1`
-full blocks from the slice, then compressing the separately supplied
-64-byte block at the given length. It does not assume that Rust chose the
-right prefix, count, block, length, variant, flags or counter.
+[ChunkKernel](ChunkKernel.lean) requires that the call succeeds and its
+eight little-endian output words match the [kernel prover's compression
+steps](../c1.py). `ChunkKernel.calls_iff` proves this equivalent to returning
+the exact 32 bytes after chaining the first `blocks - 1` full blocks and
+compressing the separately supplied 64-byte block at the given length.
+Rust still has to choose the right prefix, count, block, length, variant,
+flags and counter.
 [Shared chaining lemmas](Chaining.lean) relate this to C2SP `chunkNode`.
 `child` checks the unrolled wrapper's unrooted result at any `u64` chunk
 counter. `HashAll.same` checks agreement with the ordinary root helper
@@ -204,11 +207,11 @@ it does not discharge the Lean hypotheses.
 
 ## Checking the Arm64 macOS chunk call
 
-[HashAll.one_plain](HashAll.lean) follows `TreeHasher::new(Mode::Plain)`,
-optional `on_this_core`, `hash` and `as_bytes` to the 32 C2SP hash bytes.
-For **0 through 1,024 bytes** it needs successful detection and the
-separate-output unrolled worker. To check
-that worker and its ordinary counterpart, install `z3-solver` in a Python
+For **0 through 1,024 bytes** the [serial APIs](Short.lean) use the ordinary
+scalar worker (C1). [HashAll.one_plain](HashAll.lean) follows the plain
+`TreeHasher` constructor, optional `on_this_core`, `hash` and `as_bytes`
+using the unrolled worker (C1u). Both require successful detection and
+separate output. To check both workers, install `z3-solver` in a Python
 virtual environment (CI uses 5.4.1.0) and choose a new directory outside the checkout:
 
 ```sh
@@ -232,9 +235,20 @@ rustc +nightly-2026-11-25 --edition=2024 -O --target aarch64-apple-darwin \
   ../chunk-proof/client
 ```
 
-The proof reads the two scalar kernels **from that core archive**, including the round
-schedule. For each kernel it checks all 16 block counts plus the one-block
-case where the prefix and last-block pointers coincide.
+The proof reads the two scalar kernels **from that core archive**, including
+the round schedule. For each kernel it checks all 16 block counts plus the
+one-block case where the prefix and last-block pointers coincide.
+
+**How the two proofs meet.** The [kernel prover](../prove_hybrid.py) takes
+its reference calculation from [16 rows](../c1.py), one per block count.
+Each step selects a prefix offset or the last block, a length and the start
+and end flags to apply. Every compression uses the same counter and passes
+its first eight output words to the next step. `gen/ChunkSteps.lean` contains
+the actual rows, checked by `ChunkProgram.checked` in both profiles.
+[ChunkKernel.agreement](ChunkKernel.lean) relates their [meaning in
+Lean](ChunkProgram.lean) to C2SP chaining. The machine run checks the
+release proof's row digest and requires each worker to use its assigned
+row before retaining the library.
 
 `hash_chunk_with` is private and always inlined. A separate build adds two
 C entry points to expose its ordinary and unrolled instances. Starting with
@@ -246,10 +260,10 @@ That prover compares the resulting 32 bytes with chained C2SP compressions.
 This is separate evidence for [the Lean worker contract](ChunkKernel.lean),
 not a Lean proof of the machine model or a check of every inlined caller.
 It trusts the probe signatures, Darwin calling convention, LLVM tools,
-instruction model, symbolic comparison and the correspondence of the two
-contract statements. It assumes valid buffers as in the assembly proofs.
-It does not check the final link, startup, multi-chunk workers, in-place calls
-or an application binary.
+instruction model, symbolic comparison, the row printer and the translation
+of individual steps and byte buffers into Z3 terms. It assumes valid buffers
+as in the assembly proofs. It does not check the final link, startup,
+multi-chunk workers, in-place calls or an application binary.
 
 ## Per-lane compression with independent counters
 
@@ -504,7 +518,7 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (109 statements, 56 fault controls):
+# AArch64 (112 statements, 56 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
 # x86-64 Linux & Intel macOS (74 statements each, 19 fault controls):
@@ -543,10 +557,12 @@ Each command requires a new output directory outside the checkout. The driver bu
 Every suite requires **both** kernel checkers to accept the same bytes and
 records both tool digests. For the two full entry suites, the [term
 audit](certificate.py) checks 33 proof paths and, separately, 39 execution
-paths. The latter must reach the translated definitions without following
-theorem bodies or calling the specification or witness machines. In
-particular a repeated `TreeHasher::hash` cannot reach context setup. This
-is a guard against drift, not a proof that the extraction is sound.
+paths. Arm adds 19 proof paths from the public calls through the chunk
+contract to the checked rows. The execution paths must reach translated
+definitions without following theorem bodies or calling the specification
+or witness machines. In particular a repeated `TreeHasher::hash` cannot
+reach context setup. This guards against drift; it does not establish the
+soundness of extraction.
 
 The [entry controls](entry_faults.py) alter the context tag, prepared mode,
 scratch key, material flags and plain hash on both architectures. They also

@@ -25,6 +25,7 @@ import aarch64
 from aarch64 import Machine, Region, Ptr, Unproved
 import lean_spec as spec
 import canon
+import c1
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 STACK = 1 << 16
@@ -129,6 +130,18 @@ def c1_args(inp, blocks, last, last_len, key, counter, flags, start, end, out):
     return inp, blocks, key, counter, ZeroExt(32, Concat(last_len, end, start, flags)), out, last
 
 
+def c1_value(program, inp, last, key, counter, flags, start, end, last_len):
+    """Evaluate the same compression steps as ChunkProgram.run in Lean."""
+    cv = spec.words(key)
+    zero = BitVecVal(0, 8)
+    for offset, length, first, final in program:
+        block = spec.words(last if offset is None else inp[offset:offset + 64])
+        f = ZeroExt(24, flags | (start if first else zero) | (end if final else zero))
+        n = ZeroExt(24, last_len) if length is None else BitVecVal(length, 32)
+        cv = spec.compress(cv, block, counter, n, f)[:8]
+    return cv
+
+
 def prove_c1(obj, blocks, alias, entry="blake3_servil_hybrid_c1", end="blake3_servil_hybrid_k1_end", *, input_is_last=False):
     """c1/c1u(input, blocks, key, counter, packed, out, last): the chaining
     value of `blocks` blocks, the first blocks-1 from `input`, the last
@@ -139,6 +152,8 @@ def prove_c1(obj, blocks, alias, entry="blake3_servil_hybrid_c1", end="blake3_se
     of whether the output overwrites the key."""
     if input_is_last and blocks != 1:
         raise ValueError("input = last requires exactly one block")
+    if not 1 <= blocks <= len(c1.PROGRAMS):
+        raise ValueError("c1 needs one to sixteen blocks")
     inp = byte_symbols("in", 64 * (blocks - 1))
     last = byte_symbols("last", 64)
     key = byte_symbols("key", 32)
@@ -158,12 +173,8 @@ def prove_c1(obj, blocks, alias, entry="blake3_servil_hybrid_c1", end="blake3_se
                    Ptr("key" if alias else "out", 0))
     m.x.update(enumerate(args))
     s.run_and_check_abi()
-    cv = spec.words(key)
-    for i in range(blocks):
-        block = spec.words(inp[64 * i:64 * i + 64] if i < blocks - 1 else last)
-        f = ZeroExt(24, flags | (start if i == 0 else BitVecVal(0, 8)) | (end if i == blocks - 1 else BitVecVal(0, 8)))
-        length = ZeroExt(24, last_len) if i == blocks - 1 else BitVecVal(64, 32)
-        cv = spec.compress(cv, block, counter, length, f)[:8]
+    program = c1.PROGRAMS[blocks - 1]
+    cv = c1_value(program, inp, last, key, counter, flags, start, end, last_len)
     out = m.regions["key" if alias else "out"]
     if any(i not in out.bytes for i in range(32)):
         raise Unproved("the output is not wholly written")
@@ -171,7 +182,7 @@ def prove_c1(obj, blocks, alias, entry="blake3_servil_hybrid_c1", end="blake3_se
     for i in range(8):
         if not same(got[i], cv[i]):
             raise Unproved(f"output word {i} differs from the specification")
-    return m.steps
+    return m.steps, program
 
 
 def table_cvs(inputs, key, counters, flags, start, end, last_len, blocks):
@@ -412,9 +423,9 @@ def prove_case(case):
     t = time.time()
     try:
         if name == "c1":
-            steps = prove_c1(OBJ, blocks, alias, input_is_last=same_block)
+            steps, _ = prove_c1(OBJ, blocks, alias, input_is_last=same_block)
         elif name == "c1u":
-            steps = prove_c1(OBJ, blocks, alias, "blake3_servil_hybrid_c1u", "blake3_servil_hybrid_k1u_end", input_is_last=same_block)
+            steps, _ = prove_c1(OBJ, blocks, alias, "blake3_servil_hybrid_c1u", "blake3_servil_hybrid_k1u_end", input_is_last=same_block)
         elif name[0] == "q":
             steps = prove_partial(OBJ, int(name[1:]), blocks)
         elif name[0] == "x":

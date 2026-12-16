@@ -68,6 +68,9 @@ import Short
 #print axioms ChunkInput.used_val
 #print axioms ChunkInput.arguments
 #print axioms ChunkInput.refused
+#print axioms ChunkProgram.checked
+#print axioms ChunkKernel.agreement
+#print axioms ChunkKernel.calls_iff
 #print axioms ChunkKernel.one
 #print axioms ChunkKernel.value
 #print axioms ChunkKernel.child

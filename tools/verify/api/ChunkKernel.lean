@@ -1,5 +1,5 @@
 import ChunkInput
-import Chaining
+import ChunkSteps
 
 /-! Value contract of `hash_chunk_with` for the shapes needed here.
     No whole-message hypothesis. `blocks-1` blocks come from the prefix;
@@ -22,18 +22,6 @@ def compress (ptr : PrefixPtr U8) (blocks : Usize) (lastBlock : Block) (n : U8)
   Walk.pack (Blake3.first8 (Blake3.BLAKE3_COMPRESS initial
     (Blake3.wordsLE (bytes lastBlock.val) 0 16) t.val.toUInt64 n.val.toUInt32 bits))
 
-/-- C1 (`false`) or C1u (`true`), with a separate 32-byte output. The
-    contract covers arbitrary flags at count one. Longer requests here
-    need only the standard start byte. No request can exceed the supplied
-    prefix extent. This is a value boundary, not a proof about addresses. -/
-def Calls (r : RootCalls) (unrolled : Bool) : Prop :=
-  ∀ (ptr : PrefixPtr U8) (blocks : Usize) (b : Block) (n : U8) (cv : CV)
-    (t : U64) (f first finish : U8) (out : Key),
-    1 ≤ blocks.val → blocks.val ≤ 16 → n.val ≤ 64 →
-    64 * (blocks.val-1) ≤ ptr.source.val.length → (blocks.val = 1 ∨ first = 1#u8) →
-    r.chunk unrolled ptr blocks b n cv t f first finish out =
-      ok (compress ptr blocks b n cv t f first finish)
-
 private theorem flags (a b : U8) : (a ||| b).val.toUInt32 = a.val.toUInt32 ||| b.val.toUInt32 := by
   have small (x : U8) : x.val.toUInt32.toNat = x.val := by
     have : x.val < 256 := x.hBounds
@@ -41,11 +29,54 @@ private theorem flags (a b : U8) : (a ||| b).val.toUInt32 = a.val.toUInt32 ||| b
   apply UInt32.toNat_inj.mp
   rw [small,UScalar.val_or,UInt32.toNat_or,small,small]
 
+/-- The native prover compares eight output words against the compression
+    program for this block count. Its key buffer is little-endian. -/
+def target (ptr : PrefixPtr U8) (blocks : Usize) (lastBlock : Block) (n : U8)
+    (cv : CV) (t : U64) (f first finish : U8) (hi : blocks.val ≤ 16) : Walk.Words :=
+  ChunkProgram.run (ChunkProgram.programs[blocks.val-1]'(by omega))
+    (ptr.source.val.take (64 * (blocks.val-1))) lastBlock n (Walk.pack (words cv)) t f first finish
+
+/-- Check the actual schedule, then chain the whole blocks. The one-block
+    case may use any start byte, including zero. -/
+theorem agreement (ptr : PrefixPtr U8) (blocks : Usize) (b : Block) (n : U8)
+    (cv : CV) (t : U64) (f first finish : U8) (hi : blocks.val ≤ 16)
+    (tag : blocks.val = 1 ∨ first = 1#u8) :
+    target ptr blocks b n cv t f first finish hi = Walk.unpack (compress ptr blocks b n cv t f first finish) := by
+  have h : blocks.val-1 = 0 ∨ first = 1#u8 := tag.imp_left (by omega)
+  simp only [target,ChunkProgram.checked,Vector.getElem_ofFn,ChunkProgram.run,
+    ChunkProgram.standard,List.foldl_append,List.foldl_cons,List.foldl_nil,compress,Walk.unpack_pack]
+  rw [ChunkProgram.leading _ _ _ _ _ _ _ _ _ _ h]
+  by_cases zero : blocks.val-1 = 0 <;>
+    simp only [ChunkProgram.step,Option.getD,zero,decide_true,decide_false,Bool.false_eq_true,↓reduceIte,flags]
+  rfl
+
+/-- C1 (`false`) or C1u (`true`) with a separate 32-byte output. Only
+    assume success and the word comparison, on exactly the shapes needed. -/
+def Calls (r : RootCalls) (unrolled : Bool) : Prop :=
+  ∀ (ptr : PrefixPtr U8) (blocks : Usize) (b : Block) (n : U8) (cv : CV)
+    (t : U64) (f first finish : U8) (out : Key),
+    1 ≤ blocks.val → ∀ hi : blocks.val ≤ 16, n.val ≤ 64 →
+    64 * (blocks.val-1) ≤ ptr.source.val.length → (blocks.val = 1 ∨ first = 1#u8) →
+    ∃ result, r.chunk unrolled ptr blocks b n cv t f first finish out = ok result ∧
+      Walk.unpack result = target ptr blocks b n cv t f first finish hi
+
+/-- This is equivalent to returning the precise bytes used by all callers. -/
+theorem calls_iff {r : RootCalls} {u : Bool} : Calls r u ↔
+    ∀ (ptr : PrefixPtr U8) (blocks : Usize) (b : Block) (n : U8) (cv : CV)
+      (t : U64) (f first finish : U8) (out : Key),
+      1 ≤ blocks.val → blocks.val ≤ 16 → n.val ≤ 64 →
+      64 * (blocks.val-1) ≤ ptr.source.val.length → (blocks.val = 1 ∨ first = 1#u8) →
+      r.chunk u ptr blocks b n cv t f first finish out = ok (compress ptr blocks b n cv t f first finish) := by
+  constructor <;> intro law ptr k b n cv t f first finish out lo hi size room tag
+  · obtain ⟨v,call,value⟩ := law ptr k b n cv t f first finish out lo hi size room tag
+    rw [call,ChunkProgram.unique (value.trans (agreement _ _ _ _ _ _ _ _ _ hi tag))]
+  · exact ⟨_,law ptr k b n cv t f first finish out lo hi size room tag,(agreement _ _ _ _ _ _ _ _ _ hi tag).symm⟩
+
 /-- The new unrolled law implies the original separate-output count-one
     contract, including independence from the input pointer token. -/
 theorem one {r : RootCalls} (native : Calls r true) : Hot.C1out r := by
   intro ptr b n cv t f start finish out hn
-  rw [native _ _ _ _ _ _ _ _ _ _ (by decide) (by decide) hn (Nat.zero_le _) (.inl rfl)]
+  rw [calls_iff.mp native _ _ _ _ _ _ _ _ _ _ (by decide) (by decide) hn (Nat.zero_le _) (.inl rfl)]
   rw [compressed,words_rust,flags,flags]; rfl
 
 private theorem pre (x : S U8) (key : Walk.Words) (mode : UInt32) (t : Nat) :
@@ -89,7 +120,7 @@ private theorem apply_kernel (x : S U8) (cv : CV) (t : U64) (f : U8) (rooted : B
   obtain ⟨lo,hi,count⟩ := range x short
   have lastFits : (used x).val ≤ 64 := by rw [used_val]; exact (cover x).2.1
   have room : whole x ≤ x.val.length := by have := (cover x).1; omega
-  rw [native _ _ _ _ _ _ _ _ _ _ (by rwa [count]) (by rwa [count]) lastFits
+  rw [calls_iff.mp native _ _ _ _ _ _ _ _ _ _ (by rwa [count]) (by rwa [count]) lastFits
        (by rw [count]; exact room) (.inr rfl),value _ _ _ _ _ short]
 
 /-- Unrolled child-CV call, any supplied counter including `u64::MAX`.
