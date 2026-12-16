@@ -1341,6 +1341,14 @@ pub(crate) mod guard_pages {
         golden.check(0x5372bd18346a3525);
     }
 
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    #[should_panic(expected = "one chunk or less")]
+    fn test_chunk_root_refuses_a_second_chunk() {
+        crate::initialize();
+        crate::chunk_root::chunk_root(platform::Platform::detect(), &[0; CHUNK_LEN + 1], IV, 0);
+    }
+
     /// A final block of every length, and a Hasher's first update of a
     /// block or less, with the input flush against an inaccessible page,
     /// after it and before it: the padded block is built from loads that
@@ -1355,6 +1363,15 @@ pub(crate) mod guard_pages {
             for len in 0..=200 {
                 let mut g = filled(len, at_end);
                 let input = g.bytes();
+                if len <= BLOCK_LEN {
+                    // Check the initialized view, not just the eventual digest.
+                    let mut dst = [core::mem::MaybeUninit::new(0xa5); BLOCK_LEN];
+                    let start = dst.as_ptr().cast::<u8>();
+                    let block = crate::chunk_root::pad_block(&mut dst, input);
+                    assert!(core::ptr::eq(block.as_ptr(), start));
+                    assert_eq!(&block[..len], input);
+                    assert!(block[len..].iter().all(|&b| b == 0));
+                }
                 for mode in [crate::Mode::Plain, crate::Mode::Keyed(&key)] {
                     let want = crate::test::official::hash(mode, input);
                     assert_eq!(*crate::convenience::hash_with(mode, input).as_bytes(), want, "one call, len={len} at_end={at_end}");

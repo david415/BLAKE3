@@ -35,20 +35,18 @@ fn chunk_root_partial(platform: Platform, input: &[u8], key: &CVWords, flags: u8
     #[repr(align(64))]
     struct Padded([MaybeUninit<u8>; BLOCK_LEN]);
     let mut padded = Padded([MaybeUninit::uninit(); BLOCK_LEN]);
-    pad_block(&mut padded.0, tail);
-    // Sound: `pad_block` initialized all 64 bytes of `padded.0`.
-    let last: &[u8; BLOCK_LEN] = unsafe { &*(padded.0.as_ptr().cast::<[u8; BLOCK_LEN]>()) };
+    let last = pad_block(&mut padded.0, tail);
     call(platform, prefix, key, last, u8::try_from(tail.len()).expect("tail < BLOCK_LEN"), flags)
 }
 
-/// `src` (at most 64 bytes) as a zero-padded block in `dst`, written in four
+/// Write and return `src` (at most 64 bytes) as a zero-padded block in `dst`, in four
 /// 16-byte stores at the offsets the kernel loads. A store narrower than the
 /// load that reads it back cannot be forwarded to it, and the kernel's first
 /// round waits for the stores to reach the cache: padded with a byte copy over
 /// zeros, `convenience::hash` of 1 to 63 bytes took 52 ns against 37 ns for 64
 /// bytes (one Zen 4 core, John, November 14, 2026). Reads stay inside `src`.
 #[inline(always)]
-pub(crate) fn pad_block(dst: &mut [MaybeUninit<u8>; BLOCK_LEN], src: &[u8]) {
+pub(crate) fn pad_block<'a>(dst: &'a mut [MaybeUninit<u8>; BLOCK_LEN], src: &[u8]) -> &'a [u8; BLOCK_LEN] {
     use core::arch::x86_64::{__m128i, _mm_loadu_si128, _mm_set_epi64x, _mm_setzero_si128, _mm_storeu_si128};
     let n = src.len();
     // Debug-only: `pad_block` is called on every short message hot path; all
@@ -71,6 +69,9 @@ pub(crate) fn pad_block(dst: &mut [MaybeUninit<u8>; BLOCK_LEN], src: &[u8]) {
             _mm_storeu_si128(dst_ptr.add(piece) as *mut __m128i, v);
         }
     }
+    // Sound: the four stores initialized all 64 bytes. The shared view
+    // borrows the destination, not the source, for the rest of its loan.
+    unsafe { &*(dst.as_ptr().cast::<[u8; BLOCK_LEN]>()) }
 }
 
 /// The root of a message of a block or less: its `n` bytes start the block
