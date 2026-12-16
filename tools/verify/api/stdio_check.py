@@ -1,7 +1,7 @@
-"""Extract unmodified blake3-servil (threads/) std::io wrappers (OutputReader::read,
+"""Extract unmodified blake3-servil (threads/) std::io wrappers (OutputReader::{read, seek},
 Hasher::{new, update, update_reader, finalize, finalize_xof, write, flush}), progressive streaming
 I/O (io::{fill, stream_heap, copy_wide}), and heap-backed owning batches (OwnedBatch,
-Packed<N>) with Charon + Aeneas, prove 25 Lean claims against C2SP Blake3.lean, and
+Packed<N>) with Charon + Aeneas, prove 41 Lean claims against C2SP Blake3.lean, and
 replay the exported proof certificate with leanchecker in both dev and release profiles.
 
 Run from the repository root:
@@ -22,6 +22,7 @@ API = ROOT / 'tools' / 'verify' / 'api'
 STDIO_DIR = API / 'stdio'
 sys.path.insert(0, str(API))
 import certificate
+import seek_error
 
 RUST = '739adecd444342128b4ef32cbbd8352856cb1651'
 CHARON = '0.1.341'
@@ -49,7 +50,6 @@ START_FROM = (
 EXCLUDE = (
     'crate::wrappers::_::update_with_internal',
     'crate::wrappers::_::as_core_slice_mut',
-    'crate::wrappers::{core::io::seek::Seek for crate::wrappers::OutputReader}',
 )
 
 OPAQUE = (
@@ -58,11 +58,12 @@ OPAQUE = (
     'blake3_servil_core::_::_::_',
     'core::io::error::Error',
     'core::io::error::_::kind',
+    'alloc::io::error::_',
     'core::fmt',
     'core::panicking',
 )
 
-MODULES = ('Contract', 'OwnedAndPacked', 'WrappersAndIo', 'Claims')
+MODULES = ('Contract', 'OwnedAndPacked', 'WrappersAndIo', 'Seek', 'SeekRead', 'Claims')
 
 CLAIMS = (
     'StdioVerify.runtime_consistent',
@@ -90,6 +91,22 @@ CLAIMS = (
     'StdioVerify.io_copy_wide_c2sp_compose',
     'StdioVerify.hasher_update_reader_precheck',
     'StdioVerify.hasher_update_reader_c2sp',
+    'StdioVerify.Seek.relative',
+    'StdioVerify.Seek.from_end',
+    'StdioVerify.Seek.absolute',
+    'StdioVerify.Seek.current',
+    'StdioVerify.Seek.before_start',
+    'StdioVerify.Seek.consistent',
+    'StdioVerify.Seek.cursor',
+    'StdioVerify.Seek.clamped',
+    'StdioVerify.Seek.inverse',
+    'StdioVerify.Seek.stream_length',
+    'StdioVerify.Seek.stream_prefix',
+    'StdioVerify.Seek.window',
+    'StdioVerify.Seek.one',
+    'StdioVerify.Seek.at_eof',
+    'StdioVerify.Seek.history',
+    'StdioVerify.Seek.finalized',
 )
 
 DEFINITIONS = (
@@ -113,6 +130,22 @@ DEFINITIONS = (
     'threads_std.wrappers.Hasher.finalize_xof',
     'threads_std.wrappers.Hasher.Insts.CoreIoWriteWrite.write',
     'threads_std.wrappers.Hasher.Insts.CoreIoWriteWrite.flush',
+    'threads_std.wrappers.OutputReader.Insts.CoreIoSeekSeek.seek',
+    'threads_std.wrappers.OutputReader.set_position',
+    'threads_std.wrappers.OutputReader.position',
+    'threads_std.blake3_servil_core.OutputReader.set_position',
+    'threads_std.U64.Insts.CoreConvertTryFromI128TryFromIntError.try_from',
+    'threads_std.alloc.io.error.Error.new',
+    'StdioVerify.Seek.Sets',
+    'StdioVerify.Seek.target',
+    'StdioVerify.Seek.after',
+    'StdioVerify.Seek.answer',
+    'StdioVerify.Seek.output',
+    'StdioVerify.Seek.issue',
+    'StdioVerify.Seek.predict',
+    'StdioVerify.Seek.play',
+    'StdioVerify.Seek.plan',
+    'Blake3.blake3',
 )
 
 SIGNATURES = """import Claims
@@ -133,6 +166,32 @@ open Aeneas Aeneas.Std Result threads_std StdioVerify
         wrappers.OutputReader.Insts.AllocIoReadRead.read r buf = ok (.Ok len, r', buf') ∧
         len.val = n ∧ r'.stream = r.stream ∧ r'.pos.val = r.pos.val + n ∧
         buf'.val = (List.range n).map (fun i => u8of (r.stream (r.pos.val + i))) ++ buf.val.drop n)
+#check (Seek.consistent : ∃ lib, StdioContract lib ∧ Seek.Sets lib)
+#check (Seek.from_end :
+    ∀ [rt : StdioRuntime] (r : wrappers.OutputReader) (d : I64),
+      wrappers.OutputReader.Insts.CoreIoSeekSeek.seek r (.End d) =
+        ok (.Err (rt.io_error .InvalidInput (threads_std.toStr "seek from end not supported")),r))
+#check (Seek.absolute :
+    ∀ [StdioRuntime] (r : wrappers.OutputReader) (p : U64),
+      wrappers.OutputReader.Insts.CoreIoSeekSeek.seek r (.Start p) = Seek.move r p)
+#check (Seek.current :
+    ∀ [rt : StdioRuntime] (r : wrappers.OutputReader) (d : I64),
+      wrappers.OutputReader.Insts.CoreIoSeekSeek.seek r (.Current d) =
+        Std.bind (rt.xof_position r) fun now =>
+          if (now.val : Int) + d.val < 0 then
+            ok (.Err (rt.io_error .InvalidInput (threads_std.toStr "seek before start")),r)
+          else Seek.move r (Seek.clip ((now.val : Int) + d.val).toNat))
+#check (Seek.cursor :
+    ∀ [rt : StdioRuntime], (∀ r, rt.xof_position r = ok r.pos) → Seek.Sets rt →
+      ∀ (r : wrappers.OutputReader) (q : core.io.seek.SeekFrom),
+        wrappers.OutputReader.Insts.CoreIoSeekSeek.seek r q =
+          ok (Seek.answer r.pos q,{ r with pos := Seek.after r.pos q }))
+#check (Seek.finalized :
+    ∀ [rt : StdioRuntime], StdioContract rt → Seek.Sets rt → ∀ h : wrappers.Hasher,
+      h.poisoned = false → ∀ requests : List Seek.Request,
+        ∃ r last, wrappers.Hasher.finalize_xof h = ok r ∧ r.pos = 0#u64 ∧
+          Seek.play r requests = ok ((Seek.plan h 0#u64 requests).1,last) ∧
+          last.pos = (Seek.plan h 0#u64 requests).2 ∧ Seek.Matches h last)
 #check (hasher_update_reader_precheck :
     ∀ [rt : StdioRuntime] {R : Type _} (inst : alloc.io.read.Read R)
       (h : wrappers.Hasher) (r : R) (e : Aeneas.Std.Error),
@@ -222,10 +281,22 @@ def check_profile_delta(dev_dir: Path, rel_dir: Path) -> dict:
     rf = (rel_dir / 'gen' / 'Api' / 'Funs.lean').read_text()
     dm, rm = df.count('massert '), rf.count('massert ')
     assert dm == 2 and rm == 2, (dm, rm)
-    ops = ('wrapping_add', 'wrapping_sub', 'wrapping_mul', 'wrapping_shl', 'wrapping_shr')
-    dw = sum(df.count(w) for w in ops)
-    rw = sum(rf.count(w) for w in ops)
-    assert dw == 0 and rw == 6, (dw, rw)
+    dw, rw = df.count('wrapping_'), rf.count('wrapping_')
+    assert dw == 0 and rw == 7, (dw, rw)
+    # Compare operands and widths, not only counts. This comparison is
+    # never fed to Lean: both lowered forms have to pass their own proofs.
+    for wrapped, checked in (
+        ('lift (Std.Usize.wrapping_sub i1 filled)', 'i1 - filled'),
+        ('lift (Std.Usize.wrapping_sub i3 filled)', 'i3 - filled'),
+        ('lift (Std.Usize.wrapping_add filled n)', 'filled + n'),
+        ('lift (Std.Usize.wrapping_add start filled)', 'start + filled'),
+        ('lift (Std.Usize.wrapping_mul i3 4#usize)', 'i3 * 4#usize'),
+        ('ok (Std.U64.wrapping_sub core.num.U64.MAX i)', 'core.num.U64.MAX - i'),
+        ('lift (Std.I128.wrapping_add i1 i2)', 'i1 + i2'),
+    ):
+        assert rf.count(wrapped) == 1, wrapped
+        rf = rf.replace(wrapped, checked)
+    assert rf.split() == df.split(), 'unaudited stdio profile difference'
     return {
         'types_identical': True,
         'dev_massert': dm,
@@ -253,22 +324,51 @@ def bind_reader_residual(funs: str) -> str:
 def prepare_generated(raw_dir: Path, gen_api: Path):
     shutil.copy2(STDIO_DIR / 'Api' / 'TypesExternal.lean', gen_api / 'TypesExternal.lean')
     shutil.copy2(STDIO_DIR / 'Api' / 'FunsExternal.lean', gen_api / 'FunsExternal.lean')
-    types = (raw_dir / 'Types.lean').read_text()
-    types = types.replace('public import TypesExternal', 'public import Api.TypesExternal')
-    (gen_api / 'Types.lean').write_text(types)
+    shutil.copy2(raw_dir / 'Types.lean', gen_api / 'Types.lean')
     funs = (raw_dir / 'Funs.lean').read_text()
-    funs = funs.replace('public import Types', 'public import Api.Types')
-    funs = funs.replace('public import FunsExternal', 'public import Api.FunsExternal')
     marker = f'namespace {NS}\n'
-    assert marker in funs
-    funs = funs.replace(marker, marker + 'variable [rt : StdioRuntime]\n', 1)
-    (gen_api / 'Funs.lean').write_text(bind_reader_residual(funs))
+    param = 'variable [rt : StdioRuntime]\n'
+    assert funs.count(marker) == 1 and param not in funs and 'fromResidualBorrow' not in funs
+    bound = bind_reader_residual(funs.replace(marker, marker + param))
+    op = 'core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual'
+    assert bound.replace('fromResidualBorrow', op).replace(param, '') == funs
+    (gen_api / 'Funs.lean').write_text(bound)
+
+
+def check_seek(raw: Path):
+    meta = json.loads((raw / 'translation.json').read_bytes())
+    assert (meta['charon_version'], meta['aeneas_version'], meta['crate']) == (CHARON, AENEAS, 'blake3_servil')
+    seek, = [f for f in meta['functions'] if f['lean_name'] == NS + '.wrappers.OutputReader.Insts.CoreIoSeekSeek.seek']
+    assert seek['is_local'] and not seek['is_opaque'] and seek['lean_file'] == 'Funs.lean'
+    assert seek['source']['file'] == 'threads/src/wrappers.rs'
+    templates = (raw / 'FunsExternal_Template.lean').read_text()
+    text = ' '.join(re.sub(r'/-.*?-/', '', templates, flags=re.S).split())
+    for signature in (
+        'axiom U64.Insts.CoreConvertTryFromI128TryFromIntError.try_from '
+        ': Std.I128 → Result (core.result.Result Std.U64 core.num.error.TryFromIntError)',
+        'axiom alloc.io.error.Error.new {E : Type _} : core.io.error.ErrorKind → E → Result core.io.error.Error',
+    ):
+        assert text.count(signature) == 1, signature
+
+
+def template_digests(raw: Path) -> dict:
+    # Templates are reviewed, never imported. Ignore source locations.
+    expected = {
+        'TypesExternal_Template.lean': 'ecef6cc3764f244591c8d50170c4fb959d760a4590263ec88b6c262979b06a66',
+        'FunsExternal_Template.lean': '0eb1d81079ba16db0cf25d45603262d6028549a042922318ecf87608bd2ad6a4',
+    }
+    assert {p.name for p in raw.glob('*_Template.lean')} == expected.keys()
+    for file, digest in expected.items():
+        text = re.sub(r'/-.*?-/', '', (raw / file).read_text(), flags=re.S)
+        actual = sha256(' '.join(text.split()).encode()).hexdigest()
+        assert actual == digest, f'review {file}: {actual}'
+    return expected
 
 
 def extract_and_stage(prof: str, target: str, w: Path, staged_src: Path, c_env: dict):
     charon_cmd = [
         'charon', 'cargo', '--sysroot', 'default', '--preset=aeneas',
-        '--dest-file', str(w / 'api.llbc'),
+        '--no-dedup-serialized-ast', '--dest-file', str(w / 'charon.llbc'),
     ]
     for s in START_FROM:
         charon_cmd += ['--start-from', s]
@@ -280,13 +380,17 @@ def extract_and_stage(prof: str, target: str, w: Path, staged_src: Path, c_env: 
     if prof == 'release':
         charon_cmd.append('--release')
     run(charon_cmd, cwd=staged_src, env=c_env, out=w / 'charon.log', timeout=180)
-    run([
+    info = seek_error.adapt(w / 'charon.llbc', w / 'api.llbc', staged_src, target, prof, CHARON)
+    translated = run([
         'aeneas', '-backend', 'lean', '-namespace', NS, '-split-files',
         '-no-progress-bar', '-emit-json', '-max-heartbeats', '8000000',
         '-max-recdepth', '16000', '-print-error-emitters', '-filter-trait-methods',
         '-dest', str(w / 'raw'), str(w / 'api.llbc'),
     ], cwd=staged_src, env=c_env, out=w / 'aeneas.log', timeout=120)
+    assert 'partial file' not in translated and '[Error' not in re.sub(r'\033\[[0-9;]*m', '', translated)
+    check_seek(w / 'raw')
     prepare_generated(w / 'raw', w / 'gen' / 'Api')
+    return info
 
 
 def verify_profile(prof: str, target: str, out_dir: Path, staged_src: Path, env: dict, aeb: Path, leanbin: Path, *, replay: bool = True):
@@ -295,7 +399,8 @@ def verify_profile(prof: str, target: str, out_dir: Path, staged_src: Path, env:
     for d in ('raw', 'gen/Api', 'obj/Api'):
         (w / d).mkdir(parents=True, exist_ok=True)
     c_env = dict(env, CARGO_TARGET_DIR=str(out_dir / 'cargo-target'))
-    extract_and_stage(prof, target, w, staged_src, c_env)
+    extraction = extract_and_stage(prof, target, w, staged_src, c_env)
+    extraction['external_templates'] = template_digests(w / 'raw')
 
     libs = [str(w / 'obj'), str(aeb / '.lake/build/lib/lean')]
     for pkg in sorted((aeb / '.lake/packages').iterdir()):
@@ -327,7 +432,8 @@ def verify_profile(prof: str, target: str, out_dir: Path, staged_src: Path, env:
     sig.write_text(SIGNATURES)
     compile_lean(sig, w / 'obj' / 'Signatures.olean', w / 'Signatures.log', root=w)
 
-    rec = {'profile': prof, 'target': target, 'claims': len(CLAIMS), 'axioms': axioms, 'seconds': round(time.monotonic() - t0, 2)}
+    rec = {'profile': prof, 'target': target, 'claims': len(CLAIMS), 'axioms': axioms,
+           'extraction': extraction, 'seconds': round(time.monotonic() - t0, 2)}
     if replay:
         ndjson = w / 'proof.ndjson'
         with ndjson.open('wb') as fh:
@@ -360,6 +466,9 @@ def main():
     pinned(env, aeb, leanbin)
     staged = stage_workspace(ROOT, out_dir / 'src')
     res = {p: verify_profile(p, target, out_dir, staged, env, aeb, leanbin, replay=True) for p in ('dev', 'release')}
+    inputs = res['dev']['extraction']['inputs']
+    assert res['release']['extraction']['inputs'] == inputs
+    assert all(sha256((ROOT / path).read_bytes()).hexdigest() == value for path, value in inputs.items())
     delta = check_profile_delta(out_dir / 'dev', out_dir / 'release')
     summary = {'target': target, 'claims': len(CLAIMS), 'definitions': len(DEFINITIONS), 'profile_delta': delta, 'profiles': res}
     (out_dir / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')

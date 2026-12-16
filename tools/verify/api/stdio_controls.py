@@ -5,9 +5,11 @@ in a temporary copy and verifies Lean rejects the proof cleanly at the exact
 intended module.
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -146,6 +148,66 @@ CASES: tuple[tuple[str, str, str, str, str, str], ...] = (
 )
 
 
+SEEK_CASES = (
+    ('seek_signed_start', 'threads/src/wrappers.rs',
+     'SeekFrom::Start(x) => x as i128,', 'SeekFrom::Start(x) => x as i64 as i128,', 'Seek', 'dev'),
+    ('seek_unsigned_offset', 'threads/src/wrappers.rs',
+     'self.position() as i128 + x as i128,', 'self.position() as i128 + x as u64 as i128,', 'Seek', 'dev'),
+    ('seek_wrong_delta', 'threads/src/wrappers.rs',
+     'self.position() as i128 + x as i128,', 'self.position() as i128 - x as i128,', 'Seek', 'release'),
+    ('seek_end_kind', 'threads/src/wrappers.rs',
+     'ErrorKind::InvalidInput, "seek from end not supported"',
+     'ErrorKind::Other, "seek from end not supported"', 'Seek', 'dev'),
+    ('seek_before_mutates', 'threads/src/wrappers.rs',
+     'if target_position < 0 {', 'if target_position < 0 { self.set_position(0);', 'Seek', 'release'),
+    ('seek_wrong_clamp', 'threads/src/wrappers.rs',
+     'cmp::min(target_position, max_position)', 'cmp::max(target_position, max_position)', 'Seek', 'release'),
+    ('seek_zero_refused', 'threads/src/wrappers.rs',
+     'if target_position < 0 {', 'if target_position <= 0 {', 'Seek', 'dev'),
+    ('seek_wrong_reply', 'threads/src/wrappers.rs',
+     'Ok(self.position())', 'Ok(0)', 'Seek', 'release'),
+)
+CASES += SEEK_CASES
+
+
+# One pair per primary proof error: an offending value and the
+# corresponding outcome in that same failed goal. Absolute followed by
+# negative/nonnegative relative cases, when those branches are affected.
+_SET_START = 'let t ← StdioRuntime.xof_set_position r x'
+_SET_RELATIVE = 'let t ← StdioRuntime.xof_set_position r (clip (↑↑now + ↑d).toNat)'
+_REFUSAL = '"seek before start")), r)'
+SEEK_GOALS = {
+    'seek_signed_start': [('UScalar.hcast IScalarTy.I64 x', _SET_START)],
+    'seek_unsigned_offset': [('IScalar.hcast UScalarTy.U64 d', outcome) for outcome in (_REFUSAL, _SET_RELATIVE)],
+    'seek_wrong_delta': [('I128.wrapping_sub', outcome) for outcome in (_REFUSAL, _SET_RELATIVE)],
+    'seek_end_kind': [('io_error core.io.error.ErrorKind.Other', 'io_error core.io.error.ErrorKind.InvalidInput')],
+    'seek_before_mutates': [('wrappers.OutputReader.set_position r 0#u64', _REFUSAL)],
+    'seek_wrong_clamp': [('core.cmp.max core.cmp.OrdI128', outcome) for outcome in (_SET_START, _SET_RELATIVE)],
+    'seek_zero_refused': [('≤ 0#i128', outcome) for outcome in (_SET_START, _REFUSAL, _SET_RELATIVE)],
+    'seek_wrong_reply': [('core.result.Result.Ok 0#u64', 'let j ← StdioRuntime.xof_position t')] * 2,
+}
+
+
+def seek_evidence(name: str, errors: str) -> None:
+    # `require_rejection` first checks the module, exit status and mixed
+    # diagnostics. Additionally refuse a missing goal, an extra proof
+    # error or an operand printed only in an earlier hypothesis.
+    entries = re.split(r'(?m)^.+\.lean:\d+:\d+: error(?:\([^)]*\))?: ', errors)[1:]
+    goals = []
+    for detail in entries:
+        if detail.startswith('This simp argument is unused:'):
+            continue
+        assert detail.startswith('unsolved goals\n'), name
+        _, sep, goal = detail.partition('⊢')
+        assert sep and '⊢' not in goal, name
+        goals.append(' '.join(goal.split()))
+    expected = SEEK_GOALS[name]
+    assert len(goals) == len(expected), name
+    for goal, (operand, result) in zip(goals, expected):
+        left, eq, right = goal.rpartition(' = ')
+        assert eq and operand in left and result in right, (name, goal[:950])
+
+
 def reader_evidence(name: str, errors: str) -> None:
     # Require the affected branch, not just an earlier simplification failure.
     if name == 'update_reader_skips_precheck':
@@ -175,7 +237,10 @@ def reject(folder: Path, name: str, rel: str, old: str, new: str, expected_mod: 
     for d in ('raw', 'gen/Api', 'obj/Api'):
         (w / d).mkdir(parents=True, exist_ok=True)
     c_env = dict(env, CARGO_TARGET_DIR=str(folder / 'cargo-target'))
-    stdio_check.extract_and_stage(prof, stdio_check.TARGET, w, staged, c_env)
+    receipt = stdio_check.extract_and_stage(prof, stdio_check.TARGET, w, staged, c_env)
+    if name.startswith('seek_'):
+        assert receipt['inputs'][rel] != sha256((ROOT / rel).read_bytes()).hexdigest()
+        stdio_check.template_digests(w / 'raw')
 
     libs = [str(w / 'obj'), str(aeb / '.lake/build/lib/lean')]
     for pkg in sorted((aeb / '.lake/packages').iterdir()):
@@ -209,12 +274,16 @@ def reject(folder: Path, name: str, rel: str, old: str, new: str, expected_mod: 
         assert p.returncode == 0, f'{name}: prereq {src.name} failed (rc={p.returncode}):\n{p.stdout[-1200:]}'
 
     p = try_lean(STDIO_DIR / f'{expected_mod}.lean', w / 'obj' / f'{expected_mod}.olean', STDIO_DIR)
-    require_rejection(name, expected_mod, p.returncode, p.stdout)
+    (folder / 'rejection.log').write_text(p.stdout)
+    diagnostic = require_rejection(name, expected_mod, p.returncode, p.stdout)
     if name.startswith('update_reader_'):
         reader_evidence(name, p.stdout)
+    if name.startswith('seek_'):
+        seek_evidence(name, p.stdout)
     elapsed = round(time.monotonic() - t0, 2)
     print(f'[stdio-control] PASS {name} ({prof}) -> rejected in {expected_mod} ({elapsed}s)', flush=True)
-    return {'name': name, 'profile': prof, 'rejected_in': expected_mod, 'seconds': elapsed}
+    return {'name': name, 'profile': prof, 'rejected_in': expected_mod, 'seconds': elapsed,
+            'diagnostic': diagnostic, 'rc': p.returncode}
 
 
 def main():

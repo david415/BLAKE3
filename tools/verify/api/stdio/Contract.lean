@@ -160,10 +160,10 @@ def exampleRuntime : StdioRuntime where
     else fail .panic
   xof_position r := ok r.pos
   xof_set_position r p := ok { r with pos := p }
+  io_error _ _ := ⟨false,0⟩
 
-/-- **Theorem (`StdioVerify.runtime_consistent`):** `StdioContract` is constructively satisfiable. -/
-theorem runtime_consistent : ∃ rt : StdioRuntime, StdioContract rt := by
-  refine ⟨exampleRuntime, ⟨?_, ?_, ?_, ?_, fun _ => rfl, ?_, fun _ => rfl⟩⟩
+theorem example_contract : StdioContract exampleRuntime := by
+  refine ⟨?_, ?_, ?_, ?_, fun _ => rfl, ?_, fun _ => rfl⟩
   · intro m hint
     refine ⟨_, rfl, cvWords_fromWords _, u8ToWord_modeFlagsU8 m, rfl, ?_, rfl⟩
     intro cap h; cases h
@@ -186,6 +186,10 @@ theorem runtime_consistent : ∃ rt : StdioRuntime, StdioContract rt := by
               (by rw [List.length_map, List.length_range]; exact buf.property), ?_, rfl, ?_, Slice.from_val _ _⟩
     · change (if h : _ then _ else fail .panic) = _; rw [dite_eq_left hfit]
     · exact UScalar.ofNatCore_val_eq _
+
+/-- `StdioContract` is constructively satisfiable. -/
+theorem runtime_consistent : ∃ rt : StdioRuntime, StdioContract rt :=
+  ⟨exampleRuntime,example_contract⟩
 
 /-! ### Dual-profile (`dev` + `release`) wrapping arithmetic helpers -/
 

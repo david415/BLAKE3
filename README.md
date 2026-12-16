@@ -50,9 +50,11 @@ Its checks go further than most:
   specification. For AArch64 Darwin the proofs check that, on **0–64 bytes**,
   `TreeHasher::hash` and `compress_at` with counter zero return the same digest
   under [two explicit kernel contracts](tools/verify/api/README.md#short-messages-on-aarch64).
-  They also cover batch layout and show that `Hasher::update_reader` keeps
-  the bytes delivered before a read error in a
-  [finite stream model](tools/verify/api/README.md#owning-batches-stdio-adapters-and-streaming-reads).
+  They also cover batch layout and [streaming I/O](tools/verify/api/README.md#owning-batches-stdio-adapters-and-streaming-reads).
+  Under the core contracts, `Hasher::update_reader` keeps bytes delivered
+  before a read error, and any finite sequence of `OutputReader` seeks and
+  reads returns the requested XOF windows. A refused seek leaves the cursor
+  alone, and a seek past the end stops at EOF rather than wrapping.
   Run `python3 tools/verify/api/run.py`
   to extract and replay both `dev` and `release` proofs as CI does (Rust `nightly-2026-11-25`,
   Charon `0.1.341`, Aeneas `nightly-2026.12.12-b89ab1e`, Lean `4.36.0` with `leanchecker`).

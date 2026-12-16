@@ -32,6 +32,8 @@ class StdioRuntime where
     blake3_servil_core.OutputReader → Result U64
   xof_set_position :
     blake3_servil_core.OutputReader → U64 → Result blake3_servil_core.OutputReader
+  -- Assume allocation succeeds; no assumption about the error token.
+  io_error : core.io.error.ErrorKind → Str → core.io.error.Error
 
 /-- UTF-8 byte-slice conversion avoiding `by decide` string-literal proofs in `leanchecker`. -/
 def toStr (s : String) : Str :=
@@ -40,6 +42,15 @@ def toStr (s : String) : Str :=
 
 def Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from (x : U64) :=
   core.num.tryFromUScalar .Usize x
+
+/-- The concrete stdlib conversion at the seek boundary. Neither a
+    negative operand nor one past `u64::MAX` can convert successfully. -/
+def U64.Insts.CoreConvertTryFromI128TryFromIntError.try_from (x : I128) :
+    Result (core.result.Result U64 core.num.error.TryFromIntError) :=
+  if 0 ≤ x.val ∧ x.val < 2^64 then ok (.Ok (IScalar.hcast .U64 x)) else ok (.Err ())
+
+def alloc.io.error.Error.new [rt : StdioRuntime] (k : core.io.error.ErrorKind) (msg : Str) :=
+  ok (rt.io_error k msg)
 
 def core.io.error.Error.kind (e : core.io.error.Error) : Result core.io.error.ErrorKind :=
   ok (if e.is_interrupted then .Interrupted else .Other)

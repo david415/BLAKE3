@@ -370,21 +370,36 @@ class ApiRunnerTests(unittest.TestCase):
                 with self.subTest(name=name, partial=partial), self.assertRaises(AssertionError):
                     reader_evidence(name, "stop : update = fail e\n" + partial)
 
-    def test_stdio_profile_delta_catches_missing_release_checks(self):
+    def test_stdio_profile_delta_catches_missing_checks_and_changed_operands(self):
         from stdio_check import check_profile_delta
+        common = 'massert a\nmassert b\n'
+        checked = common + ('i1 - filled\ni3 - filled\nfilled + n\nstart + filled\n'
+                            'i3 * 4#usize\ncore.num.U64.MAX - i\ni1 + i2\n')
+        wrapping = common + ('lift (Std.Usize.wrapping_sub i1 filled)\n'
+                             'lift (Std.Usize.wrapping_sub i3 filled)\n'
+                             'lift (Std.Usize.wrapping_add filled n)\n'
+                             'lift (Std.Usize.wrapping_add start filled)\n'
+                             'lift (Std.Usize.wrapping_mul i3 4#usize)\n'
+                             'ok (Std.U64.wrapping_sub core.num.U64.MAX i)\n'
+                             'lift (Std.I128.wrapping_add i1 i2)\n')
         with tempfile.TemporaryDirectory() as td:
-            dev, rel = Path(td) / "dev", Path(td) / "release"
-            for d in (dev, rel):
-                folder = d / "gen/Api"
+            dev, rel = Path(td) / 'dev', Path(td) / 'release'
+            for d, body in ((dev, checked), (rel, wrapping)):
+                folder = d / 'gen/Api'
                 folder.mkdir(parents=True)
-                (folder / "Types.lean").write_text("same")
-                (folder / "Funs.lean").write_text("massert a\nmassert b\n" + ("wrapping_add " * 6 if d == rel else ""))
-            check_profile_delta(dev, rel)
-            for stage, assertions, wrapping in ((rel, 1, 6), (rel, 2, 5), (rel, 2, 7), (dev, 1, 0), (dev, 2, 1)):
-                file = stage / "gen/Api/Funs.lean"
+                (folder / 'Types.lean').write_text('same')
+                (folder / 'Funs.lean').write_text(body)
+            self.assertEqual(check_profile_delta(dev, rel)['release_wrapping_ops'], 7)
+            for stage, old, new in ((rel, 'massert a', ''), (dev, 'massert a', ''),
+                                    (rel, 'wrapping_add', 'wrapping_sub'), (dev, 'i2', 'i1'),
+                                    (rel, 'I128', 'U128'), (rel, 'i1 i2', 'i2 i1'),
+                                    (rel, 'massert a', 'massert b'), (rel, '4#usize', '3#usize'),
+                                    (dev, 'i1 + i2', 'wrapping_add i1 i2'), (rel, 'wrapping_add', 'add'),
+                                    (rel, 'i1 i2', 'i1 i2 wrapping_add')):
+                file = stage / 'gen/Api/Funs.lean'
                 original = file.read_text()
-                file.write_text("massert a\n" * assertions + "wrapping_add " * wrapping)
-                with self.assertRaises(AssertionError):
+                file.write_text(original.replace(old, new, 1))
+                with self.subTest(old=old, new=new), self.assertRaises(AssertionError):
                     check_profile_delta(dev, rel)
                 file.write_text(original)
 

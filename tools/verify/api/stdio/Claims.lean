@@ -1,6 +1,6 @@
-import WrappersAndIo
+import SeekRead
 
-/-! Top-level claims manifest for `tools/verify/api/stdio/` (25 public statements
+/-! Top-level claims manifest for `tools/verify/api/stdio/` (41 public statements
     across unmodified `blake3-servil` `threads/src/{block,io,wrappers}.rs`, zero
     `src/` or `threads/src/` edits). -/
 open StdioVerify
@@ -30,3 +30,19 @@ open StdioVerify
 #print axioms StdioVerify.io_copy_wide_c2sp_compose
 #print axioms StdioVerify.hasher_update_reader_precheck
 #print axioms StdioVerify.hasher_update_reader_c2sp
+#print axioms StdioVerify.Seek.relative
+#print axioms StdioVerify.Seek.from_end
+#print axioms StdioVerify.Seek.absolute
+#print axioms StdioVerify.Seek.current
+#print axioms StdioVerify.Seek.before_start
+#print axioms StdioVerify.Seek.consistent
+#print axioms StdioVerify.Seek.cursor
+#print axioms StdioVerify.Seek.clamped
+#print axioms StdioVerify.Seek.inverse
+#print axioms StdioVerify.Seek.stream_length
+#print axioms StdioVerify.Seek.stream_prefix
+#print axioms StdioVerify.Seek.window
+#print axioms StdioVerify.Seek.one
+#print axioms StdioVerify.Seek.at_eof
+#print axioms StdioVerify.Seek.history
+#print axioms StdioVerify.Seek.finalized

@@ -220,8 +220,9 @@ The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `
 
 ## Owning batches, `std::io` adapters and streaming reads
 
-[stdio_check.py](stdio_check.py) checks **25 statements** covering a reader model and **20 definitions** in
-`threads/src/{block,io,wrappers}.rs` for `aarch64-apple-darwin` (1 MiB heap cap).
+[stdio_check.py](stdio_check.py) checks **41 statements** and requires **36 definitions**
+from the wrappers, model and C2SP. It extracts `threads/src/{block,io,wrappers}.rs`
+for `aarch64-apple-darwin` (1 MiB heap cap).
 
 * [OwnedAndPacked.lean](stdio/OwnedAndPacked.lean) checks `OwnedBatch` slot rounding,
   multiplication overflow, zero initialization and the guard on `blocks_mut`.
@@ -233,6 +234,24 @@ The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `
   `fill` retries on `Interrupted`, and rejection of an oversized first read. For a finite
   [ReadModel](stdio/Contract.lean) trace, `stream_heap` and `copy_wide` feed the bytes
   to the hasher in order **before** propagating a read error.
+* [Seek.lean](stdio/Seek.lean) checks all `std::io::Seek` requests. `Start`
+  accepts the full `u64` range. `Current` adds the signed `i64` offset in
+  mathematical integers, refusing a negative target and saturating a target
+  above `u64::MAX` **at** `u64::MAX`. It checks the casts, checked and
+  wrapping `i128` addition, clamp and conversion. `End` is always refused.
+  Both refusals pass `InvalidInput` and the corresponding message to the
+  error constructor and preserve the reader. The routing proofs for all
+  three cases need no success assumption about core cursor calls. They
+  check that the success reply reads the **updated** position.
+* [Seek.finalized](stdio/SeekRead.lean) composes `Hasher::finalize_xof` with
+  **any finite sequence** of these seeks and reads. Each read gets the
+  contiguous C2SP slice at that cursor, clipped at EOF, and leaves the rest
+  of the supplied buffer unchanged. The history includes reads after a
+  refused seek. At `u64::MAX` a read returns zero; a backward seek can still
+  read earlier bytes. `Seek.stream_prefix` derives agreement between output
+  lengths directly from `Blake3.output`, not a second window oracle. The
+  finite caller is a composition of the extracted methods, not a proof of
+  all possible `std::io` clients.
 * The public `Hasher::update_reader` proof covers both success and an I/O error.
   In either case, finalizing the resulting state gives the C2SP digest of the prior
   input followed by the bytes delivered. The wrapper returns the modeled error
@@ -256,10 +275,23 @@ The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `
   unpoisoned states within the cumulative `2^64 - 1` byte limit. The optional heap
   capacity is positive when present; it is **not** the user's raw length hint. This
   suite does not prove the core implements the contract, cover infinite readers or
-  allocation failures, or extract `OutputReader::seek`.
-* [stdio_controls.py](stdio_controls.py) plants fifteen faults, including truncating the
-  line count, omitting the write, skipping the initial empty update in release,
-  swallowing a read error and rolling back bytes already delivered.
+  allocation failures. The seek/read history additionally assumes `Seek.Sets`:
+  the core setter changes the cursor but not the output stream. It does not
+  strengthen the contract of the older read and update proofs.
+* **Seek extraction boundary.** The pinned Aeneas cannot translate the
+  `dyn Error` type in the `Into<Box<dyn Error + Send + Sync>>` dictionary
+  for `io::Error::new`. Both arguments here are concrete (kind, `&str`).
+  [seek_error.py](seek_error.py) checks those two uses in `seek`, drops only
+  the type witness, unused opaque foreign conversion and associated metadata,
+  and checks structural recovery of the original LLBC. It retains `charon.llbc`
+  and `api.llbc`, and checks the Rust source bytes and profile. The opaque
+  constructor returns a supplied error token; no proof of its allocation,
+  internal representation or display. The adapter, `TryFrom<i128>` model,
+  JSON reader and compiler chain are trusted, not proved by Lean.
+* [stdio_controls.py](stdio_controls.py) plants 23 faults, including truncating
+  the line count, omitting the write, skipping the initial empty update in
+  release, swallowing a read error, rolling back bytes already delivered,
+  changing signedness, moving on refusal and breaking the seek limit.
 
 ## Run on a fresh checkout
 
