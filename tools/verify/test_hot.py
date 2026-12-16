@@ -120,13 +120,19 @@ class HotPaths(unittest.TestCase):
                      'throughput::_::hash_long', 'tree::_::chunk_root', 'platform::_::platform'):
             self.assertNotIn(name, block.CUTS)
         self.assertEqual(set(block.PENDING), {'tree::_::' + name for name in ('chunks', 'parents', 'children', 'subtree')})
-        self.assertEqual(set(block.HOT), {'neon_hybrid::hash_chunk_with', 'neon_hybrid::hash_two_chunks_unrolled',
-                                          'platform::_::take'})
+        self.assertEqual(set(block.HOT), {'neon_hybrid::hash_chunk_with', 'neon_hybrid::hash_two_chunks_unrolled'})
+        self.assertNotIn('platform::_::take', block.CUTS)
+        for op in ('load', 'store', 'new'):
+            self.assertIn('core.sync.atomic.AtomicBoolAlign1U8.' + op, check.MODELS)
+        self.assertEqual(check.CLAIMS['Serial.local_turn'], [])
+        for entry in ('Serial.short', 'Serial.plain_short', 'Serial.keyed_short', 'Serial.derive_short'):
+            self.assertEqual(check.CLAIMS[entry], ['Ready', 'ChunkKernel.Calls false'])
         self.assertEqual(block.CUTS['platform::_::drop'], block.DROP)
         claims = (API / 'Claims.lean').read_text().splitlines()
-        for mod in ('FlowCheck', 'Hot', 'Entry'):
+        for mod in ('FlowCheck', 'Hot', 'Entry', 'Short'):
             self.assertIn('import ' + mod, claims)
-        for mod in ('Flow', 'FlowCheck', 'Hot', 'Chaining', 'ChunkInput', 'ChunkKernel', 'Backend', 'HashRoute', 'HashAll'):
+            self.assertIn(mod, check.MODULES)
+        for mod in ('Flow', 'Chaining', 'ChunkInput', 'ChunkKernel', 'Backend', 'HashRoute', 'HashAll'):
             self.assertIn(mod, check.MODULES)
         self.assertEqual([s.removeprefix('#print axioms ') for s in claims if s.startswith('#print')], list(check.CLAIMS))
         for suffix in ('', 'Chunk', 'Unrolled'):
@@ -176,7 +182,7 @@ class HotPaths(unittest.TestCase):
         self.assertNotIn('ConstRawPtr', generated)
         self.assertNotIn(block.DROP, generated)
         self.assertEqual(generated.count('PrefixPtr'), 2)
-        self.assertEqual(generated.count('example (r : RootCalls)'), 3)
+        self.assertEqual(generated.count('example (r : RootCalls)'), 2)
         self.assertEqual(generated.count('example (r : Pending)'), 4)
         self.assertIn('@actual_api.neon_hybrid.hash_chunk_with r UNROLLED', generated)
         with self.assertRaises(AssertionError):
@@ -229,8 +235,8 @@ class HotPaths(unittest.TestCase):
             'route-pair': ('Slice.len x < 2048#usize', parent, serial),
             'route-order': ('4#u8 ||| 8#u8) r l', '4#u8 ||| 8#u8) l r'),
             'route-threshold': ('Slice.len x > 16384#usize', '16384 ≤ (↑x).length'),
-            'route-platform': ('platform.Platform.detect RootCalls.acquire p',
-                               'RootCalls.acquire (if s.on_this_core = true then platform.Platform.NEON else p)'),
+            'route-platform': ('platform.Platform.detect platform.Sme2Turn.take p',
+                               'platform.Sme2Turn.take (if s.on_this_core = true then platform.Platform.NEON else p)'),
         }
         cases = [case for case in controls.CASES if case[-1] in ('Hot', 'ChunkInput', 'HashRoute')
                  or case[0] == 'chunk-adapter']
@@ -253,6 +259,24 @@ class HotPaths(unittest.TestCase):
                     run.return_value = (line, f'{line}\n{bad}{suffix}')
                     with self.assertRaises(AssertionError):
                         controls.reject('unused', name, file, old, new, profile, module)
+
+    def test_small_turn_needs_an_atomic_call_in_the_goal(self):
+        case, = [c for c in controls.CASES if c[0] == 'arm-entry-turn']
+        error = 'Route.lean:81:53: error: unsolved goals'
+        load = 'let b2 ← core.sync.atomic.AtomicBoolAlign1U8.load b1 core.sync.atomic.Ordering.Relaxed'
+        result = 'ok { platform := p, held := false }'
+        # Lean prints nested equations in the guard and the held field.
+        goal = (f'{error}\n⊢ (do\n  {load}\n  if ¬b2 = true then '
+                f'ok {{ platform := platform.Platform.SME2, held := decide ¬b2 = true }}\n'
+                f'  else {result}) =\n  {result}\n')
+        with patch.object(controls, 'check_mutation') as run, patch('builtins.print'):
+            run.return_value = error, goal
+            controls.reject(None, *case)
+            for bad in (goal.replace('load', 'store'), goal.replace('false', 'true'),
+                        goal.replace(load, '') + '\nHint: ' + load, goal.replace('Relaxed', 'SeqCst')):
+                run.return_value = error, bad
+                with self.assertRaises(AssertionError):
+                    controls.reject(None, *case)
 
     def test_refuse_a_different_control_flow_shape(self):
         faults = ('loop', 'fallback', 'swapped', 'not-final', 'ambiguous', 'renamed')

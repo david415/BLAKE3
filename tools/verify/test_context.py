@@ -144,7 +144,7 @@ class ContextTests(unittest.TestCase):
         seen = set()
         for arm, suite in ((True, controls), (False, x86_controls)):
             cases = entry_faults.cases(arm)
-            self.assertEqual(len(cases), 7)
+            self.assertEqual(len(cases), 8 if arm else 7)
             for case in cases:
                 name, file, old, new, profile, target = case
                 self.assertEqual(suite.CASES.count(case), 1, name)
@@ -214,21 +214,22 @@ class ContextTests(unittest.TestCase):
             other = b'def unaffected\n' + '  let a ← domain.Domain.impl.key s.domain\n'.encode()
             other += '  let b ← platform.Sme2Turn.impl.platform turn\n'.encode()
             before = b'namespace actual_api\nplatform.Platform.compress_in_place platform '
-            if not arm:
-                before += b'\n\ndef platform.Sme2Turn.take\n  (platform : platform.Platform) (sme2_sized : Bool) :\n  Result platform.Sme2Turn'
+            before += b'\n\ndef platform.Sme2Turn.take\n  (platform : platform.Platform) (sme2_sized : Bool) :\n  Result platform.Sme2Turn'
+            if arm:
+                before += ' := do\n  let b ← platform.SME2_BUSY'.encode()
             raw = b'\n\n'.join([before, platform, keys, other])
             bound = block.services(raw, arm)
             self.assertEqual(bound.count(b'variable [host : Runtime]'), 1)
-            self.assertEqual(bound.count(b'actual_api.platform.'), 4)
-            if not arm:
-                self.assertIn(b'Result actual_api.platform.Sme2Turn', bound)
-                with self.assertRaises(AssertionError):
-                    block.services(raw.replace(b'sme2_sized : Bool', b'other : Bool'), False)
+            self.assertEqual(bound.count(b'actual_api.platform.'), 6 if arm else 4)
+            self.assertIn(b'Result actual_api.platform.Sme2Turn', bound)
+            self.assertEqual(bound.count(b'actual_api.platform.SME2_BUSY'), int(arm))
             self.assertEqual(bound.count(b'actual_api.domain.'), 2)
             self.assertTrue(bound.endswith(other))
             self.assertIn(b'platform (n >= start)', bound)
             self.assertIn(b'[hot : RootCalls]', bound)
             for fault in (bound, raw + b'\n\n' + keys, raw.replace(platform, b''),
+                          raw.replace(b'def platform.Sme2Turn.take', b'def unrelated'),
+                          raw.replace(b'sme2_sized : Bool', b'other : Bool'),
                           raw.replace(b'impl.flags', b'flags'), raw.replace(b'compress_in_place', b'compress')):
                 with self.assertRaises(AssertionError):
                     block.services(fault, arm)

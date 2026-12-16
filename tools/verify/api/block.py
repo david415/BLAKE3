@@ -15,8 +15,7 @@ CUTS.update(PENDING)
 GROUPS = 'ffi_packed.hash_packed_tweak_groups'
 CUTS['ffi_packed::hash_packed_tweak_groups'] = GROUPS
 HOT = {'neon_hybrid::hash_chunk_with': 'neon_hybrid.hash_chunk_with',
-       'neon_hybrid::hash_two_chunks_unrolled': 'neon_hybrid.hash_two_chunks_unrolled',
-       'platform::_::take': 'platform.Sme2Turn.take'}
+       'neon_hybrid::hash_two_chunks_unrolled': 'neon_hybrid.hash_two_chunks_unrolled'}
 CUTS.update(HOT)
 # The backend does not translate implicit cleanup calls. Keep the opaque
 # signature in the inventory but never provide an executable replacement.
@@ -25,7 +24,9 @@ CUTS['platform::_::drop'] = DROP
 CHUNKS = 'core.slice.iter.ChunksExactMut'
 SLOT = 'core.mem.maybe_uninit.MaybeUninit'
 ENTRY_MODELS = {SLOT + '.write', SLOT + '.uninit', 'core.str.Str.as_bytes'}
-MODELS = ENTRY_MODELS | {'core.ops.range.Range.contains',
+ATOMIC = 'core.sync.atomic.AtomicBoolAlign1U8.'
+OBSERVATIONS = {ATOMIC + 'load', ATOMIC + 'store'}
+MODELS = ENTRY_MODELS | OBSERVATIONS | {ATOMIC + 'new', 'core.ops.range.Range.contains',
           'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut', 'core.slice.Slice.as_ptr',
           'core.slice.SliceArray.as_flattened', 'core.num.U64.trailing_zeros',
           CHUNKS+'.Insts.CoreIterTraitsIteratorIteratorMutASlice.next',
@@ -178,11 +179,16 @@ def source_files(crate, original, arm):
     return sorted(seen)
 
 
-def storage(raw, tr):
-    names = [d['lean_name'] for d in tr['types'] if d['lean_file'] == 'TypesExternal_Template.lean']
-    assert names == [SLOT, CHUNKS]
+def storage(raw, tr, *, arm=False):
+    names = [SLOT, CHUNKS]
+    if arm:
+        names += ['core.sync.atomic.private.Align1', 'core.sync.atomic.Atomic']
+    assert names == [d['lean_name'] for d in tr['types'] if d['lean_file'] == 'TypesExternal_Template.lean']
+    expected = [n + ' (T : Type _) : Type' for n in names]
+    if arm:
+        expected[-1] = names[-1] + ' (T : Type _) (Clause0_Storage : Type _) : Type'
     template = (raw/'TypesExternal_Template.lean').read_text()
-    assert re.findall(r'^axiom (.*)$', template, re.M) == [n + ' (T : Type _) : Type' for n in names]
+    assert re.findall(r'^axiom (.*)$', template, re.M) == expected
 
 
 def services(funs, arm):
@@ -206,12 +212,14 @@ def services(funs, arm):
         assert body.count(start + prefix) == count
         body = body.replace(start + prefix, start + b'actual_api.' + prefix)
         bound = before + header + body + sep + after
-    if not arm:
-        # Unlike Arm, x86 emits the no-op `take` itself. Its argument
-        # shadows the namespace in the return type, not in a call.
-        result = b'(platform : platform.Platform) (sme2_sized : Bool) :\n  Result platform.Sme2Turn'
-        assert bound.count(result) == 1
-        bound = bound.replace(result, result.replace(b'Result platform.', b'Result actual_api.platform.'))
+    # The parameter of take shadows platform in the result and, on Arm,
+    # in the constructor patterns and the reference to the busy flag.
+    header = b'def platform.Sme2Turn.take\n  (platform : platform.Platform) (sme2_sized : Bool) :\n  Result '
+    assert bound.count(header) == 1
+    before, _, rest = bound.partition(header)
+    body, sep, after = rest.partition(b'\n\n')
+    assert body.startswith(b'platform.Sme2Turn') and body.count(b'platform.SME2_BUSY') == int(arm)
+    bound = before + header + body.replace(b'platform.', b'actual_api.platform.') + sep + after
     assert bound.replace(host, b'').replace(b'actual_api.', b'') == funs
     return bound
 
@@ -226,7 +234,7 @@ def bind(raw, gen, tr, crate, diagnostics, models):
     assert {d['lean_name'] for d in tr['functions'] if d['is_opaque']} == models | set(CUTS.values())
     assert {p.name for p in raw.glob('*.lean')} == {
         'Funs.lean','Types.lean','FunsExternal_Template.lean','TypesExternal_Template.lean'}
-    storage(raw, tr)
+    storage(raw, tr, arm=True)
     funs = (raw/'Funs.lean').read_bytes()
     warnings = iterator_models(diagnostics, funs)
     assert funs.count(b'Iterator.zip.trait_default') == 3
@@ -256,8 +264,8 @@ def signatures(template, funs, models, cuts=CUTS, pending=PENDING, hot=HOT):
         pointer = name in ('core.slice.Slice.as_ptr', 'neon_hybrid.hash_chunk_with')
         assert sig.count('ConstRawPtr') == int(pointer) and 'PrefixPtr' not in sig
         sig = sig.replace('ConstRawPtr', 'PrefixPtr')
-        ext = name in cuts.values()
-        slot = ('RootCalls' if name in hot.values() else 'TweakGroups' if name == GROUPS
+        ext = name in cuts.values() or name in OBSERVATIONS
+        slot = ('RootCalls' if name in hot.values() or name in OBSERVATIONS else 'TweakGroups' if name == GROUPS
                 else 'Pending' if name in pending.values() else 'Runtime')
         args = (' r' if ext else '') + ''.join(' '+v for v in re.findall(r'[({](\w+)\s*:\s+', sig))
         examples.append('example' + (f' (r : {slot})' if ext else '') + sig.rstrip() +

@@ -55,7 +55,7 @@ theorem children (s : TreeHasher) (x : Input) (over : 1024 < x.val.length) (le :
     the platform from the acquired turn. This is not a concurrency law. -/
 theorem serial (s : TreeHasher) (x : Input) (over : 2048 < x.val.length)
     (p : platform.Platform) (detected : host.detect = ok p) :
-    s.hash x = Std.bind (hot.acquire (if s.on_this_core then .NEON else p)
+    s.hash x = Std.bind (platform.Sme2Turn.take (if s.on_this_core then .NEON else p)
       (decide (16384 ≤ x.val.length))) fun turn =>
         hash_serial_on x s.domain.key s.domain.flags turn.platform := by
   have many : ¬ x.len ≤ CHUNK_LEN := by
@@ -66,6 +66,6 @@ theorem serial (s : TreeHasher) (x : Input) (over : 2048 < x.val.length)
   rw [Hot.route,ite_eq_right (by omega)]
   simp only [TreeHasher.hash_long,many,↓reduceIte,Std.lift,twice,bind_ok,more,
     TreeHasher.turn,start,threshold,TreeHasher.turn_if,selected s p detected,
-    platform.Sme2Turn.take,domain.Domain.impl.key,domain.Domain.impl.flags,platform.Sme2Turn.impl.platform]
+    domain.Domain.impl.key,domain.Domain.impl.flags,platform.Sme2Turn.impl.platform]
 
 end HashRoute

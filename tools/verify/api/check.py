@@ -38,7 +38,7 @@ MODULES = ('Api/TypesExternal Api/Types Api/Block Api/Scratch Api/FunsExternal A
            'Checked Dispatch Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
            'Walk/Hash Walk/Model Window Bytes Chaining Key Initial Kernel Encode Packed Public BlockClaims Tweak '
            'Root/Place Root/Last Root/Parent Root/Join Hot ChunkInput ChunkKernel Backend HashRoute HashAll '
-           'Route Entry Flow FlowCheck Claims').split()
+           'Route Entry Short Flow FlowCheck Claims').split()
 # External correctness hypotheses, not ordinary domain conditions on inputs.
 CLAIMS = {'Split.left_len': [], 'Split.walk': [], 'Split.refused': []}
 NATIVE = ('not run here: prove_hybrid.py c1 c1u for scalar kernels, prove_packed_aarch64.py for selected '
@@ -74,6 +74,9 @@ CLAIMS.update({'HashAll.one': ['Ready',UNROLLED], 'HashAll.one_plain': ['Ready',
                'HashAll.hash': ['HashAll.Inputs'], 'HashAll.configured': ['HashAll.Inputs','DomainOf'],
                'HashAll.plain': ['HashAll.Inputs'], 'HashAll.keyed': ['HashAll.Inputs'],
                'HashAll.prepared': ['HashAll.Inputs'], 'HashAll.derive': ['HashAll.Inputs','context_key']})
+CLAIMS['Serial.local_turn'] = []
+for name in ('short', 'plain_short', 'keyed_short', 'derive_short'):
+    CLAIMS['Serial.'+name] = ['Ready', ORDINARY]
 CLAIMS.update(block.entry_claims(arm=True))
 REQUIRED = ['Blake3.'+n for n in ('BLAKE3_COMPRESS', 'blake3', 'keyed_hash', 'hash', 'derive_key', 'leftCount', 'tree.go')]
 REQUIRED += block.ENTRY_DEFS

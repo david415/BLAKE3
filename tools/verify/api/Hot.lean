@@ -17,20 +17,22 @@ def C1out (r : RootCalls) : Prop :=
         ok (Walk.pack (words (compressed cv b t n.val (f ||| start ||| last).val)))
 
 /-- The count-one contract and in-place contract hold together, even
-    when all multi-block requests, pair and turn services fail. -/
+    when all multi-block requests, pair and atomic services fail. -/
 theorem realized (p : platform.Platform) :
     ∃ (r : RootCalls) (h : Runtime), C1out r ∧ C1 h ∧ h.detect = ok p ∧
-      (∀ x k t f, r.pair x k t f = fail .panic) ∧ (∀ q busy, r.acquire q busy = fail .panic) ∧
+      (∀ x k t f, r.pair x k t f = fail .panic) ∧ (∀ q o, r.load q o = fail .panic) ∧
+      (∀ q v o, r.store q v o = fail .panic) ∧
       ∀ u ptr blocks b n cv t f start last out, blocks ≠ 1#usize →
         r.chunk u ptr blocks b n cv t f start last out = fail .panic := by
   let calls : RootCalls := {
     pair _ _ _ _ := fail .panic
-    acquire _ _ := fail .panic
+    load _ _ := fail .panic
+    store _ _ _ := fail .panic
     chunk u _ blocks b n cv t f start last _ :=
       if u ∧ blocks = 1#usize ∧ n.val ≤ 64 then
         ok (Walk.pack (words (compressed cv b t n.val (f ||| start ||| last).val)))
       else fail .panic }
-  refine ⟨calls,exampleHost p,?_,(consistent p).1,rfl,fun _ _ _ _ => rfl,fun _ _ => rfl,?_⟩
+  refine ⟨calls,exampleHost p,?_,(consistent p).1,rfl,fun _ _ _ _ => rfl,fun _ _ => rfl,fun _ _ _ => rfl,?_⟩
   · intro ptr b n cv t f start last out hn
     simp +instances only [calls,hn,and_self,↓reduceIte]
   · intro u ptr blocks b n cv t f start last out many

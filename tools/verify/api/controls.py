@@ -144,8 +144,8 @@ def handoff_failure(name, profile, proof_error, errors):
         'route-pair': ('dev', 'Slice.len x < 2048#usize', parent, serial),
         'route-order': ('dev', '4#u8 ||| 8#u8) r l', '4#u8 ||| 8#u8) l r'),
         'route-threshold': ('release', 'Slice.len x > 16384#usize', '16384 ≤ (↑x).length'),
-        'route-platform': ('dev', 'platform.Platform.detect RootCalls.acquire p',
-                           'RootCalls.acquire (if s.on_this_core = true then platform.Platform.NEON else p)'),
+        'route-platform': ('dev', 'platform.Platform.detect platform.Sme2Turn.take p',
+                           'platform.Sme2Turn.take (if s.on_this_core = true then platform.Platform.NEON else p)'),
     }[name]
     assert profile == expected, (name, profile)
     goals = equalities(name, proof_error, errors)

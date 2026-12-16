@@ -15,9 +15,9 @@ def Pairs (r : RootCalls) : Prop :=
     r.pair x cv 0#u64 f = ok (pairBytes (chunk d x 0 0).cv (chunk d x 0 1).cv)
 
 /-- Only success, not a particular platform, scheduling or cleanup law. -/
-def Available (r : RootCalls) : Prop := ∀ p busy, ∃ turn, r.acquire p busy = ok turn
+def Available (r : RootCalls) : Prop := ∀ p large, ∃ turn, @platform.Sme2Turn.take r p large = ok turn
 
-private theorem shortOutput (d : Walk.Domain) (x : Input) (short : x.val.length ≤ 1024) :
+theorem shortOutput (d : Walk.Domain) (x : Input) (short : x.val.length ≤ 1024) :
     (digest (chunk d x 0 0)).val.map byte = (Blake3.blake3 d.key d.mode (bytes x.val) 32).data.toList := by
   have n : count x = 1 := by unfold count; omega
   rw [digest_spec,at_root,n,leaf d x 0 (count_pos x)]
@@ -120,11 +120,17 @@ theorem realized (p : platform.Platform) :
     pair x cv t f :=
       let d : Walk.Domain := ⟨words cv,f.val.toUInt32⟩
       ok (pairBytes (chunk d x t.val 0).cv (chunk d x t.val 1).cv)
-    acquire q _ := ok ⟨q,false⟩ }
+    load _ _ := ok false
+    store _ _ _ := ok () }
   have scalar (u : Bool) : ChunkKernel.Calls r u := by unfold ChunkKernel.Calls; intros; rfl
   have pairs : Pairs r := by unfold Pairs; intros; rfl
+  have turns : Available r := by
+    intro q large
+    cases large <;> cases q <;> simp +instances [platform.Sme2Turn.take,platform.SME2_BUSY,
+      core.sync.atomic.AtomicBoolAlign1U8.new,core.sync.atomic.AtomicBoolAlign1U8.load,
+      core.sync.atomic.AtomicBoolAlign1U8.store,r,trace.ran]
   exact ⟨h,Backend.exampleRows,r,detected,⟨⟨p,detected⟩,scalar true,pairs,c1u,
-    fun q _ => ⟨⟨q,false⟩,rfl⟩,c1,Backend.witness h r⟩,scalar false⟩
+    turns,c1,Backend.witness h r⟩,scalar false⟩
 
 variable [host : Runtime] [pending : Pending] [hot : RootCalls]
 

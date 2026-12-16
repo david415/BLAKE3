@@ -51,15 +51,18 @@ def core.slice.Slice.as_ptr {T : Type u} (s : Slice T) : Result (PrefixPtr T) :=
 
 /-- Both chunk shims hand off at `hash_chunk_with`, keeping all ten
     arguments and the compile-time kernel choice. Two-chunk child CVs
-    and shared turn acquisition are separate lower services. -/
+    and the two atomic operations are separate lower services. -/
 class RootCalls where
   chunk : Bool → PrefixPtr U8 → Usize → Block → U8 → CV → U64 → U8 → U8 → U8 → Key → Result Key
   pair : Slice U8 → CV → U64 → U8 → Result (Std.Array Key 2#usize)
-  acquire : platform.Platform → Bool → Result platform.Sme2Turn
+  load : platform.Busy → core.sync.atomic.Ordering → Result Bool
+  store : platform.Busy → Bool → core.sync.atomic.Ordering → Result Unit
 
 abbrev neon_hybrid.hash_chunk_with [hot : RootCalls] := hot.chunk
 abbrev neon_hybrid.hash_two_chunks_unrolled [hot : RootCalls] := hot.pair
-abbrev platform.Sme2Turn.take [hot : RootCalls] := hot.acquire
+def core.sync.atomic.AtomicBoolAlign1U8.new (x : Bool) : Result platform.Busy := ok ⟨x⟩
+abbrev core.sync.atomic.AtomicBoolAlign1U8.load [hot : RootCalls] := hot.load
+abbrev core.sync.atomic.AtomicBoolAlign1U8.store [hot : RootCalls] := hot.store
 
 /-- The pinned prelude's `FnMut` has no writeback for a mutable argument.
     Here each of the three callbacks takes one mutable output slice. Aeneas

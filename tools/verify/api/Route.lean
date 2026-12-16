@@ -49,14 +49,14 @@ variable [host : Runtime] [pending : Pending] [hot : RootCalls]
 /-- Check the 16 KiB request bit, both ends of the prefetch interval,
     the cold flag, service failure and use of the *returned* turn. -/
 theorem route (p : platform.Platform) (x : Input) (key : CV) (f : U8) (cold : Bool) :
-    hash_serial_from p x key f cold = Std.bind (hot.acquire p (decide (16384 ≤ x.val.length))) fun token => (do
+    hash_serial_from p x key f cold = Std.bind (platform.Sme2Turn.take p (decide (16384 ≤ x.val.length))) fun token => (do
       if cold then
         if 1025 ≤ x.val.length ∧ x.val.length < 65536 then host.prefetch x.len token.platform false else ok ()
       else ok ()
       hash_serial_on x key f token.platform) := by
   have threshold : x.len ≥ 16384#usize ↔ 16384 ≤ x.val.length := by
     rw [ge_iff_le,UScalar.le_equiv,lit]; rfl
-  simp only [hash_serial_from,HashRoute.start,bind_ok,platform.Sme2Turn.take,threshold,
+  simp only [hash_serial_from,HashRoute.start,bind_ok,threshold,
     bounds,Std.lift,test,decide_eq_true_eq,platform.Sme2Turn.impl.platform,prefetch_cold,
     show x.len.val = x.val.length by simp]
 
@@ -74,5 +74,27 @@ theorem from_platform (law : Lower host pending hot) (p : platform.Platform) (x 
     · simp [coldCall,inRange,hint coldCall x.len turn.platform inRange,run]
     · simp [coldCall,inRange,run]
   · simp [coldCall,run]
+
+omit host pending in
+/-- No reply from either atomic service needed for a small request. -/
+theorem local_turn (p : platform.Platform) :
+    platform.Sme2Turn.take p false = ok ⟨p,false⟩ := by
+  simp only [platform.Sme2Turn.take, Bool.false_eq_true, ↓reduceIte]
+
+/-- Neither a turn, prefetch, parent nor batch law for either entrance. -/
+theorem short (ready : Ready host) (native : ChunkKernel.Calls hot false)
+    (x : Input) (key : CV) (f : U8) (small : x.val.length ≤ 1024) :
+    ∃ v, hash_serial_cold x key f = ok v ∧ hash_serial x key f = ok v ∧ v.val.map byte =
+      (Blake3.blake3 (words key) f.val.toUInt32 (bytes x.val) 32).data.toList := by
+  obtain ⟨p,hp⟩ := ready
+  have fit : x.len ≤ CHUNK_LEN := by simp [UScalar.le_equiv,CHUNK_LEN,small]
+  have tiny : ¬16384 ≤ x.val.length := by omega
+  have no : ¬1025 ≤ x.val.length := by omega
+  let k : Backend.K := ⟨key,f,p⟩
+  have run := Backend.chunk native k x small
+  refine ⟨_,?_,?_,HashAll.shortOutput (Backend.domain k) x small⟩
+  all_goals simp only [hash_serial_cold,hash_serial,platform.Platform.detect,hp,bind_ok,
+    route,tiny,decide_false,local_turn,no,false_and,↓reduceIte,Bool.false_eq_true,
+    hash_serial_on,tree.hash,fit,run,k]
 
 end Serial

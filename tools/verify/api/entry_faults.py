@@ -18,6 +18,8 @@ SHARED = (
      'crate::hash_serial_cold(input, IV, 1)', 'dev', 'Entry'),
 )
 ARM = (
+    ('turn', 'platform.rs', 'if sme2_sized && matches!(platform,',
+     'if !sme2_sized && matches!(platform,', 'dev', 'Route'),
     ('prefetch', 'lib.rs', 'prefetch_cold(input.len(), turn.platform(), false);',
      'prefetch_cold(input.len(), turn.platform(), true);', 'dev', 'Route'),
     ('wide', 'lib.rs', 'platform, input.len() >= SME2_SIZED_LEN);',
@@ -47,10 +49,12 @@ GOALS = {
     'scratch': ('some (Array.repeat 8#usize i)', 'ok ((d.key, d.flags), some d.key)'),
     'material': ('hash_serial_cold x k 0#u8', 'ok v', 'run : hash_serial_cold x k f = ok v'),
     'plain': ('hash_serial_cold x IV 1#u8', 'ok v', 'run : hash_serial_cold x IV 0#u8 = ok v'),
+    'turn': ('let b2 ← core.sync.atomic.AtomicBoolAlign1U8.load b1 core.sync.atomic.Ordering.Relaxed',
+             'ok { platform := p, held := false }'),
     'prefetch': ('Runtime.prefetch (Slice.len x) turn.platform true',
                  'Runtime.prefetch (Slice.len x) token.platform false'),
-    'wide': ('RootCalls.acquire p (decide (Slice.len x > 16384#usize))',
-             'RootCalls.acquire p (decide (16384 ≤ (↑x).length))'),
+    'wide': ('platform.Sme2Turn.take p (decide (Slice.len x > 16384#usize))',
+             'platform.Sme2Turn.take p (decide (16384 ≤ (↑x).length))'),
     'worker': ('RootCalls.chunk k.platform x k.key 0#u8', 'RootCalls.chunk k.platform x k.key k.flags'),
     'tree': ('hash_serial_on x s.domain.key 0#u8 p', 'hash_serial_on x s.domain.key s.domain.flags p'),
 }

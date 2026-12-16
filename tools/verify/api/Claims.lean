@@ -6,6 +6,7 @@ import Root.Join
 import FlowCheck
 import Hot
 import Entry
+import Short
 
 #print axioms Split.left_len
 #print axioms Split.walk
@@ -93,6 +94,11 @@ import Entry
 #print axioms HashAll.keyed
 #print axioms HashAll.prepared
 #print axioms HashAll.derive
+#print axioms Serial.local_turn
+#print axioms Serial.short
+#print axioms Serial.plain_short
+#print axioms Serial.keyed_short
+#print axioms Serial.derive_short
 #print axioms HashRoute.start
 #print axioms OneBlock.load
 #print axioms OneBlock.setup

@@ -39,32 +39,42 @@ theorem first (ctx : Str) (own : Bool) :
     simp only [domain.Domain.from_mode,convenience.hash_with,core.mem.maybe_uninit.MaybeUninit.uninit,
       Mode.key,Mode.key_and_flags,bind_ok,Std.bind_assoc]
 
-theorem regular (law : Lower host pending hot) (x : Input) (key : CV) (f : U8) :
-    ∃ v, hash_serial x key f = ok v ∧ v.val.map byte =
-      (Blake3.blake3 (words key) f.val.toUInt32 (bytes x.val) 32).data.toList := by
+/-- Correctness at just this input, so the API proofs can use either
+    the general tree proof or the one-chunk path with fewer assumptions. -/
+abbrev Exact (run : Input → CV → U8 → Result Hash) (x : Input) :=
+  ∀ (key : CV) (f : U8), ∃ v, run x key f = ok v ∧ v.val.map byte =
+    (Blake3.blake3 (words key) f.val.toUInt32 (bytes x.val) 32).data.toList
+
+theorem regular (law : Lower host pending hot) (x : Input) : Exact hash_serial x := by
+  intro key f
   obtain ⟨p,detected⟩ := law.ready
   rw [hash_serial,platform.Platform.detect,detected,bind_ok]
   exact from_platform law p x key f false (by simp)
 
-theorem cold (law : Lower host pending hot) (hint : Prefetch host) (x : Input) (key : CV) (f : U8) :
-    ∃ v, hash_serial_cold x key f = ok v ∧ v.val.map byte =
-      (Blake3.blake3 (words key) f.val.toUInt32 (bytes x.val) 32).data.toList := by
+theorem cold (law : Lower host pending hot) (hint : Prefetch host) (x : Input) : Exact hash_serial_cold x := by
+  intro key f
   obtain ⟨p,detected⟩ := law.ready
   rw [hash_serial_cold,platform.Platform.detect,detected,bind_ok]
   exact from_platform law p x key f true (fun _ => hint)
 
-/-- The full first phase for every context. No prefetch premise. -/
-theorem context (law : Lower host pending hot) (ctx : Str) :
+theorem context_from (ctx : Str) (serial : Exact hash_serial ctx) :
     ∃ ck, context_key ctx = ok ck ∧ bytes ck.val =
       Blake3.blake3 Blake3.IV Blake3.DERIVE_KEY_CONTEXT (bytes ctx.val) 32 := by
   let s : Input := ctx
   have utf8 : core.str.Str.as_bytes ctx = ok s := rfl
-  obtain ⟨v,run,post⟩ := regular law s IV 32#u8
+  obtain ⟨v,run,post⟩ := serial IV 32#u8
+  change hash_serial s IV 32#u8 = ok v at run
   refine ⟨v,?_,?_⟩
   · simp only [context_key,utf8,show DERIVE_KEY_CONTEXT = ok 32#u8 by rw [DERIVE_KEY_CONTEXT]; rfl,
       bind_ok,run,ContextKey.from_bytes]
   · apply ByteArray.ext; apply Array.toList_inj.mp
     rw [data,post,iv_words]; rfl
+
+/-- The full first phase for every context. No prefetch premise. -/
+theorem context (law : Lower host pending hot) (ctx : Str) :
+    ∃ ck, context_key ctx = ok ck ∧ bytes ck.val =
+      Blake3.blake3 Blake3.IV Blake3.DERIVE_KEY_CONTEXT (bytes ctx.val) 32 :=
+  context_from ctx (regular law ctx)
 
 theorem mode (law : Lower host pending hot) (m : Mode) :
     DomainOf host m (domainOf m).key (domainOf m).mode := by
@@ -77,22 +87,32 @@ theorem mode (law : Lower host pending hot) (m : Mode) :
     simp only [domainOf,← post]
     exact .context c k run
 
-theorem hash_with (law : Lower host pending hot) (hint : Prefetch host) (m : Mode) (x : Input) :
+theorem with_from (m : Mode) (x : Input) (domain : DomainOf host m (domainOf m).key (domainOf m).mode)
+    (serial : Exact hash_serial_cold x) :
     ∃ v, convenience.hash_with m x = ok v ∧ v.val.map byte = output m x := by
-  obtain ⟨k,f,found,w,tag⟩ := scratch (mode law m) none
-  obtain ⟨v,run,post⟩ := cold law hint x k f
+  obtain ⟨k,f,found,w,tag⟩ := scratch domain none
+  obtain ⟨v,run,post⟩ := serial k f
   refine ⟨v,?_,by rw [post,w,tag]; rfl⟩
   simp only [convenience.hash_with,core.mem.maybe_uninit.MaybeUninit.uninit,bind_ok,found,uncurry_apply_pair,run]
 
-theorem plain (law : Lower host pending hot) (hint : Prefetch host) (x : Input) :
+theorem hash_with (law : Lower host pending hot) (hint : Prefetch host) (m : Mode) (x : Input) :
+    ∃ v, convenience.hash_with m x = ok v ∧ v.val.map byte = output m x :=
+  with_from m x (mode law m) (cold law hint x)
+
+theorem plain_from (x : Input) (serial : Exact hash_serial_cold x) :
     ∃ v, convenience.hash x = ok v ∧ convenience.hash_with .Plain x = ok v ∧
       v.val.map byte = (Blake3.hash (bytes x.val) 32).data.toList := by
-  obtain ⟨v,run,post⟩ := cold law hint x IV 0#u8
+  obtain ⟨v,run,post⟩ := serial IV 0#u8
   refine ⟨v,?_,?_,?_⟩
   · simp only [convenience.hash,run]
   · simp only [convenience.hash_with,core.mem.maybe_uninit.MaybeUninit.uninit,
       Mode.key,bind_ok,uncurry_apply_pair,run]
   · rw [post,iv_words]; rfl
+
+theorem plain (law : Lower host pending hot) (hint : Prefetch host) (x : Input) :
+    ∃ v, convenience.hash x = ok v ∧ convenience.hash_with .Plain x = ok v ∧
+      v.val.map byte = (Blake3.hash (bytes x.val) 32).data.toList :=
+  plain_from x (cold law hint x)
 
 /-- No cold-call prefetch premise, even for a raw derive-key context. -/
 theorem receiver (law : Lower host pending hot) (tree : HashAll.Inputs host pending hot) (m : Mode) (own : Bool) :

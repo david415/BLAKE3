@@ -39,6 +39,18 @@ not the code in a particular executable.
 | [Arm64 macOS](Route.lean) | Successful detection and turn acquisition, ordinary in-place compression, ordinary separate-output chunk compression and four batch laws. | `convenience` needs successful cold prefetch only at 1,025 through 65,535 bytes. The [hot path](#whole-messages-on-aarch64) uses different scalar and two-child calls. |
 | [x86-64 Linux and macOS](x86/Route.lean) | Detection, `C1` for x86, two batch methods and the single-chunk worker through 1,024 bytes. | No extra calls for the hot path. The turn returns the selected platform unchanged. No prefetch service. |
 
+On Arm64 macOS the [short serial proofs](Short.lean) need just successful
+platform detection and the ordinary scalar chunk worker (`ChunkKernel.Calls
+false`). `Serial.plain_short` and `Serial.keyed_short` cover `hash` and
+plain or keyed `hash_with` from 0 through 1,024 bytes. `Serial.derive_short`
+checks both phases of `hash_with`: one prepared key works for every material
+slice in that range. The context and material may **each** occupy 1,024 bytes.
+
+`Serial.local_turn` checks the extracted `Sme2Turn::take`: a small request
+returns its platform with `held = false` even if both atomic services would
+fail. The proof models load and store replies as arbitrary values. It makes
+no claim about memory ordering or scheduling.
+
 The serial proofs follow the returned platform, not the requested one.
 `Serial.realized` exhibits a model satisfying the joint hypotheses. This
 is not a proof of native availability, implicit cleanup or the external
@@ -492,7 +504,7 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (104 statements, 55 fault controls):
+# AArch64 (109 statements, 56 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
 # x86-64 Linux & Intel macOS (74 statements each, 19 fault controls):
@@ -539,6 +551,8 @@ is a guard against drift, not a proof that the extraction is sound.
 The [entry controls](entry_faults.py) alter the context tag, prepared mode,
 scratch key, material flags and plain hash on both architectures. They also
 change Arm's prefetch and turn threshold and x86's worker and tree flags.
+Reversing Arm's size guard must put an atomic load opposite the expected
+unheld turn in the same failed goal.
 They require the changed and expected operands in the failed equations;
 repeating the first key word must fail all three non-plain cases. The
 three-chunk x86 level control requires the explicit disagreement between
