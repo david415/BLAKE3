@@ -2,6 +2,56 @@
 
 These are source proofs of a slice of the library, not a claim about the whole crate or any binary. They are separate from the kernel proofs and from library builds. They add no build dependency or feature to the core.
 
+## Reusing a derive-key context
+
+Can I build a `TreeHasher` once and get the same key as calling
+`convenience::hash_with` for each new input? **Yes, for every input length**
+under the contracts below. [Entry.lean](Entry.lean) is compiled against
+three independent source captures: `aarch64-apple-darwin`,
+`x86_64-unknown-linux-gnu`, and (with `--suite all-targets`)
+`x86_64-apple-darwin`. The argument is about those source configurations,
+not the code in a particular executable.
+
+- `Entry.first` factors both raw-context calls through the actual
+  `throughput::context_key` and the prepared-key API, before assuming
+  successful service replies. Failure in the first phase cannot produce
+  a usable key or digest.
+- `Entry.context` checks the first phase on all context lengths: **all
+  UTF-8 bytes**, `IV` and `DERIVE_KEY_CONTEXT`, through the serial tree
+  walk. [Initial.lean](Initial.lean) proves the key-word loading and
+  `Mode::key` scratch writeback. Plain mode borrows the IV, leaving scratch
+  unchanged. The other modes write the key they return. The [scratch
+  model](Api/Scratch.lean) represents fresh storage by `none`, not a
+  readable value. No claim about addresses or native uninitialized memory.
+- `Entry.receiver` checks one constructor, optional `on_this_core` and
+  arbitrarily many subsequent messages, without a prefetch assumption.
+  `Entry.equivalent` checks the `Hash` and its exact 32 C2SP bytes against
+  `convenience::hash_with` in all four modes. `Entry.plain` also checks
+  `convenience::hash`. `Entry.derive` shows a **single** prepared key and
+  receiver work for **all** material slices, with the `DERIVE_KEY_MATERIAL`
+  domain. `Entry.window` connects raw derivation to `compress_at` for
+  messages up to 64 bytes and every XOF block number below `2^58`.
+
+### Worker contracts
+
+| Target | Serial entrance (`Serial.Lower`) | Additional obligations |
+| --- | --- | --- |
+| [Arm64 macOS](Route.lean) | Successful detection and turn acquisition, ordinary in-place compression, ordinary separate-output chunk compression and four batch laws. | `convenience` needs successful cold prefetch only at 1,025 through 65,535 bytes. The [hot path](#whole-messages-on-aarch64) uses different scalar and two-child calls. |
+| [x86-64 Linux and macOS](x86/Route.lean) | Detection, `C1` for x86, two batch methods and the single-chunk worker through 1,024 bytes. | No extra calls for the hot path. The turn returns the selected platform unchanged. No prefetch service. |
+
+The serial proofs follow the returned platform, not the requested one.
+`Serial.realized` exhibits a model satisfying the joint hypotheses. This
+is not a proof of native availability, implicit cleanup or the external
+workers. Other suites' service slots are separate. In particular, a result
+about the whole-message path does not discharge an incremental hash contract.
+
+[The native integration test](../../../tests/tree_shape.rs)
+`reused_context_and_material_match_official` compares with upstream BLAKE3
+1.8.7. It varies 19 contexts and 17 material lengths independently, including
+UTF-8 with embedded NULs, exact 1 KiB chunks, 16 KiB and 64 KiB boundaries,
+and the last representable XOF block. These 1,938 hash and 456 window
+comparisons exercise the host, not a cross target.
+
 ## Tree split
 
 [Split.lean](Split.lean) checks the Rust `throughput::left_len` and the internal `tree::left_len`. For **every** representable length above 1024 bytes the result is
@@ -24,13 +74,13 @@ in mathematical integers. It is positive, strictly smaller than the input length
 
 [BlockClaims](BlockClaims.lean) and [Public](Public.lean) follow `TreeHasher::new`, optional `on_this_core`, `compress_at` and `Hash::as_bytes`. At 0 to 64 bytes inclusive they give the low 32 bytes of the C2SP root compression at **any** `u64` counter. Below `2^58` this is precisely the [XOF window](Window.lean) at byte `64 * counter`. A longer input is refused by `compress_at` without a native premise. [Packed](Packed.lean) covers padding, flags and both output widths (including the internal 16-byte case). The one compile-time width assertion lives with the original zip in `cv_prefix`; [Encode](Encode.lean) checks both valid widths and the translated assertion for all others. There is no runtime call at an invalid width.
 
-Three functions are external to these claims. Read the [models](Api/Block.lean), [contract](Kernel.lean) and [binding checks](block.py) together.
+The following are the obligations at the one-block boundary. Read the [models](Api/Block.lean), [contract](Kernel.lean) and [binding checks](block.py) together.
 
 1. `Platform::detect` must already succeed. Neither initialization nor self-test is proved. The selected platform paths and the `false` branch for this compression are checked.
 2. `call_in_place` must meet `C1`: one 64-byte block (including the actual padding), the original key, counter, and `length * 2^24 + flags` give the low eight compression words. The proof checks packing **above** this boundary. The native shim uses `x0 = x6` for the block and `x2 = x5` for the in-place result. Run `python3 tools/verify/prove_hybrid.py c1 c1u` separately on a supported assembly-proof host. This includes both joint aliases, and retains the separate input and last-block cases. The solver and its instruction model are not Lean. The symbol choice in the shim, memory representation, valid accesses, no other effects, trace hook, calling convention and return still need justification. The driver checks reviewed fingerprints to flag drift, not to prove these properties.
-3. Only `DeriveKey(str)` needs a successful `context_key` with the right first-phase bytes. Plain, keyed and `DeriveKeyWith` need no such premise. A prepared key is used as supplied.
+3. Only `DeriveKey(str)` needs a successful `context_key` with the right first-phase bytes. `Entry.window` discharges that premise using the full serial argument above. Plain, keyed and `DeriveKeyWith` need no such premise. A prepared key is used as supplied.
 
-The driver inserts the external parameters (`Runtime`, `Pending`, `TweakGroups` and `RootCalls`), qualifies shadowed `platform` names and binds the three mutable-row callback types described below. Each transform must be reversible byte-for-byte. It checks every template signature. Aeneas warns about missing mixed zip; we supply the forward mutable/shared cases, chunk views, writebacks and conversions. [Compare.lean](Compare.lean) runs two translated iterator bodies on 380 shapes per profile against [ordinary Rust](fixture.rs), including empty inputs, unequal lengths in both directions, trailing bytes and untouched destinations. This is a model check, not a proof of the standard library.
+The driver inserts the external parameters (`Runtime`, `Pending`, `TweakGroups` and `RootCalls`), qualifies shadowed `platform` and `domain` names and binds the three mutable-row callback types described below. Each transform must be reversible byte-for-byte. It checks every template signature. Aeneas warns about missing mixed zip; we supply the forward mutable/shared cases, chunk views, writebacks and conversions. [Compare.lean](Compare.lean) runs two translated iterator bodies on 380 shapes per profile against [ordinary Rust](fixture.rs), including empty inputs, unequal lengths in both directions, trailing bytes and untouched destinations. This is a model check, not a proof of the standard library.
 
 ## Short messages on AArch64
 
@@ -85,8 +135,9 @@ proof input.
 [HashAll](HashAll.lean) checks the **32 bytes returned by the actual
 `TreeHasher::hash` path** against C2SP for every slice. The `plain` and
 `keyed` statements include `TreeHasher::new`, optional `on_this_core` and
-`Hash::as_bytes`. `prepared` uses the supplied context key. Only `derive`
-needs the successful, correct context-hashing phase. This is a source result
+`Hash::as_bytes`. `prepared` uses the supplied context key. `HashAll.derive`
+conditions on the first-phase result. `Entry.derive` additionally proves
+that result using `Serial.Lower`. This is a source result
 for `aarch64-apple-darwin`, not a claim about all builds, native memory or
 the other suites' opaque methods.
 
@@ -219,10 +270,10 @@ unsafe effects.
 
 ## x86-64 Rust API, pure-Rust compression, and feature-lattice checks
 
-[x86_check.py](x86_check.py) runs the same offline dual-profile (`dev` and `release`) Charon/Aeneas/Lean 4.36.0 pipeline for x86-64 targets (`x86_64-unknown-linux-gnu` by default, and `x86_64-apple-darwin` for Tier 2 Intel macOS), sharing all target-independent Lean modules (`Walk/`, `Split`, `Window`, `Bytes`, `Key`, `Encode`, `BlockClaims`, `Root/Place`, `Root/Last`, `Root/Join`) and [certificate.py](certificate.py). It checks **53** source statements per profile:
+[x86_check.py](x86_check.py) runs the same offline dual-profile (`dev` and `release`) Charon/Aeneas/Lean 4.36.0 pipeline for x86-64 targets (`x86_64-unknown-linux-gnu` by default, and `x86_64-apple-darwin` for Tier 2 Intel macOS), sharing all target-independent Lean modules (`Walk/`, `Split`, `Window`, `Bytes`, `Key`, `Encode`, `BlockClaims`, `Root/Place`, `Root/Last`, `Root/Join`) and [certificate.py](certificate.py). It checks **74** source statements per profile, including the [shared entry proofs](#reusing-a-derive-key-context):
 
 * **Pure-Rust BLAKE3 compression (zero assembly hypotheses).** [x86/ScalarCompress.lean](x86/ScalarCompress.lean) proves `X86Scalar.compress_eq`: the shipped pure-Rust `Platform::compress_in_place_x86_scalar_le32` (`src/platform.rs`, used on Zen 5 wide AVX-512 CPUs for inputs up to 32 bytes) computes the exact low eight words of C2SP `Blake3.BLAKE3_COMPRESS` across all seven rounds, quarter-round `g`, `MSG_SCHEDULE` permutations, little-endian message/counter decoding, and feed-forward XORs. [x86/Public.lean](x86/Public.lean) lifts this to `OneBlock.zen5_le32_no_asm`: the entire public `TreeHasher::new` → optional `on_this_core` → `compress_at` → `Hash::as_bytes` pipeline for `0..=32`-byte inputs on Zen 5 matches C2SP with **no assembly kernel premise**.
-* **x86-64 dispatch, one-block, stored-root, and concrete serial adapter.** [x86/Kernel.lean](x86/Kernel.lean), [x86/Packed.lean](x86/Packed.lean), [x86/Public.lean](x86/Public.lean), [x86/Root/Parent.lean](x86/Root/Parent.lean), and [x86/Backend.lean](x86/Backend.lean) verify `Platform::compress_in_place` across `SSE41`, `AVX2`, and `AVX512` (under `C1_x86`, backed separately by `prove_x86.py`), `hasher::parent_output` / `Output::root_hash` (both `dev` with `debug_assert_eq!(counter, 0)` and `release`), and **four of seven** `tree::PlatformKernels` methods directly (`degree` ∈ {4, 8, 32}, `parent_root`, unconditional `subtree = None`, and unconditional `children = None`), leaving only `chunks`, `parents`, and `chunk_root` in [x86/Api/FunsExternal.lean](x86/Api/FunsExternal.lean)'s `Pending` slot.
+* **x86-64 dispatch, one-block, stored-root, and concrete serial adapter.** [x86/Kernel.lean](x86/Kernel.lean), [x86/Packed.lean](x86/Packed.lean), [x86/Public.lean](x86/Public.lean), [x86/Root/Parent.lean](x86/Root/Parent.lean), and [x86/Backend.lean](x86/Backend.lean) verify `Platform::compress_in_place` across `SSE41`, `AVX2`, and `AVX512` (under `C1_x86`, backed separately by `prove_x86.py`), `hasher::parent_output` / `Output::root_hash` (both `dev` with `debug_assert_eq!(counter, 0)` and `release`), and **four of seven** `tree::PlatformKernels` methods directly (`degree` ∈ {4, 8, 32}, `parent_root`, unconditional `subtree = None`, and unconditional `children = None`), leaving only `chunks` and `parents` in [x86/Api/FunsExternal.lean](x86/Api/FunsExternal.lean)'s `Pending` slot. `Backend.chunkArgs` now proves the argument handoff of `chunk_root` to the separate `RootCalls.chunk` worker. `HashAll.hash` uses the actual turn and tree adapter.
 * **Universal CPUID/XCR0 feature-licensing lattice.** [x86/Features.lean](x86/Features.lean) proves `os_saves_avx`, `cpuid_has_leaf`, `wide_cpu`, `family`, `features_of`, `features_of_lattice_sound`, and `x86_platform` symbolically over **all `2^{129}` possible `CpuWords`**, establishing `WIDE → AVX512 → AVX2 → SSE41`, mandatory `READ`, and full OS `XCR0` register-save checks (`YMM` bits 1–2 for AVX2; opmask + `ZMM` bits 5–7 for AVX-512) before licensing SIMD kernels.
 * **Shared tree-geometry helpers.** [x86/Helpers.lean](x86/Helpers.lean) proves `tree::left_chunks` equals `Blake3.leftCount` for every representable `n ≥ 2` (and refuses `n < 2`), and proves `throughput::level_of` returns `k` if and only if `len = 1024 * 2^k` (`k ≤ 53`) and refuses all other `u64` inputs.
 
@@ -375,7 +426,7 @@ Aeneas/Charon and keeps them, the prelude and a clean Cargo cache under
 
 ```sh
 python3 tools/verify/api/run.py                     # one target per driver, dev + release
-python3 tools/verify/api/run.py --suite all-targets # also check x86_64-apple-darwin (53 + 35)
+python3 tools/verify/api/run.py --suite all-targets # also check x86_64-apple-darwin (74 + 35)
 python3 tools/verify/api/run.py --suite aarch64     # includes all-length TreeHasher::hash
 python3 tools/verify/api/run.py --suite stdio       # only owning batches and I/O
 python3 tools/verify/api/run.py --controls          # also run every fault control (weekly CI)
@@ -383,7 +434,7 @@ python3 tools/verify/api/run.py --controls          # also run every fault contr
 
 ### Manual driver invocation (bring your own toolchain)
 
-Supported host configurations: macOS (`otool`, `DYLD_LIBRARY_PATH`) and Linux (`ldd`, `LD_LIBRARY_PATH`), with CPython 3.11+, GNU `timeout` with `-k`, Rustup `nightly-2026-11-25` (rustc `739adecd4`, `rustc-dev`, `rust-src`, `llvm-tools`, plus the target's `rust-std`), Cargo cache populated for `tools/release/Cargo.lock`. No Cargo profile, flags, config or compiler overrides. If needed, use a separate populated `CARGO_HOME` with no config files and run in a directory with no parent Cargo config. Use Aeneas `nightly-2026.12.12-b89ab1e` and bundled Charon 0.1.341, including the built `backends/lean` and `.lake/packages` at its manifest revisions. Use the Lean 4.36.0 release (`611c117bf`) with `leanexport` and `leanchecker`. These tools are isolated from the repository's other Lean pins. Do not update those pins.
+Supported host configurations: macOS (`otool`, `DYLD_LIBRARY_PATH`) and Linux (`ldd`, `LD_LIBRARY_PATH`), with CPython 3.11+, GNU `timeout` with `-k`, Rustup `nightly-2026-11-25` (rustc `739adecd4`, `rustc-dev`, `rust-src`, `llvm-tools`, plus the target's `rust-std`), Cargo cache populated for `tools/release/Cargo.lock`. No Cargo profile, flags, config or compiler overrides. If needed, use a separate populated `CARGO_HOME` with no config files and run in a directory with no parent Cargo config. Use Aeneas `nightly-2026.12.12-b89ab1e` and bundled Charon 0.1.341, including the built `backends/lean` and `.lake/packages` at its manifest revisions. Use the Lean 4.36.0 release (`611c117bf`) with `leanexport`, `leanchecker` and `leanchecker-paranoid`. These tools are isolated from the repository's other Lean pins. Do not update those pins.
 
 ```sh
 export RUSTUP_TOOLCHAIN=nightly-2026-11-25
@@ -391,10 +442,10 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (85 statements, 48 fault controls):
+# AArch64 (103 statements, 55 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
-# x86-64 Linux & Intel macOS (53 statements each, 12 fault controls):
+# x86-64 Linux & Intel macOS (74 statements each, 19 fault controls):
 python3 -I -B tools/verify/api/x86_check.py "$HOME/tmp/check-x86-linux" x86_64-unknown-linux-gnu
 python3 -I -B tools/verify/api/x86_check.py "$HOME/tmp/check-x86-macos" x86_64-apple-darwin
 python3 -I -B tools/verify/api/x86_controls.py "$HOME/tmp/controls-x86"
@@ -427,11 +478,31 @@ python3 -I -B tools/verify/api/stdio_controls.py "$HOME/tmp/controls-stdio"
 
 Each command requires a new output directory outside the checkout. The driver builds two clean copies offline using the release lock. It checks development (overflow and UB checks on) and release (off) **independently**. Rust contract checks are off in both. Each proof uses the actual operators it gets. The driver then checks the arithmetic lowering differences without depending on local variable names. The `stdio` driver records its two certificates, claim counts and arithmetic differences in `summary.json`. For drivers using the policy format below, `passed.json` is written only after both successes. It records the target, both proof digests, theorem/definition inventories and external correctness hypotheses by claim. These labels are a review aid, not a derivation of assumptions. Read the precise statements for input conditions. The driver does not run the native proofs. Each profile has a `checked.json` with source, compiler and proof fingerprints, `raw/` for LLBC and the original translation, `gen/` for Lean inputs, logs and a `proof.ndjson` kernel export. No template is compiled as axioms.
 
+Every suite requires **both** kernel checkers to accept the same bytes and
+records both tool digests. For the two full entry suites, the [term
+audit](certificate.py) checks 33 proof paths and, separately, 39 execution
+paths. The latter must reach the translated definitions without following
+theorem bodies or calling the specification or witness machines. In
+particular a repeated `TreeHasher::hash` cannot reach context setup. This
+is a guard against drift, not a proof that the extraction is sound.
+
+The [entry controls](entry_faults.py) alter the context tag, prepared mode,
+scratch key, material flags and plain hash on both architectures. They also
+change Arm's prefetch and turn threshold and x86's worker and tree flags.
+They require the changed and expected operands in the failed equations;
+repeating the first key word must fail all three non-plain cases. The
+three-chunk x86 level control requires the explicit disagreement between
+counting trailing zeros of 3 and refusing that subtree. The parallel-tree
+control checks that same disagreement on a symbolic chunk count whose
+power-of-two test returned false. The inverted FIFO predicate must fail
+both the empty and nonempty equations.
+
 The controls change only disposable copies. All suites use [one diagnostic check](control_result.py):
 Lean must exit with code 1 and report a recognized proof error in the expected module.
 Every positioned error must match that module and a known proof diagnostic or
-one of two secondary messages: unused `simp` arguments or an unused termination
-hint. Neither message alone counts. An unlocated error or a recognized resource
+a secondary message: unused `simp` arguments, an unused termination hint,
+or `simp` making no progress. None of those counts as a proof failure.
+An unlocated error or a recognized resource
 failure invalidates the run even alongside a failed goal.
 This is a check of the diagnostic, not a proof of the reason a tactic failed. The runner
 keeps at most `--jobs` controls in flight. It removes completed temporary workspaces

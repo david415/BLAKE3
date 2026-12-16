@@ -102,15 +102,16 @@ class HotPaths(unittest.TestCase):
                 self.assertFalse(self.proof.exists())
 
     def test_charon_input_bytes_match_the_checkout(self):
-        paths = ('src/lib.rs', 'src/throughput.rs', 'src/ffi_packed.rs', 'src/ffi_neon_hybrid.rs',
-                 'src/platform.rs', 'src/tree.rs')
-        original = {p: sha256(p.encode()).hexdigest() for p in paths}
-        files = [dict(crate_name='blake3_servil_core', name={'Local': p}, contents=p) for p in paths]
-        self.assertEqual(check.source_files({'files': files}, original), sorted(paths))
-        changed = files[0] | {'contents': files[0]['contents'] + ' '}
-        for bad in (files[1:], files[:-1], files + files, [changed, *files[1:]]):
-            with self.assertRaises(AssertionError):
-                check.source_files({'files': bad}, original)
+        common = ('lib', 'throughput', 'ffi_packed', 'platform', 'tree', 'hasher', 'trace', 'convenience')
+        for arm, native in ((True, ('ffi_neon_hybrid',)), (False, ('ffi_chunk_root', 'ffi_avx512', 'ffi_sse41'))):
+            paths = [f'src/{p}.rs' for p in common + native]
+            original = {p: sha256(p.encode()).hexdigest() for p in paths}
+            files = [dict(crate_name='blake3_servil_core', name={'Local': p}, contents=p) for p in paths]
+            self.assertEqual(block.source_files({'files': files}, original, arm), sorted(paths))
+            changed = files[0] | {'contents': files[0]['contents'] + ' '}
+            for bad in (files[1:], files[:-1], files + files, [changed, *files[1:]], files[:7] + files[8:]):
+                with self.assertRaises(AssertionError):
+                    block.source_files({'files': bad}, original, arm)
 
     def test_checked_paths_and_claims_are_wired(self):
         self.assertIn('throughput::TreeHasher::hash', check.ROOTS)
@@ -123,7 +124,7 @@ class HotPaths(unittest.TestCase):
                                           'platform::_::take'})
         self.assertEqual(block.CUTS['platform::_::drop'], block.DROP)
         claims = (API / 'Claims.lean').read_text().splitlines()
-        for mod in ('FlowCheck', 'Hot', 'HashAll'):
+        for mod in ('FlowCheck', 'Hot', 'Entry'):
             self.assertIn('import ' + mod, claims)
         for mod in ('Flow', 'FlowCheck', 'Hot', 'Chaining', 'ChunkInput', 'ChunkKernel', 'Backend', 'HashRoute', 'HashAll'):
             self.assertIn(mod, check.MODULES)
@@ -190,7 +191,7 @@ class HotPaths(unittest.TestCase):
     def test_reviewed_boundaries_reject_a_changed_pair_service_or_cleanup(self):
         src = self.before.parent / 'src'
         src.mkdir()
-        for name in ('platform.rs', 'ffi_neon_hybrid.rs', 'trace.rs'):
+        for name in ('platform.rs', 'ffi_neon_hybrid.rs', 'trace.rs', 'lib.rs'):
             (src / name).write_bytes((API.parents[2] / 'src' / name).read_bytes())
         block.reviewed(src.parent, block.NATIVE)
         for file, snippet in (('platform.rs', 'impl Drop for Sme2Turn {'),

@@ -1,5 +1,5 @@
 import Packed
-import Key
+import Initial
 
 /-! Public AArch64 `TreeHasher` calls. `Ready` and `C1` are different obligations:
     already selected hardware, and the one in-place native compression contract. -/
@@ -42,64 +42,4 @@ theorem too_long (startup : Ready host) (s : TreeHasher) (x : S U8) (t : U64)
   simp only [TreeHasher.compress_at,domain.Domain.impl.key,domain.Domain.impl.flags,bind_ok,
     selected s p hp,rejected _ _ _ _ _ _ h,bind_fail]
 
-/-- Constructor through byte accessor. The Bool chooses whether to call
-    on_this_core. The only observation after as_bytes is a change of byte type. -/
-noncomputable def call (m : Mode) (own : Bool) (x : S U8) (t : U64) : Result (List UInt8) := do
-  let s ← TreeHasher.new m
-  let s ← if own then TreeHasher.impl.on_this_core s else ok s
-  let y ← s.compress_at x t
-  let z ← Hash.as_bytes y
-  ok (z.val.map byte)
-
-/-- Context hashing is a different method: the raw-string arm depends
-    on an observation of that method. No such premise in the other arms. -/
-inductive DomainOf (r : Runtime) : Mode → KeyWords → UInt32 → Prop where
-  | plain : DomainOf r .Plain Blake3.IV 0
-  | keyed (k : Key) : DomainOf r (.Keyed k) (Blake3.wordsLE (bytes k.val) 0 8) Blake3.KEYED_HASH
-  | prepared (k : ContextKey) : DomainOf r (.DeriveKeyWith k)
-      (Blake3.wordsLE (bytes k.val) 0 8) Blake3.DERIVE_KEY_MATERIAL
-  | context (s : Str) (k : ContextKey) (got : r.context s = ok k) : DomainOf r (.DeriveKey s)
-      (Blake3.wordsLE (bytes k.val) 0 8) Blake3.DERIVE_KEY_MATERIAL
-
-variable {m : Mode} {k : KeyWords} {f : UInt32}
-
-theorem setup (mode : DomainOf host m k f) :
-    ∃ d, TreeHasher.new m = ok ⟨d,false⟩ ∧ words d.key = k ∧ d.flags.val.toUInt32 = f := by
-  have iv : words IV = Blake3.IV := by apply Vector.toList_inj.mp; rw [words_list,IV]; rfl
-  have keyed : KEYED_HASH = ok 16#u8 := by rw [KEYED_HASH]; rfl
-  have derive : DERIVE_KEY_MATERIAL = ok 64#u8 := by rw [DERIVE_KEY_MATERIAL]; rfl
-  cases mode with
-  | plain => exact ⟨⟨IV,0#u8⟩,by simp [TreeHasher.new,domain.Domain.from_mode,domain.Domain.plain],iv,rfl⟩
-  | keyed p =>
-    refine ⟨⟨KeyLoad.cv p,16#u8⟩,?_,KeyLoad.layout p,rfl⟩
-    simp only [TreeHasher.new,domain.Domain.from_mode,KeyLoad.load,keyed,bind_ok]
-  | prepared p =>
-    refine ⟨⟨KeyLoad.cv p,64#u8⟩,?_,KeyLoad.layout p,rfl⟩
-    simp only [TreeHasher.new,domain.Domain.from_mode,ContextKey.as_bytes,KeyLoad.load,derive,bind_ok]
-  | context s p got =>
-    refine ⟨⟨KeyLoad.cv p,64#u8⟩,?_,KeyLoad.layout p,rfl⟩
-    simp only [TreeHasher.new,domain.Domain.from_mode,context_key,got,ContextKey.as_bytes,KeyLoad.load,derive,bind_ok]
-
-theorem complete (startup : Ready host) (native : C1 host) (mode : DomainOf host m k f)
-    (own : Bool) (x : S U8) (t : U64) :
-    call m own x t = if x.val.length ≤ 64 then ok (root32 k f (bytes x.val) t.val.toUInt64)
-      else fail .panic := by
-  obtain ⟨d,init,keys,flags⟩ := setup mode
-  have useCore : (if own then TreeHasher.impl.on_this_core ⟨d,false⟩ else ok ⟨d,false⟩) = ok ⟨d,own⟩ := by
-    cases own <;> rfl
-  simp only [call,init,bind_ok,useCore]
-  split
-  · rename_i h
-    obtain ⟨y,run,post⟩ := compress_at startup native ⟨d,own⟩ x t h
-    simp only [run,bind_ok,Hash.as_bytes,post,keys,flags]
-  · rename_i h
-    rw [too_long startup _ _ _ (by omega),bind_fail]
-
-/-- C2SP section 4.4, including the standard's length bound. -/
-theorem xof (startup : Ready host) (native : C1 host) (mode : DomainOf host m k f)
-    (own : Bool) (x : S U8) (t : U64) (h : x.val.length ≤ 64) (ht : t.val < 2^58) :
-    64*t.val+32 < 2^64 ∧ call m own x t =
-      ok ((Blake3.blake3 k f (bytes x.val) (64*t.val+32)).data.toList.drop (64*t.val)) := by
-  obtain ⟨bound,eq⟩ := window k f (bytes x.val) t.val (by simpa using h) ht
-  exact ⟨bound,by rw [complete startup native mode,ite_eq_left h,eq]⟩
 end OneBlock

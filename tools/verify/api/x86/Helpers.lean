@@ -132,6 +132,19 @@ private theorem ctz_pow2 (q : U64) (k : Nat) (hk : k < 64) (hq : q.val = 2^k) :
     rw [hq, Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide : 1 < 2) hk)]
   rw [hbv, ctz_pow2_nat k hk]; rfl
 
+private theorem hchunk : throughput.CHUNK = ok 1024#u64 := by
+  unfold throughput.CHUNK CHUNK_LEN; apply congrArg ok; apply UScalar.eq_of_val_eq
+  rw [UScalar.cast_val_eq, UScalarTy.U64_numBits_eq]; rfl
+
+-- Three complete chunks are not a power-of-two subtree. Removing the
+-- guard must expose a success path, not just a stuck simplification.
+example : throughput.level_of 3072#u64 = fail .assertionFailure := by
+  have rem : 3072#u64 % 1024#u64 = ok 0#u64 := by rfl'
+  have div : 3072#u64 / 1024#u64 = ok 3#u64 := by rfl'
+  have ge : 3072#u64 ≥ 1024#u64 := by decide
+  have check : core.num.U64.is_power_of_two 3#u64 = ok false := by rfl'
+  simp only [throughput.level_of, hchunk, bind_ok, massert, ge, ↓reduceIte, rem, div, check, Bool.false_eq_true, bind_fail]
+
 /-- `throughput::level_of(len)` succeeds with `k` if and only if
     `len = 1024 * 2^k` (for `k ≤ 53`), and refuses every other `u64`. -/
 theorem level_of_spec (len : U64) :
@@ -139,9 +152,6 @@ theorem level_of_spec (len : U64) :
       ∃ r : U32, throughput.level_of len = ok r ∧ r.val = k) ∧
     ((¬ ∃ k : Nat, k ≤ 53 ∧ len.val = 1024 * 2^k) →
       throughput.level_of len = fail .assertionFailure) := by
-  have hchunk : throughput.CHUNK = ok 1024#u64 := by
-    unfold throughput.CHUNK CHUNK_LEN; apply congrArg ok; apply UScalar.eq_of_val_eq
-    rw [UScalar.cast_val_eq, UScalarTy.U64_numBits_eq]; rfl
   have h1024_ne : (1024#u64).val ≠ 0 := by decide
   obtain ⟨rem, hrem, hremv⟩ := succeeds (UScalar.rem_spec (x := len) (y := 1024#u64) h1024_ne)
   obtain ⟨q, hq, hqv⟩ := UScalar.div_spec (x := len) (y := 1024#u64) h1024_ne

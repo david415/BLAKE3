@@ -791,5 +791,5 @@ jobs:
         key: api-verify-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/verify/api/run.py', 'tools/release/Cargo.lock') }}
         restore-keys: |
           api-verify-v1-${{ runner.os }}-${{ runner.arch }}-
-    - name: Run AArch64 + x86-64 Rust-to-C2SP Lean 4 proofs (dev + release + leanchecker)
+    - name: Run AArch64 + x86-64 Rust-to-C2SP Lean 4 proofs (dev + release + both kernel checkers)
       run: python3 -I -B tools/verify/api/run.py --suite all --jobs 1 ${{ github.event_name == 'schedule' && '--controls' || '' }}

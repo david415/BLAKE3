@@ -5,7 +5,7 @@ Used identically by normal users and GitHub Actions CI so formal verification
 stays automated, reproducible, and free of maintainer-only setup steps:
 
     python3 tools/verify/api/run.py                 # all default suites, dev + release
-    python3 tools/verify/api/run.py --suite all-targets  # also x86-64 macOS (53 + 35)
+    python3 tools/verify/api/run.py --suite all-targets  # also x86-64 macOS (74 + 35)
     python3 tools/verify/api/run.py --controls      # also run all planted semantic Rust fault controls
     python3 tools/verify/api/run.py --bootstrap-only
 
@@ -297,7 +297,9 @@ def ensure_lean(toolchain_dir: Path, url: str, expected_sha256: str) -> Path:
     lean_root = toolchain_dir / f"lean-{LEAN_VERSION}"
     lean_bin = lean_root / "bin"
     marker = lean_root / ".verified-sha256"
-    if marker.is_file() and marker.read_text().strip() == expected_sha256 and (lean_bin / "leanchecker").is_file():
+    required = ("lean", "leanexport", "leanchecker", "leanchecker-paranoid")
+    if (marker.is_file() and marker.read_text().strip() == expected_sha256
+            and all((lean_bin / tool).is_file() for tool in required)):
         ver = subprocess.check_output([str(lean_bin / "lean"), "--version"], text=True)
         if LEAN_COMMIT in ver:
             return lean_bin
@@ -312,6 +314,8 @@ def ensure_lean(toolchain_dir: Path, url: str, expected_sha256: str) -> Path:
     ver = subprocess.check_output([str(lean_bin / "lean"), "--version"], text=True)
     if LEAN_COMMIT not in ver:
         raise RuntimeError(f"Lean commit mismatch; expected {LEAN_COMMIT}, got: {ver.strip()}")
+    if not all((lean_bin / tool).is_file() for tool in required):
+        raise RuntimeError("Lean distribution is missing an export or kernel tool")
     marker.write_text(expected_sha256 + "\n")
     return lean_bin
 
@@ -532,7 +536,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
         if args.controls:
             run_controls(out_dir, env, max(1, args.jobs), discard=tmp_ctx is not None)
-        print(f"[verify] ALL {len(results)} suite(s) PASSED (dev + release + leanchecker).")
+        print(f"[verify] ALL {len(results)} suite(s) PASSED (dev + release + leanchecker + leanchecker-paranoid).")
         return 0
     finally:
         if tmp_ctx is not None:

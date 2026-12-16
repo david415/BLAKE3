@@ -317,7 +317,8 @@ class ApiRunnerTests(unittest.TestCase):
 
         error = "path/WrappersAndIo.lean:4:3: error: unsolved goals"
         self.assertEqual(check(error), error)
-        for note in ("This simp argument is unused:", "unused termination hints, function is not recursive"):
+        for note in ("This simp argument is unused:", "unused termination hints, function is not recursive",
+                     "`simp` made no progress"):
             lint = error.replace("unsolved goals", note)
             with self.assertRaisesRegex(AssertionError, "expected a proof error"):
                 check(lint)
@@ -331,8 +332,7 @@ class ApiRunnerTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             check(error, module="OwnedAndPacked")
         for msg in ("Tactic `rewrite` failed: no match", "Type mismatch", "Application type mismatch: The argument",
-                    "Not a definitional equality: the left-hand side", "omega could not prove the goal:",
-                    "`simp` made no progress"):
+                    "Not a definitional equality: the left-hand side", "omega could not prove the goal:"):
             diagnostic = error.replace("error: unsolved goals", "error(example): " + msg)
             self.assertEqual(check(diagnostic), diagnostic)
         with self.assertRaises(AssertionError):

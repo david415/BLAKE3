@@ -32,7 +32,6 @@ abbrev exampleHost (p : platform.Platform) (w : Bool := true) : Runtime where
   avx512 cv b n t f := ok (compressed cv b t n.val f.val)
   wide := ok w
   detect := ok p
-  context _ := fail .panic
 
 theorem consistent (p : platform.Platform) :
     C1 (exampleHost p) ∧ (exampleHost p).detect = ok p :=

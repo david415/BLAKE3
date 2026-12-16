@@ -1,11 +1,11 @@
 """Separate, disposable source mutations. Run after the positive check."""
 from pathlib import Path
-import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from control_result import check_mutation
+from control_result import check_mutation, equalities
+import entry_faults
 SPLIT = '    assert!(len > CHUNK_LEN as u64, "a chunk or less does not split");'
 CASES = [
     ('split', 'throughput.rs', 'let chunks = (len - 1) / CHUNK_LEN as u64;',
@@ -103,7 +103,7 @@ CASES = [
      'release', 'HashRoute'),
     ('route-platform', 'throughput.rs', 'Sme2Turn::take(self.platform(), sme2_sized)',
      'Sme2Turn::take(crate::platform::Platform::detect(), sme2_sized)', 'dev', 'HashRoute'),
-]
+] + entry_faults.cases(arm=True)
 
 
 def dispatch_failure(name, proof_error, errors):
@@ -147,31 +147,20 @@ def handoff_failure(name, profile, proof_error, errors):
         'route-platform': ('dev', 'platform.Platform.detect RootCalls.acquire p',
                            'RootCalls.acquire (if s.on_this_core = true then platform.Platform.NEON else p)'),
     }[name]
-    assert profile == expected and proof_error.endswith('unsolved goals'), (name, proof_error)
-    goals = []
-    for block in re.split(r'(?m)^.+\.lean:\d+:\d+: error(?:\([^)]*\))?: ', errors)[1:]:
-        kind, _, detail = block.partition('\n')
-        if kind == 'This simp argument is unused:':
-            continue
-        assert kind == 'unsolved goals', (name, kind)
-        # Only the turnstile line and its indented continuations. Ignore
-        # hypotheses, tactic hints, source paths and separate diagnostics.
-        lines = re.findall(r'(?m)^⊢ [^\n]*(?:\n +[^\n]*)*', detail)
-        assert len(lines) == 1, (name, lines)
-        goals.append(' '.join(lines[0].split()))
-    assert goals and proof_error in errors.splitlines(), name
+    assert profile == expected, (name, profile)
+    goals = equalities(name, proof_error, errors)
     if len(right) == 1:
         right *= len(goals)  # the full and padded arms can fail identically
     assert len(goals) == len(right), (name, goals)
-    for goal, wanted in zip(goals, right, strict=True):
-        # The platform `if` may itself contain `on_this_core = true then`.
-        sides = re.split(r' = (?!true then )', goal)
-        assert len(sides) == 2 and left in sides[0] and wanted in sides[1], (name, left, wanted, goal)
+    for (_, lhs, rhs), wanted in zip(goals, right, strict=True):
+        assert left in lhs and wanted in rhs, (name, left, wanted, lhs, rhs)
 
 
 def reject(folder, name, file, old, new, profile, module):
     proof_error, errors = check_mutation('check.py', folder, name, file, old, new, profile, module, 300)
-    if name.startswith(('hot-', 'chunk-', 'route-')):
+    if name.startswith('arm-entry-'):
+        entry_faults.require(name, profile, proof_error, errors)
+    elif name.startswith(('hot-', 'chunk-', 'route-')):
         handoff_failure(name, profile, proof_error, errors)
     elif module == 'Dispatch':
         dispatch_failure(name, proof_error, errors)

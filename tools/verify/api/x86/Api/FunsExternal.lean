@@ -1,5 +1,5 @@
 module
-public import Api.Block
+public import Api.Scratch
 @[expose] public section
 open Aeneas Aeneas.Std Result
 namespace actual_api
@@ -26,18 +26,22 @@ def core.slice.SliceArray.as_flattened {T : Type u} {N : Usize} (s : Slice (Std.
   let flat := s.val.flatMap Std.Array.val
   if h : flat.length ≤ Usize.max then ok (.from flat h) else fail .panic
 
-/-- On x86-64, four of the seven `PlatformKernels` methods are proved directly
-    (`degree`, `parent_root`, `subtree`, `children`). Only three row-level
-    multi-lane methods remain open here. -/
+/-- The single-chunk worker is below the extracted `chunk_root` method.
+    Keep platform, slice, key and flags visible at that boundary. -/
+class RootCalls where
+  chunk : platform.Platform → Slice U8 → CV → U8 → Result Key
+
+set_option linter.dupNamespace false in
+abbrev chunk_root.chunk_root [hot : RootCalls] := hot.chunk
+
+/-- The two remaining batch methods. -/
 class Pending where
   chunks : tree.PlatformKernels → Slice U8 → U64 → Slice Key → Result (Usize × Slice Key)
   parents : tree.PlatformKernels → Slice Key → Slice Key → Result (Usize × Slice Key)
-  chunk_root : tree.PlatformKernels → Slice U8 → Result Key
 
 namespace tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels
 variable [pending : Pending]
 abbrev chunks := pending.chunks
 abbrev parents := pending.parents
-abbrev chunk_root := pending.chunk_root
 end tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels
 end actual_api

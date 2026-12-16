@@ -14,7 +14,7 @@ theorem twiceMaxDegree_eq : twiceMaxDegree.val = 2 * maxDegree.val := by decide
 
 /-- External observations on x86-64, not statements of correctness.
     Only the SSE4.1 and AVX-512 assembly kernels, the Zen-5 wide-CPU flag,
-    initialized platform detection, and context-key derivation live here.
+    and initialized platform detection live here.
     The pure-Rust `compress_in_place_x86_scalar_le32` compressor is NOT in
     `Runtime`: it is extracted and proved directly against C2SP. -/
 class Runtime where
@@ -22,14 +22,12 @@ class Runtime where
   avx512 : CV → Block → U8 → U64 → U8 → Result CV
   wide : Result Bool
   detect : Result platform.Platform
-  context : Str → Result ContextKey
 
 variable [host : Runtime]
 abbrev sse41.compress_in_place := host.sse41
 abbrev avx512.compress_in_place := host.avx512
 abbrev platform.wide_avx512 := host.wide
 abbrev platform.Platform.detect := host.detect
-abbrev throughput.context_key := host.context
 
 /- Additional conversion not yet specialized in the pinned prelude. -/
 def U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from (x : Usize) :=

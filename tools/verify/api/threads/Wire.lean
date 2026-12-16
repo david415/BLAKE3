@@ -38,8 +38,10 @@ theorem ringView_length (r : pipeline_wire.IndexRing) (hv : ValidRing r) :
     returns `true` iff `r.len = 0`. -/
 theorem index_ring_is_empty_exact [ThreadsRuntime] (r : pipeline_wire.IndexRing) :
     pipeline_wire.IndexRing.is_empty r = ok (decide (r.len.val = 0)) := by
-  unfold pipeline_wire.IndexRing.is_empty
-  congr 1; simp [UScalar.eq_equiv]
+  by_cases empty : r.len = 0#u32
+  · simp only [pipeline_wire.IndexRing.is_empty,empty,lit,decide_true]
+  · have nonzero : ¬r.len.val = 0 := fun h => empty (UScalar.eq_of_val_eq h)
+    simp only [pipeline_wire.IndexRing.is_empty,empty,nonzero,decide_false]
 
 /-- **Theorem (`ThreadsVerify.index_ring_front_exact`):** For any valid `IndexRing`,
     `front` returns `ringView r |>.head?` (`none` iff empty, `some (ringView r)[0]` otherwise). -/

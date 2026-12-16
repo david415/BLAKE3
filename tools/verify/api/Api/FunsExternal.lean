@@ -1,5 +1,5 @@
 module
-public import Api.Block
+public import Api.Scratch
 @[expose] public section
 open Aeneas Aeneas.Std Result
 namespace actual_api
@@ -21,6 +21,13 @@ def core.ops.range.RangeInclusive.contains {I T : Type _}
   if r.exhausted then ok false else
     let first ← lo.le r.start x
     if first then hi.le x r.«end» else ok false
+
+/-- The cold-call guard is a fresh half-open range. -/
+def core.ops.range.Range.contains {I T : Type _} (_ : core.cmp.PartialOrd I I)
+    (lo : core.cmp.PartialOrd I T) (hi : core.cmp.PartialOrd T I)
+    (r : core.ops.range.Range I) (x : T) : Result Bool := do
+  let first ← lo.le r.start x
+  if first then hi.lt x r.«end» else ok false
 
 /-- Rust's u64::trailing_zeros returns a u32, including 64 on zero. -/
 def core.num.U64.trailing_zeros (n : U64) : Result U32 :=

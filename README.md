@@ -47,9 +47,13 @@ Its checks go further than most:
 
 - **Symbolic Z3 proofs** check assembly kernels. **Lean 4 source proofs** check parts of
   the Rust tree, dispatch, scalar compression, streaming hash and XOF against the C2SP
-  specification. For AArch64 Darwin they check `TreeHasher::hash` at
-  **every input length** under [explicit contracts for each path](tools/verify/api/README.md#whole-messages-on-aarch64).
-  For messages up to 1,024 bytes an existing hasher needs only successful
+  specification. On Arm64 macOS and x86-64 Linux and macOS, you can [prepare a
+  context once and reuse it](tools/verify/api/README.md#reusing-a-derive-key-context).
+  For every message length the proof checks `TreeHasher::hash` and
+  `convenience::hash_with` against the same C2SP bytes, including the hash of
+  the context itself. It assumes startup and the stated native worker contracts.
+  On [Arm64 macOS](tools/verify/api/README.md#whole-messages-on-aarch64),
+  for messages up to 1,024 bytes an existing hasher needs only successful
   startup and a scalar kernel. Longer messages rely on child values or batch operations,
   parent compression and, above 2,048 bytes, successful platform acquisition.
   On **0–64 bytes** the result also agrees with `compress_at(input, 0)`
@@ -61,7 +65,8 @@ Its checks go further than most:
   alone, and a seek past the end stops at EOF rather than wrapping.
   Run `python3 tools/verify/api/run.py`
   to extract and replay both `dev` and `release` proofs as CI does (Rust `nightly-2026-11-25`,
-  Charon `0.1.341`, Aeneas `nightly-2026.12.12-b89ab1e`, Lean `4.36.0` with `leanchecker`).
+  Charon `0.1.341`, Aeneas `nightly-2026.12.12-b89ab1e`, Lean `4.36.0` with
+  `leanchecker` and `leanchecker-paranoid`). Add `--suite all-targets` for Intel macOS.
   [QUALITY.md](QUALITY.md) explains the assumptions and limits.
 - **Causal Testing and planted-fault controls:** every landing verifies red→green
   test causality (`cargo-causal`) alongside cross-family AI semantic

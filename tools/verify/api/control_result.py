@@ -10,15 +10,28 @@ if not __debug__:
 
 # A failed goal can leave simp arguments unused. When the recursive proof
 # term fails to elaborate, Lean can also report an unused termination hint.
-# Neither diagnostic is itself evidence that the proof rejected a fault.
-_SECONDARY = ('This simp argument is unused:', 'unused termination hints, function is not recursive')
+# Neither diagnostic nor a simplification stuck on its own is evidence.
+_SECONDARY = ('This simp argument is unused:', 'unused termination hints, function is not recursive',
+              '`simp` made no progress')
 _LOCATION = re.compile(r'^(.+\.lean):\d+:\d+: error(?:\([^)]*\))?: (.*)$')
 _PROOF_ERRORS = ('unsolved goals', 'Tactic `', 'Type mismatch', 'Application type mismatch',
-                 'Not a definitional equality: the left-hand side', 'omega could not', '`simp` made no progress')
+                 'Not a definitional equality: the left-hand side', 'omega could not')
 _UNLOCATED = re.compile(r'(?:^|:)\s*error(?:\([^)]*\))?:', re.I)
 # A tactic diagnostic can continue with the actual failure on a later line.
 _INVALID = ('timeout', 'timed out', 'maximum number of steps', 'maximum recursion depth', 'deep recursion',
             'excessive memory consumption', 'out of memory', 'stack overflow', 'unknown identifier', 'unknown constant')
+
+
+# These guard mutations previously left only a stuck simplification. Require
+# the complete left and right sides, plus any local facts that identify the
+# disputed input. In particular an inverted FIFO must fail in both cases.
+_GUARDS = {
+    'level_of_pow2': [('core.num.U64.trailing_zeros 3#u64', 'fail Error.assertionFailure')],
+    'level_of_skip_power_of_two': [('core.num.U64.trailing_zeros q', 'fail Error.assertionFailure',
+                                   'hq : len / 1024#u64 = ok q', 'check : core.num.U64.is_power_of_two q = ok false')],
+    'index_ring_is_empty_inverted': [('ok (0#u32 != 0#u32)', 'ok true', 'empty : r.len = 0#u32'),
+                                     ('ok (r.len != 0#u32)', 'ok false', 'empty : ¬r.len = 0#u32')],
+}
 
 
 def require_rejection(name: str, module: str, rc: int, output: str) -> str:
@@ -50,7 +63,34 @@ def require_rejection(name: str, module: str, rc: int, output: str) -> str:
         found = found or line
     if not found:
         raise refusal(output)
+    if name in _GUARDS:
+        goals = equalities(name, found, output)
+        assert len(goals) == len(_GUARDS[name]), (name, goals)
+        for (facts, lhs, rhs), (left, right, *expected) in zip(goals, _GUARDS[name], strict=True):
+            assert (lhs, rhs) == (left, right), (name, lhs, rhs)
+            assert all(term in facts.splitlines() for term in expected), (name, facts)
     return found
+
+
+def equalities(name, proof_error, errors):
+    """Separate the local hypotheses from each actual failed equation.
+    Never collect terms from hints or from another diagnostic.
+    """
+    assert proof_error.endswith('unsolved goals') and proof_error in errors.splitlines(), name
+    results = []
+    for block in re.split(r'(?m)^.+\.lean:\d+:\d+: error(?:\([^)]*\))?: ', errors)[1:]:
+        kind, _, detail = block.partition('\n')
+        if kind in _SECONDARY:
+            continue
+        assert kind == 'unsolved goals', (name, kind)
+        lines = re.findall(r'(?m)^⊢ [^\n]*(?:\n +[^\n]*)*', detail)
+        assert len(lines) == detail.count('⊢') == 1, (name, lines)
+        # A guard on either side may itself contain `if ... = true then`.
+        sides = re.split(r' = (?!true then )', ' '.join(lines[0][2:].split()))
+        assert len(sides) == 2, (name, lines)
+        results.append((detail.partition('⊢')[0], *sides))
+    assert results, name
+    return results
 
 
 def check_mutation(driver, folder, name, file, old, new, profile, module, timeout):

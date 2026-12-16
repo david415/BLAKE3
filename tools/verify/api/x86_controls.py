@@ -8,6 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from control_result import check_mutation
+import entry_faults
 SPLIT = '    assert!(len > CHUNK_LEN as u64, "a chunk or less does not split");'
 
 CASES = [
@@ -45,11 +46,13 @@ CASES = [
      '0, self.flags | crate::PARENT | crate::ROOT);',
      '0, self.flags | crate::PARENT);', 'dev', 'Backend'),
     ('release_split', 'throughput.rs', SPLIT, '    #[cfg(debug_assertions)]\n' + SPLIT, 'release', 'Split'),
-]
+] + entry_faults.cases(arm=False)
 
 
 def reject(folder, name, file, old, new, profile, module):
-    proof_error, _ = check_mutation('x86_check.py', folder, name, file, old, new, profile, module, 360)
+    proof_error, errors = check_mutation('x86_check.py', folder, name, file, old, new, profile, module, 360)
+    if name.startswith('x86-entry-'):
+        entry_faults.require(name, profile, proof_error, errors)
     print(f'{name}: rejected in {profile} at {proof_error}', flush=True)
 
 

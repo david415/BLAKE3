@@ -13,17 +13,17 @@ theorem maxDegree_le : maxDegree.val ≤ 128 := by decide
 theorem twiceMaxDegree_eq : twiceMaxDegree.val = 2 * maxDegree.val := by decide
 
 /-- External observations, not statements that they are correct. Only the
-    tiny FFI call, initialized platform and context setup can come from here.
-    In particular no slot for compress_at, packing, or digest encoding. -/
+    in-place shim, initialized platform and cold prefetch can come from here.
+    In particular no slot for context hashing or key decoding. -/
 class Runtime where
   kernel : Bool → CV → Block → U64 → U64 → Result CV
   detect : Result platform.Platform
-  context : Str → Result ContextKey
+  prefetch : Usize → platform.Platform → Bool → Result Unit
 
 variable [host : Runtime]
 abbrev neon_hybrid.call_in_place := host.kernel
 abbrev platform.Platform.detect := host.detect
-abbrev throughput.context_key := host.context
+abbrev prefetch_cold := host.prefetch
 
 /- Additional conversion not yet specialized in the pinned prelude. -/
 def U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from (x : Usize) :=

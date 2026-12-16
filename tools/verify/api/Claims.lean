@@ -5,7 +5,7 @@ import Dispatch
 import Root.Join
 import FlowCheck
 import Hot
-import HashAll
+import Entry
 
 #print axioms Split.left_len
 #print axioms Split.walk
@@ -92,3 +92,21 @@ import HashAll
 #print axioms HashAll.keyed
 #print axioms HashAll.prepared
 #print axioms HashAll.derive
+#print axioms HashRoute.start
+#print axioms OneBlock.load
+#print axioms OneBlock.setup
+#print axioms OneBlock.scratch
+#print axioms Serial.realized
+#print axioms Serial.route
+#print axioms Serial.from_platform
+#print axioms Entry.first
+#print axioms Entry.regular
+#print axioms Entry.cold
+#print axioms Entry.context
+#print axioms Entry.mode
+#print axioms Entry.hash_with
+#print axioms Entry.plain
+#print axioms Entry.receiver
+#print axioms Entry.equivalent
+#print axioms Entry.derive
+#print axioms Entry.window

@@ -151,7 +151,7 @@ theorem prepared (laws : Inputs host pending hot) (key : ContextKey) (own : Bool
 
 /-- Only the raw context mode needs the separate first phase to be correct. -/
 theorem derive (laws : Inputs host pending hot) (ctx : Str) (key : ContextKey)
-    (obtained : host.context ctx = ok key)
+    (obtained : context_key ctx = ok key)
     (firstPhase : bytes key.val = Blake3.blake3 Blake3.IV Blake3.DERIVE_KEY_CONTEXT (bytes ctx.val) 32)
     (own : Bool) (x : Input) :
     Hot.call (.DeriveKey ctx) own x = ok (Blake3.derive_key (bytes ctx.val) (bytes x.val) 32).data.toList := by

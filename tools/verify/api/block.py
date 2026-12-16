@@ -1,12 +1,13 @@
-"""AArch64 block and tree translation bindings. See hot.py for branch separation."""
+"""Block and tree translation bindings. See hot.py for AArch64 branch separation."""
 from hashlib import sha256
 import re
 
+ENTRY = ['throughput::context_key', 'convenience::hash', 'convenience::hash_with']
 ROOTS = ['throughput::TreeHasher::new', 'throughput::TreeHasher::on_this_core',
          'throughput::TreeHasher::compress_at', 'Hash::as_bytes',
          'throughput::TreeHasher::compress_many_at_trunc16']
 CUTS = {'platform::_::detect': 'platform.Platform.detect',
-        'throughput::context_key': 'throughput.context_key',
+        'prefetch_cold': 'prefetch_cold',
         'neon_hybrid::call_in_place': 'neon_hybrid.call_in_place'}
 PENDING = {f'tree::_::{n}':f'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.{n}'
            for n in ('chunks','parents','children','subtree')}
@@ -22,7 +23,10 @@ CUTS.update(HOT)
 DROP = 'platform.Sme2Turn.Insts.CoreOpsDropDrop.drop'
 CUTS['platform::_::drop'] = DROP
 CHUNKS = 'core.slice.iter.ChunksExactMut'
-MODELS = {'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut', 'core.slice.Slice.as_ptr',
+SLOT = 'core.mem.maybe_uninit.MaybeUninit'
+ENTRY_MODELS = {SLOT + '.write', SLOT + '.uninit', 'core.str.Str.as_bytes'}
+MODELS = ENTRY_MODELS | {'core.ops.range.Range.contains',
+          'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut', 'core.slice.Slice.as_ptr',
           'core.slice.SliceArray.as_flattened', 'core.num.U64.trailing_zeros',
           CHUNKS+'.Insts.CoreIterTraitsIteratorIteratorMutASlice.next',
           'U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from'}
@@ -34,6 +38,30 @@ CLAIMS.update({
     'OneBlock.selected': ['Ready'], 'OneBlock.scalar': ['C1'], 'OneBlock.rejected': [],
     'OneBlock.packed': [], 'OneBlock.Encode.invalid_width': [], 'OneBlock.instance_exists': [],
 })
+
+# Requiring the entry definitions keeps the raw context and serial worker
+# in the export, even if a root is inadvertently dropped from the extraction.
+ENTRY_DEFS = ['Entry.domainOf', 'Entry.prepare', 'Entry.output', 'OneBlock.call'] + [
+    'actual_api.' + n for n in ('throughput.context_key', 'throughput.TreeHasher.hash',
+        'convenience.hash_with', 'convenience.hash', 'Mode.key', 'Mode.key_and_flags',
+        'domain.Domain.from_mode', 'hash_serial', 'hash_serial_cold', 'hash_serial_from',
+        'hash_serial_on', 'tree.hash', 'platform.Sme2Turn.take', 'platform.Sme2Turn.impl.platform',
+        'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.chunk_root')]
+
+
+def entry_claims(arm):
+    regular = ['Serial.Lower']
+    cold = regular + (['Serial.Prefetch'] if arm else [])
+    # On x86 the hot and cold paths have identical external obligations.
+    tree = ['HashAll.Inputs'] if arm else []
+    return {'HashRoute.start': [], 'OneBlock.load': ['DomainOf'], 'OneBlock.setup': ['DomainOf'],
+            'OneBlock.scratch': ['DomainOf'], 'Serial.realized': [], 'Serial.route': [],
+            'Serial.from_platform': regular + (['Serial.Prefetch if cold'] if arm else []),
+            'Entry.first': [], 'Entry.regular': regular, 'Entry.cold': cold, 'Entry.context': regular,
+            'Entry.mode': regular, 'Entry.hash_with': cold, 'Entry.plain': cold,
+            'Entry.receiver': regular + tree, 'Entry.equivalent': cold + tree,
+            'Entry.derive': cold + tree, 'Entry.window': regular}
+
 
 # Changes require review of the evidence, NOT because Lean checks these
 # files. The proofs are conditional on the stated service contracts.
@@ -50,16 +78,27 @@ NATIVE = {
 }
 
 
+def review_calls(root, arm):
+    entry = (('lib.rs', 'fn prefetch_cold(', '454e2ff47613686ee52bac7523e4e0e398a964ff614845a189c61c9aa9e66684')
+             if arm else ('ffi_chunk_root.rs', 'fn chunk_root(', '7d4e359de7897a2898a70dbfd6ea5c00bf93a4e90f1b80dcbe82d5c026617582'))
+    drop = ('platform.rs', 'impl Drop for Sme2Turn {', '464ec49d3b9b9565a615296fefa41f26935dfabd9cafabc60dc3eb8cae7637f4')
+    for file, start, digest in (entry, drop):
+        text = (root/'src'/file).read_text()
+        assert text.count(start) == 1
+        i = text.index(start)
+        body = text[i:text.index('\n}', i)+2]
+        assert sha256(body.encode()).hexdigest() == digest, f'review native boundary: {start}'
+
+
 def reviewed(root, inputs):
+    review_calls(root, arm=True)
     for name, digest in NATIVE.items():
         assert inputs[name] == digest, f'review native evidence: {name}'
     src = (root/'src/ffi_neon_hybrid.rs').read_text()
     trace = (root/'src/trace.rs').read_text()
-    platform = (root/'src/platform.rs').read_text()
     for text, start, digest in (
         (src, 'unsafe fn hash_chunk_with<', '9d6fc7a05e158e9c6be6ff211130cafac6b7bf0939f0b1d437d4564ec6ef21b9'),
         (src, 'pub fn hash_two_chunks_unrolled(', 'f4627cd67d413f9d4168dcf836648d82e346819b176434efbdf9f7c407d0c625'),
-        (platform, 'impl Drop for Sme2Turn {', '464ec49d3b9b9565a615296fefa41f26935dfabd9cafabc60dc3eb8cae7637f4'),
         (src, 'fn call_in_place<', '9c277a5d2d453ad070503aaa5ed9c276a0fd56654f2506b0aa85501f452cbfc2'),
         (trace, 'pub(crate) fn ran_kernel(', '7e201abdd2e838ca0565cbec0a3445abb72659d82cda509ba8bb3c3c83f83959')):
         assert text.count(start) == 1
@@ -124,6 +163,59 @@ def bind_prefix(funs):
     return bound
 
 
+def source_files(crate, original, arm):
+    """Match every local source Charon captured to the checkout snapshot."""
+    seen = set()
+    for f in crate['files']:
+        if f and f['crate_name'] == 'blake3_servil_core':
+            name = f['name']['Local']
+            assert name not in seen and original.get(name) == sha256(f['contents'].encode()).hexdigest(), name
+            seen.add(name)
+    required = {'src/lib.rs', 'src/throughput.rs', 'src/ffi_packed.rs', 'src/convenience.rs',
+                'src/tree.rs', 'src/platform.rs', 'src/hasher.rs', 'src/trace.rs'}
+    required |= {'src/ffi_neon_hybrid.rs'} if arm else {'src/ffi_chunk_root.rs', 'src/ffi_avx512.rs', 'src/ffi_sse41.rs'}
+    assert required <= seen, required - seen
+    return sorted(seen)
+
+
+def storage(raw, tr):
+    names = [d['lean_name'] for d in tr['types'] if d['lean_file'] == 'TypesExternal_Template.lean']
+    assert names == [SLOT, CHUNKS]
+    template = (raw/'TypesExternal_Template.lean').read_text()
+    assert re.findall(r'^axiom (.*)$', template, re.M) == [n + ' (T : Type _) : Type' for n in names]
+
+
+def services(funs, arm):
+    """Bind the service parameters and only qualify paths shadowed by
+    local `platform` and `domain`. Do not rewrite any call arguments.
+    """
+    ns = b'namespace actual_api\n'
+    args = b'variable [host : Runtime] [pending : Pending] '
+    host = args + (b'[groups : TweakGroups] ' if arm else b'') + b'[hot : RootCalls]\n'
+    use = b'platform.Platform.compress_in_place platform '
+    assert args not in funs and funs.count(ns) == funs.count(use) == 1
+    assert b'actual_api.' not in funs
+    bound = funs.replace(ns, ns + host).replace(use, b'actual_api.' + use)
+    for name, prefix, count in ((b'hash_serial_from', b'platform.Sme2Turn.', 3 if arm else 2),
+                                (b'Mode.key_and_flags', b'domain.Domain.impl.', 2)):
+        header = b'def ' + name + b'\n'
+        assert bound.count(header) == 1
+        before, _, rest = bound.partition(header)
+        body, sep, after = rest.partition(b'\n\n')
+        start = '← '.encode()
+        assert body.count(start + prefix) == count
+        body = body.replace(start + prefix, start + b'actual_api.' + prefix)
+        bound = before + header + body + sep + after
+    if not arm:
+        # Unlike Arm, x86 emits the no-op `take` itself. Its argument
+        # shadows the namespace in the return type, not in a call.
+        result = b'(platform : platform.Platform) (sme2_sized : Bool) :\n  Result platform.Sme2Turn'
+        assert bound.count(result) == 1
+        bound = bound.replace(result, result.replace(b'Result platform.', b'Result actual_api.platform.'))
+    assert bound.replace(host, b'').replace(b'actual_api.', b'') == funs
+    return bound
+
+
 def bind(raw, gen, tr, crate, diagnostics, models):
     """Check Runtime, Pending, TweakGroups and RootCalls in LLBC and Aeneas."""
     opaque = {d['def_id']: d['lean_name'] for d in tr['functions'] if d['is_opaque'] and d['is_local']}
@@ -134,22 +226,12 @@ def bind(raw, gen, tr, crate, diagnostics, models):
     assert {d['lean_name'] for d in tr['functions'] if d['is_opaque']} == models | set(CUTS.values())
     assert {p.name for p in raw.glob('*.lean')} == {
         'Funs.lean','Types.lean','FunsExternal_Template.lean','TypesExternal_Template.lean'}
-    assert [d['lean_name'] for d in tr['types'] if d['lean_file']=='TypesExternal_Template.lean'] == [CHUNKS]
-    t = (raw/'TypesExternal_Template.lean').read_text()
-    assert re.findall(r'^axiom (.*)$', t, re.M) == [CHUNKS+' (T : Type _) : Type']
+    storage(raw, tr)
     funs = (raw/'Funs.lean').read_bytes()
     warnings = iterator_models(diagnostics, funs)
     assert funs.count(b'Iterator.zip.trait_default') == 3
     assert funs.count(b'Zip.Insts.CoreIterTraitsIteratorIteratorPair.next') == 3
-    ns = b'namespace actual_api\n'
-    host = b'variable [host : Runtime] [pending : Pending] [groups : TweakGroups] [hot : RootCalls]\n'
-    # Parameter `platform` shadows the namespace in one invocation.
-    # Keep this qualification independent of the dispatcher's reversible bindings.
-    use = b'platform.Platform.compress_in_place platform '
-    assert funs.count(ns) == funs.count(use) == 1
-    qualified = b'actual_api.' + use
-    bound = funs.replace(ns, ns+host).replace(use, qualified)
-    assert bound.replace(host, b'').replace(qualified, use) == funs
+    bound = services(funs, arm=True)
     (gen/'Api').mkdir()
     (gen/'Api/Types.lean').write_bytes((raw/'Types.lean').read_bytes())
     (gen/'Api/Funs.lean').write_bytes(bind_prefix(bind_dispatch(bound)))
@@ -158,11 +240,12 @@ def bind(raw, gen, tr, crate, diagnostics, models):
     return warnings
 
 
-def signatures(template, funs, models):
+def signatures(template, funs, models, cuts=CUTS, pending=PENDING, hot=HOT):
     """Type-check every supplied service under the same pointer model."""
     assert b'CoreOpsDropDrop' not in funs, 'review destructor invocation'
     examples = ['import Api.Funs', 'open Aeneas Aeneas.Std Result actual_api',
-                'example (T : Type) : Type := actual_api.'+CHUNKS+' T']
+                'example (T : Type) : Type := actual_api.'+CHUNKS+' T',
+                'example (T : Type) : Type := actual_api.'+SLOT+' T']
     seen = set()
     for name, sig in re.findall(r'^axiom\s+([\w.]+)(.*?)(?=\n\n|\Z)', template, re.M | re.S):
         assert name not in seen
@@ -173,11 +256,11 @@ def signatures(template, funs, models):
         pointer = name in ('core.slice.Slice.as_ptr', 'neon_hybrid.hash_chunk_with')
         assert sig.count('ConstRawPtr') == int(pointer) and 'PrefixPtr' not in sig
         sig = sig.replace('ConstRawPtr', 'PrefixPtr')
-        ext = name in CUTS.values()
-        slot = ('RootCalls' if name in HOT.values() else 'TweakGroups' if name == GROUPS
-                else 'Pending' if name in PENDING.values() else 'Runtime')
+        ext = name in cuts.values()
+        slot = ('RootCalls' if name in hot.values() else 'TweakGroups' if name == GROUPS
+                else 'Pending' if name in pending.values() else 'Runtime')
         args = (' r' if ext else '') + ''.join(' '+v for v in re.findall(r'[({](\w+)\s*:\s+', sig))
         examples.append('example' + (f' (r : {slot})' if ext else '') + sig.rstrip() +
                         ' := @actual_api.' + name + args)
-    assert seen == models | set(CUTS.values()) and len(seen) == template.count('axiom')
+    assert seen == models | set(cuts.values()) and len(seen) == template.count('axiom')
     return '\n'.join(examples)+'\n'

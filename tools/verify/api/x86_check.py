@@ -1,7 +1,7 @@
 """Check both Cargo translations (`dev` and `release`) on x86-64, including the
 pure-Rust `compress_in_place_x86_scalar_le32` BLAKE3 compressor, the CPUID/XCR0
 feature lattice, `left_chunks`/`level_of`, `TreeHasher`, `root_hash`, and
-`PlatformKernels` (4/7 concrete methods).
+`PlatformKernels` (including the handoff to the single-chunk worker).
 
     python3 -I -B tools/verify/api/x86_check.py NEW_DIRECTORY [TARGET]
 
@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[3]
 API = Path('tools/verify/api')
 X86 = API / 'x86'
 sys.path.insert(0, str(ROOT / API))
+import block
 from certificate import replay
 
 SPEC = Path('c2sp/BLAKE3')
@@ -44,21 +45,21 @@ ROOTS = [
     'throughput::Cv::unset', 'throughput::TreeHasher::root_hash', 'hash_serial_on',
     'platform::x86_platform', 'platform::features_of', 'platform::os_saves_avx',
     'platform::cpuid_has_leaf', 'platform::family', 'platform::wide_cpu',
-]
+] + block.ENTRY + ['throughput::TreeHasher::hash']
 RUNTIME_CUTS = {
     'platform::_::detect': 'platform.Platform.detect',
     'platform::wide_avx512': 'platform.wide_avx512',
-    'throughput::context_key': 'throughput.context_key',
     'sse41::compress_in_place': 'sse41.compress_in_place',
     'avx512::compress_in_place': 'avx512.compress_in_place',
 }
 PENDING = {
     f'tree::_::{n}': f'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.{n}'
-    for n in ('chunks', 'parents', 'chunk_root')
+    for n in ('chunks', 'parents')
 }
-CUTS = RUNTIME_CUTS | PENDING
-CHUNKS = 'core.slice.iter.ChunksExactMut'
-MODELS = {
+HOT = {'chunk_root::chunk_root': 'chunk_root.chunk_root'}
+CUTS = RUNTIME_CUTS | PENDING | HOT | {'platform::_::drop': block.DROP}
+CHUNKS = block.CHUNKS
+MODELS = block.ENTRY_MODELS | {
     'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut',
     'core.slice.SliceArray.as_flattened', 'core.num.U64.trailing_zeros',
     CHUNKS + '.Insts.CoreIterTraitsIteratorIteratorMutASlice.next',
@@ -70,12 +71,12 @@ MODELS = {
 
 # Modules resolved in order from: SPEC, gen (Aeneas output), X86 (x86-specific), or API (shared).
 X86_OWN = {'Api/Block', 'Api/FunsExternal', 'ScalarCompress', 'Kernel', 'Packed', 'Public',
-           'Root/Parent', 'Backend', 'Features', 'Helpers', 'Claims'}
+           'Root/Parent', 'Backend', 'Route', 'Features', 'Helpers', 'Claims'}
 MODULES = (
-    'Api/TypesExternal Api/Types Api/Block Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
+    'Api/TypesExternal Api/Types Api/Block Api/Scratch Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
     'Checked Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
-    'Walk/Hash Walk/Model Window Bytes Key ScalarCompress Kernel Encode Packed Public BlockClaims '
-    'Root/Place Root/Last Root/Parent Root/Join Backend Features Helpers Claims'
+    'Walk/Hash Walk/Model Window Bytes Key Initial ScalarCompress Kernel Encode Packed Public BlockClaims '
+    'Root/Place Root/Last Root/Parent Root/Join Backend Route Entry Features Helpers Claims'
 ).split()
 
 NATIVE = 'not run here; run prove_x86.py compress_in_place_sse41 compress_in_place_avx512 separately'
@@ -105,8 +106,11 @@ CLAIMS = {
     'X86Features.features_of_spec': [], 'X86Features.features_of_lattice_sound': [],
     'X86Features.x86_platform_spec': [],
     'Helpers.left_chunks_spec': [], 'Helpers.level_of_spec': [],
+    'Backend.chunkArgs': [], 'HashAll.route': ['Ready'], 'HashAll.hash': ['HashAll.Inputs'],
 }
+CLAIMS.update(block.entry_claims(arm=False))
 REQUIRED = ['Blake3.' + n for n in ('BLAKE3_COMPRESS', 'blake3', 'keyed_hash', 'hash', 'derive_key', 'leftCount', 'tree.go')]
+REQUIRED += block.ENTRY_DEFS
 LOWERINGS = Counter({
     'U64.sub': 2, 'U32.sub': 5, 'U64.shl': 5, 'U64.mul': 2, 'Usize.mul': 3,
     'Usize.add': 2, 'U64.add': 4, 'U32.shl': 8, 'U32.shr': 2, 'U32.add': 2,
@@ -164,7 +168,7 @@ def compiler(trace, sysroot, work, target):
                 args=[a.replace(str(work), '$BUILD') for a in args])
 
 
-def bind(raw, gen, diagnostics, profile, target):
+def bind(raw, gen, diagnostics, profile, target, original):
     llbc = json.loads((raw / 'api.llbc').read_bytes())
     tr = json.loads((raw / 'translation.json').read_bytes())
     crate = llbc['translated']
@@ -184,7 +188,7 @@ def bind(raw, gen, diagnostics, profile, target):
     assert {d['lean_name'] for d in tr['functions'] if d['is_opaque']} == MODELS | set(CUTS.values())
     assert {p.name for p in raw.glob('*.lean')} == {
         'Funs.lean', 'Types.lean', 'FunsExternal_Template.lean', 'TypesExternal_Template.lean'}
-    assert [d['lean_name'] for d in tr['types'] if d['lean_file'] == 'TypesExternal_Template.lean'] == [CHUNKS]
+    block.storage(raw, tr)
     clean = re.sub(r'\x1b\[[0-9;]*m', '', diagnostics)
     warnings = [s for s in clean.splitlines() if s.startswith('[Warn')]
     assert len(warnings) == 1 and "information for item 'zip'" in warnings[0] and '[Error' not in clean
@@ -192,33 +196,18 @@ def bind(raw, gen, diagnostics, profile, target):
     funs = (raw / 'Funs.lean').read_bytes()
     assert funs.count(b'Iterator.zip.trait_default') == 3
     assert funs.count(b'Zip.Insts.CoreIterTraitsIteratorIteratorPair.next') == 3
-    ns, host = b'namespace actual_api\n', b'variable [host : Runtime] [pending : Pending]\n'
-    use = b'platform.Platform.compress_in_place platform '
-    assert funs.count(ns) == funs.count(use) == 1
-    qualified = b'actual_api.' + use
-    bound = funs.replace(ns, ns + host).replace(use, qualified)
-    assert bound.replace(host, b'').replace(qualified, use) == funs
+    bound = block.services(funs, arm=False)
     (gen / 'Api').mkdir()
     (gen / 'Api/Types.lean').write_bytes((raw / 'Types.lean').read_bytes())
     (gen / 'Api/Funs.lean').write_bytes(bound)
 
     template = (raw / 'FunsExternal_Template.lean').read_text()
-    examples = ['import Api.Funs', 'open Aeneas Aeneas.Std Result actual_api',
-                'example (T : Type) : Type := actual_api.' + CHUNKS + ' T']
-    seen = set()
-    for name, sig in re.findall(r'^axiom\s+([\w.]+)(.*?)(?=\n\n|\Z)', template, re.M | re.S):
-        assert name not in seen
-        seen.add(name)
-        ext = name in CUTS.values()
-        slot = 'Pending' if name in PENDING.values() else 'Runtime'
-        args = (' r' if ext else '') + ''.join(' ' + v for v in re.findall(r'[({](\w+)\s*:\s+', sig))
-        examples.append('example' + (f' (r : {slot})' if ext else '') + sig.rstrip() +
-                        ' := @actual_api.' + name + args)
-    assert seen == MODELS | set(CUTS.values()) and len(seen) == template.count('axiom')
-    (gen / 'Signatures.lean').write_text('\n'.join(examples) + '\n')
-
-    functions = [('actual_api.' if d['is_opaque'] else '') + d['lean_name'] for d in tr['functions']]
-    return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS,
+    (gen / 'Signatures.lean').write_text(block.signatures(template, funs, MODELS, CUTS, PENDING, HOT))
+    drop, = [d for d in tr['functions'] if d['lean_name'] == block.DROP]
+    assert drop['is_local'] and drop['is_opaque'] and drop['lean_file'] == 'FunsExternal_Template.lean'
+    functions = [('actual_api.' if d['is_opaque'] else '') + d['lean_name'] for d in tr['functions'] if d is not drop]
+    return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS, unused=block.DROP,
+                captured=block.source_files(crate, original, arm=False),
                 cuts=sorted(CUTS.values()), functions=functions, warning='zip',
                 raw={p.name: digest(p) for p in raw.iterdir() if p.is_file()})
 
@@ -273,6 +262,7 @@ def check(work, profile, target):
         shutil.copyfile(ROOT / n, root / n)
     shutil.copyfile(root / 'tools/release/Cargo.lock', root / 'Cargo.lock')
     assert inputs(root) == original
+    block.review_calls(root, arm=False)
     assert digest(root / SPEC / 'Blake3.lean') == REFERENCE
     assert digest(root / SPEC / 'Theorems.lean') == THEOREMS_REF
 
@@ -320,7 +310,7 @@ def check(work, profile, target):
         'aeneas', '-backend', 'lean', '-dest', raw, '-namespace', 'actual_api',
         '-split-files', '-no-progress-bar', '-emit-json', '-max-heartbeats', '8000000',
         '-max-recdepth', '16000', '-print-error-emitters', '-filter-trait-methods', llbc])
-    interface = bind(raw, gen, diagnostics, profile, target)
+    interface = bind(raw, gen, diagnostics, profile, target, original)
     sources = {}
     for name in MODULES:
         if name in ('Blake3', 'Theorems'):
@@ -372,6 +362,7 @@ def both(output, target=DEFAULT_TARGET):
     output.mkdir()
     a, b = (check(output / p, p, target) for p in ('dev', 'release'))
     assert a['inputs'] == b['inputs']
+    assert a['extraction']['captured'] == b['extraction']['captured']
     assert a['extraction']['functions'] == b['extraction']['functions'] and a['fixtures'] == b['fixtures']
     assert all(b['sources'][n] == h for n, h in a['sources'].items() if n != 'Api/Funs')
     profile_delta(*[(output / p / 'raw/Funs.lean').read_text() for p in ('dev', 'release')])

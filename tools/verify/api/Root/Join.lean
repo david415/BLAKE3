@@ -113,6 +113,8 @@ theorem rebuild (ready : Ready host) (native : C1u host) (s : TreeHasher) (x : I
   · intro m ne
     rw [run,ite_eq_right (by rw [total]; exact fun eq => ne (UScalar.eq_of_val_eq eq.symm))]
 
+variable [pending : Pending] [hot : RootCalls]
+
 /-- The public sequence for a caller importing the correct child CVs.
     `DomainOf` records the observed context key for a raw context, not a
     claim about first-phase hashing. The other three modes need no service. -/

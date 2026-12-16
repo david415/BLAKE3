@@ -112,10 +112,10 @@ theorem level_of_refuses [ExtraRuntime] (len : U64)
       have h3 : (len.val / 1024).isPowerOfTwo = false := by rcases hbad with h | h | h <;> tauto
       obtain ⟨q, hq, hqv⟩ := u64_div_1024 len
       have hnp : q.val.isPowerOfTwo = false := by rw [hqv]; exact h3
-      simp only [throughput.level_of, chunk_const, massert, hge, hr, hr0, hq,
-                 core.num.U64.is_power_of_two, UScalar.is_power_of_two, hnp,
-                 Bool.false_eq_true, ↓reduceIte, bind_ok]
-      simp
+      have check : core.num.U64.is_power_of_two q = ok false := by
+        simp [core.num.U64.is_power_of_two, UScalar.is_power_of_two, hnp]
+      simp only [throughput.level_of, chunk_const, massert, hge, hr, hr0, hq, check,
+                 Bool.false_eq_true, ↓reduceIte, bind_ok, bind_fail]
 
 /-- Canonical packed coordinate `((level + 1) << 56) + index` as a natural number. -/
 def placeNat (level index : Nat) : Nat := (level + 1) * 2 ^ 56 + index

@@ -31,14 +31,14 @@ LEAN = '611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9'
 AENEAS = 'nightly-2026.12.12-b89ab1e'
 ROOTS = block.ROOTS + ['tree::wide', 'tree::root_children', 'tree::hash', 'throughput::Cv::at',
                        'throughput::LastCv::at', 'throughput::Cv::unset', 'throughput::TreeHasher::root_hash',
-                       'hash_serial_on', 'ffi_packed::run_packed_aarch64', 'throughput::TreeHasher::hash']
+                       'hash_serial_on', 'ffi_packed::run_packed_aarch64', 'throughput::TreeHasher::hash'] + block.ENTRY
 MODELS = block.MODELS | {'Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from',
                         'core.num.error.TryFromIntError.Insts.CoreFmtDebug.fmt', 'core.ops.range.RangeInclusive.contains'}
-MODULES = ('Api/TypesExternal Api/Types Api/Block Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
+MODULES = ('Api/TypesExternal Api/Types Api/Block Api/Scratch Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
            'Checked Dispatch Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
-           'Walk/Hash Walk/Model Window Bytes Chaining Key Kernel Encode Packed Public BlockClaims Tweak '
+           'Walk/Hash Walk/Model Window Bytes Chaining Key Initial Kernel Encode Packed Public BlockClaims Tweak '
            'Root/Place Root/Last Root/Parent Root/Join Hot ChunkInput ChunkKernel Backend HashRoute HashAll '
-           'Flow FlowCheck Claims').split()
+           'Route Entry Flow FlowCheck Claims').split()
 # External correctness hypotheses, not ordinary domain conditions on inputs.
 CLAIMS = {'Split.left_len': [], 'Split.walk': [], 'Split.refused': []}
 NATIVE = ('not run here: prove_hybrid.py c1 c1u for scalar kernels, prove_packed_aarch64.py for selected '
@@ -73,7 +73,9 @@ CLAIMS.update({'HashAll.one': ['Ready',UNROLLED], 'HashAll.same': ['Ready',UNROL
                'HashAll.hash': ['HashAll.Inputs'], 'HashAll.configured': ['HashAll.Inputs','DomainOf'],
                'HashAll.plain': ['HashAll.Inputs'], 'HashAll.keyed': ['HashAll.Inputs'],
                'HashAll.prepared': ['HashAll.Inputs'], 'HashAll.derive': ['HashAll.Inputs','context_key']})
+CLAIMS.update(block.entry_claims(arm=True))
 REQUIRED = ['Blake3.'+n for n in ('BLAKE3_COMPRESS', 'blake3', 'keyed_hash', 'hash', 'derive_key', 'leftCount', 'tree.go')]
+REQUIRED += block.ENTRY_DEFS
 REQUIRED += ['HotFlow.'+n+label for label in hot.READERS for n in ('original','separated')]
 REQUIRED += ['HotFlow.execute', 'HotFlow.run', 'Hot.C1out', 'Hot.padded', 'Hot.token', 'Hot.call',
              'actual_api.PrefixPtr.source', 'Blake3.chunkNode', 'Stream.Chunk.chainBlocks',
@@ -135,19 +137,6 @@ def compiler(trace, sysroot, work):
                 args=[a.replace(str(work), '$BUILD') for a in args])
 
 
-def source_files(crate, original):
-    """Check the local source captured by Charon against the checkout snapshot."""
-    seen = set()
-    for f in crate['files']:
-        if f and f['crate_name'] == 'blake3_servil_core':
-            name = f['name']['Local']
-            assert name not in seen and original.get(name) == sha256(f['contents'].encode()).hexdigest(), name
-            seen.add(name)
-    assert {'src/lib.rs', 'src/throughput.rs', 'src/ffi_packed.rs', 'src/ffi_neon_hybrid.rs',
-            'src/tree.rs', 'src/platform.rs'} <= seen
-    return sorted(seen)
-
-
 def bind(raw, gen, diagnostics, profile, original):
     # Reject new opaque calls. Compile the translation itself, not its axiom template.
     llbc = json.loads((raw/'api.llbc').read_bytes())
@@ -168,13 +157,25 @@ def bind(raw, gen, diagnostics, profile, original):
     assert drop['is_local'] and drop['is_opaque'] and drop['lean_file'] == 'FunsExternal_Template.lean'
     functions = [('actual_api.' if d['is_opaque'] else '') + d['lean_name'] for d in tr['functions'] if d is not drop]
     return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS, flow=flow, unused=block.DROP,
-                captured=source_files(crate, original),
+                captured=block.source_files(crate, original, arm=True),
                 cuts=sorted(block.CUTS.values()), functions=functions, warnings=warnings,
                 raw={p.name:digest(p) for p in raw.iterdir() if p.is_file()})
 
 
+def prefetch_delta(checked, release):
+    """Dev also checks CHUNK_LEN + 1 before the wrapping addition in
+    the cold prefetch range. Both operations are proved as emitted.
+    """
+    add = '    let _ ← CHUNK_LEN + 1#usize\n'
+    wrap = '    let i2 ← lift (Std.Usize.wrapping_add CHUNK_LEN 1#usize)\n'
+    assert checked.count(add) == checked.count(add + wrap) == release.count(wrap) == 1
+    assert checked.count(wrap) == 1 and add not in release
+    return checked.replace(add + wrap, wrap)
+
+
 def profile_delta(checked, release):
     """Check the observed lowering, after both proofs. Names like `i3` are not an ABI."""
+    checked = prefetch_delta(checked, release)
     # Aeneas wraps one `then do` over two lines before the SME2 count
     # multiplication in release. Compare this layout only; compile the original.
     release, joined = re.subn(r'(?m)^( +)then\n +do\n(?= +let \w+ ← lift \(Std.Usize.wrapping_mul \w+ 16#usize\))',

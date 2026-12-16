@@ -12,11 +12,6 @@ private theorem twice :
   have e : v = 2048#usize := UScalar.eq_of_val_eq (by rw [val,lit,lit])
   rwa [e] at pair
 
-private theorem start : SME2_SIZED_LEN = ok 16384#usize := by
-  obtain ⟨v,pair,val⟩ := Walk.limit 16#usize (by rw [lit,maxDegree,lit]; decide)
-  have e : v = 16384#usize := UScalar.eq_of_val_eq (by rw [val,lit,lit])
-  rw [SME2_SIZED_LEN,pair.1,e]
-
 private theorem indices (l r : Key) :
     (Std.Array.make 2#usize [l,r]).index_usize 0#usize = ok l ∧
     (Std.Array.make 2#usize [l,r]).index_usize 1#usize = ok r := by

@@ -50,6 +50,50 @@ fn every_tail_through_two_chunks_matches_official() {
     }
 }
 
+/// In the two-stage `derive_key` proof, the context and key material
+/// have *independent* lengths. Reuse the prepared key and four receivers
+/// across changes of input size. Compare to upstream, not just each other.
+#[test]
+fn reused_context_and_material_match_official() {
+    use blake3_servil_core::{convenience::hash_with, throughput::context_key};
+    blake3_servil_core::initialize();
+    let sizes = [0usize, 1, 63, 64, 65, 1023, 1024, 1025, 2047, 2048, 2049, 16383, 16384, 16385, 65535, 65536, 65537];
+    let bytes = message(65537);
+    let ascii = sizes.map(|n| (0..n).map(|i| (b'!' + (i % 93) as u8) as char).collect::<String>());
+    for context in ascii.iter().map(String::as_str).chain(["é\0β", "e\u{301}\0β"]) {
+        let len = context.len();
+        let key = context_key(context);
+        let raw = Mode::DeriveKey(context);
+        let cached = Mode::DeriveKeyWith(&key);
+        let tree = Tree::new(raw);
+        let pinned = Tree::new(raw).on_this_core();
+        let prepared = Tree::new(cached);
+        let local = Tree::new(cached).on_this_core();
+        let reference = blake3::Hasher::new_derive_key(context);
+        for n in sizes {
+            let input = &bytes[..n];
+            let mut oracle = reference.clone();
+            oracle.update(input);
+            let wanted = oracle.finalize();
+            for (name, receiver) in [("raw", &tree), ("pinned", &pinned), ("prepared", &prepared), ("local", &local)] {
+                assert_eq!(receiver.hash(input).as_bytes(), wanted.as_bytes(), "{name} context {len} material {n}");
+            }
+            assert_eq!(hash_with(raw, input).as_bytes(), wanted.as_bytes(), "cold context {len} material {n}");
+            assert_eq!(hash_with(cached, input).as_bytes(), wanted.as_bytes(), "cached context {len} material {n}");
+            if n <= BLOCK_LEN {
+                let mut xof = oracle.finalize_xof();
+                for t in [0, 1, (1u64 << 58) - 1] {
+                    let mut block = [0u8; 32];
+                    xof.set_position(t * 64);
+                    xof.fill(&mut block);
+                    assert_eq!(tree.compress_at(input, t).as_bytes(), &block, "raw XOF {len} {n} {t}");
+                    assert_eq!(local.compress_at(input, t).as_bytes(), &block, "local XOF {len} {n} {t}");
+                }
+            }
+        }
+    }
+}
+
 /// The lengths tried: every chunk count to 40 with a byte less, exact, and
 /// a byte more, and a few longer.
 fn lengths() -> Vec<usize> {

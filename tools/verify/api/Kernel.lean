@@ -25,13 +25,13 @@ def C1 (host : Runtime) : Prop :=
     host.kernel false cv b t (abi n f) = ok (compressed cv b t n.val f.val)
 
 /-- A consistency witness only, not a native implementation. Neither
-    context derivation nor the unrolled variant is needed in C1. -/
+    prefetch nor the unrolled variant is needed in C1. -/
 abbrev exampleHost (p : platform.Platform) : Runtime where
   kernel unrolled cv b t packed :=
     if unrolled then fail .panic else
     ok (compressed cv b t (packed.val / 2^24) (packed.val % 256))
   detect := ok p
-  context _ := fail .panic
+  prefetch _ _ _ := ok ()
 
 theorem consistent (p : platform.Platform) : C1 (exampleHost p) ∧ (exampleHost p).detect = ok p := by
   refine ⟨?_,rfl⟩

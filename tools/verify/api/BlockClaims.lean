@@ -4,7 +4,31 @@ import Public
     of extracted methods, `OneBlock.C1` for the exact native assumption. -/
 open Aeneas Aeneas.Std Result actual_api
 namespace OneBlock
-variable [host : Runtime]
+variable [host : Runtime] [pending : Pending] [hot : RootCalls]
+variable {m : Mode} {k : KeyWords} {f : UInt32}
+
+theorem complete (startup : Ready host) (native : C1 host) (mode : DomainOf host m k f)
+    (own : Bool) (x : S U8) (t : U64) :
+    call m own x t = if x.val.length ≤ 64 then ok (root32 k f (bytes x.val) t.val.toUInt64)
+      else fail .panic := by
+  obtain ⟨d,init,keys,flags⟩ := setup mode
+  have useCore : (if own then throughput.TreeHasher.impl.on_this_core ⟨d,false⟩ else ok ⟨d,false⟩) = ok ⟨d,own⟩ := by
+    cases own <;> rfl
+  simp only [call,init,bind_ok,useCore]
+  split
+  · rename_i h
+    obtain ⟨y,run,post⟩ := compress_at startup native ⟨d,own⟩ x t h
+    simp only [run,bind_ok,Hash.as_bytes,post,keys,flags]
+  · rename_i h
+    rw [too_long startup _ _ _ (by omega),bind_fail]
+
+/-- C2SP section 4.4, including the standard's length bound. -/
+theorem xof (startup : Ready host) (native : C1 host) (mode : DomainOf host m k f)
+    (own : Bool) (x : S U8) (t : U64) (h : x.val.length ≤ 64) (ht : t.val < 2^58) :
+    64*t.val+32 < 2^64 ∧ call m own x t =
+      ok ((Blake3.blake3 k f (bytes x.val) (64*t.val+32)).data.toList.drop (64*t.val)) := by
+  obtain ⟨bound,eq⟩ := window k f (bytes x.val) t.val (by simpa using h) ht
+  exact ⟨bound,by rw [complete startup native mode,ite_eq_left h,eq]⟩
 
 /-- The documented XOF equivalence, with no premise on a context-key service. -/
 theorem keyed (startup : Ready host) (native : C1 host) (key : Key) (own : Bool)
@@ -25,9 +49,9 @@ theorem prepared (startup : Ready host) (native : C1 host) (key : ContextKey) (o
   (xof startup native (.prepared key) own x t h ht).2
 
 /-- Full derive_key depends on the separate first phase, for this context.
-    That phase can be an arbitrary-length hash; it is *not* proved here. -/
+    `Entry` discharges these two premises using the actual tree walk. -/
 theorem derive (startup : Ready host) (native : C1 host) (ctx : Str) (key : ContextKey)
-    (obtained : host.context ctx = ok key)
+    (obtained : throughput.context_key ctx = ok key)
     (firstPhase : bytes key.val = Blake3.blake3 Blake3.IV Blake3.DERIVE_KEY_CONTEXT (bytes ctx.val) 32)
     (own : Bool) (x : S U8) (t : U64) (h : x.val.length ≤ 64) (ht : t.val < 2^58) :
     call (.DeriveKey ctx) own x t = ok ((Blake3.derive_key (bytes ctx.val) (bytes x.val)
@@ -35,9 +59,9 @@ theorem derive (startup : Ready host) (native : C1 host) (ctx : Str) (key : Cont
   rw [Blake3.derive_key, ← firstPhase]
   exact (xof startup native (.context ctx key obtained) own x t h ht).2
 
-omit host in
-/-- Initialized detection and C1 are simultaneously satisfiable for either
-    platform. This witness does not supply the context derivation service. -/
+omit host pending hot in
+/-- Initialized detection and C1 are simultaneously satisfiable on every
+    platform. No assumption on context derivation. -/
 theorem instance_exists (p : platform.Platform) :
     ∃ r : Runtime, r.detect = ok p ∧ Ready r ∧ C1 r :=
   ⟨exampleHost p,rfl,⟨p,rfl⟩,(consistent p).1⟩
