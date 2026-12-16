@@ -63,6 +63,14 @@ private theorem piece (l : List U8) (j : Nat) :
   rw [ByteArray.data_extract,Array.toList_extract,List.extract_eq_take_drop,Nat.mul_succ,
       Nat.add_sub_cancel_left,bytes,List.toList_toArray,List.map_take,List.map_drop]
 
+/-- At most one chunk: C2SP takes the entire input, including when empty. -/
+theorem first_chunk (d : Domain) (x : Input) (short : x.val.length ≤ 1024) :
+    chunk d x 0 0 = Blake3.chunkNode d.key d.mode (bytes x.val) 0 := by
+  unfold chunk
+  congr 1
+  apply ByteArray.ext; apply Array.toList_inj.mp
+  rw [piece,List.drop_zero,List.take_of_length_le short,bytes,List.toList_toArray]
+
 theorem View.split (v : View d a i x t) (lo hi : Input) (right : U64)
     (h : 2 ≤ count x) (cut : Nat) (hc : cut = Blake3.leftCount (count x))
     (l : lo.val = x.val.take (1024*cut)) (r : hi.val = x.val.drop (1024*cut))

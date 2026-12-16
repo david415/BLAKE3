@@ -145,7 +145,9 @@ class VerifyCompletenessTests(unittest.TestCase):
         job = self.ci.split("\n  api_proofs:\n", 1)[1]
         job = re.split(r"\n  [\w-]+:", job, maxsplit=1)[0]
         self.assertIn("if: needs.scope.outputs.threads_isa == 'true'", job)
-        self.assertIn("tools/verify/api/run.py --suite all", job)
+        invocation, = [line for line in job.splitlines() if 'tools/verify/api/run.py --suite all' in line]
+        for flag in ('--arm-chunk', '--x86-chunk'):
+            self.assertIn(flag, invocation.split())
         self.assertIn("github.event_name == 'schedule' && '--controls'", job)
         budgets = re.search(r"timeout-minutes: .*'schedule' && (\d+) \|\| (\d+)", job)
         self.assertIsNotNone(budgets, "the weekly controls need a separate CI budget")

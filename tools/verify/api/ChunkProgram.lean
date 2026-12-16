@@ -61,4 +61,26 @@ theorem leading (input : List U8) (last : Block) (n : U8) (t : U64) (f first fin
     apply congrArg (fun key => chainBlocks key f.val.toUInt32 input t.val (start+1) count)
     cases start <;> simp [step,full,one,Blake3.CHUNK_START]
 
+theorem flags (a b : U8) : (a ||| b).val.toUInt32 = a.val.toUInt32 ||| b.val.toUInt32 := by
+  have small (x : U8) : x.val.toUInt32.toNat = x.val := by
+    have : x.val < 256 := x.hBounds
+    rw [Nat.toUInt32_eq,UInt32.toNat_ofNat',Nat.mod_eq_of_lt (by omega)]
+  apply UInt32.toNat_inj.mp
+  rw [small,UScalar.val_or,UInt32.toNat_or,small,small]
+
+/-- Both the Arm scalar calls and the x86 chunk-root calls use the same
+    schedule. A single-block call may supply any start byte. -/
+theorem run_standard (pre : Nat) (input : List U8) (b : Block) (n : U8) (cv : CV)
+    (t : U64) (f first finish : U8) (tag : pre = 0 ∨ first = 1#u8) :
+    run (standard pre) input b n (pack (words cv)) t f first finish =
+      Blake3.first8 (Blake3.BLAKE3_COMPRESS
+        (chainBlocks (words cv) f.val.toUInt32 input t.val 0 pre)
+        (Blake3.wordsLE (bytes b.val) 0 16) t.val.toUInt64 n.val.toUInt32
+        (f.val.toUInt32 ||| (if pre = 0 then first.val.toUInt32 else 0) ||| finish.val.toUInt32)) := by
+  simp only [run,standard,List.foldl_append,List.foldl_cons,List.foldl_nil,unpack_pack]
+  rw [leading _ _ _ _ _ _ _ _ _ _ tag]
+  by_cases zero : pre = 0 <;>
+    simp only [step,Option.getD,zero,decide_true,decide_false,Bool.false_eq_true,↓reduceIte,flags]
+  rfl
+
 end ChunkProgram

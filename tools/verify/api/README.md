@@ -37,7 +37,7 @@ not the code in a particular executable.
 | Target | Serial entrance (`Serial.Lower`) | Additional obligations |
 | --- | --- | --- |
 | [Arm64 macOS](Route.lean) | Successful detection and turn acquisition, ordinary in-place compression, ordinary separate-output chunk compression and four batch laws. | `convenience` needs successful cold prefetch only at 1,025 through 65,535 bytes. The [hot path](#whole-messages-on-aarch64) uses different scalar and two-child calls. |
-| [x86-64 Linux and macOS](x86/Route.lean) | Detection, `C1` for x86, two batch methods and the single-chunk worker through 1,024 bytes. | No extra calls for the hot path. The turn returns the selected platform unchanged. No prefetch service. |
+| [x86-64 Linux and macOS](x86/Route.lean) | Detection, `C1` for x86, two batch methods and [two lower calls](#one-chunk-on-x86-64) for single chunks. | No extra calls for the hot path. The turn returns the selected platform unchanged. No prefetch service. |
 
 On Arm64 macOS the [short serial proofs](Short.lean) need just successful
 platform detection and the ordinary scalar chunk worker (`ChunkKernel.Calls
@@ -391,12 +391,83 @@ unsafe effects.
 
 ## x86-64 Rust API, pure-Rust compression, and feature-lattice checks
 
-[x86_check.py](x86_check.py) runs the same offline dual-profile (`dev` and `release`) Charon/Aeneas/Lean 4.36.0 pipeline for x86-64 targets (`x86_64-unknown-linux-gnu` by default, and `x86_64-apple-darwin` for Tier 2 Intel macOS), sharing all target-independent Lean modules (`Walk/`, `Split`, `Window`, `Bytes`, `Key`, `Encode`, `BlockClaims`, `Root/Place`, `Root/Last`, `Root/Join`) and [certificate.py](certificate.py). It checks **74** source statements per profile, including the [shared entry proofs](#reusing-a-derive-key-context):
+[x86_check.py](x86_check.py) runs the same offline dual-profile (`dev` and `release`) Charon/Aeneas/Lean 4.36.0 pipeline for x86-64 targets (`x86_64-unknown-linux-gnu` by default, and `x86_64-apple-darwin` for Tier 2 Intel macOS), sharing target-independent Lean modules (including `Walk/`, `Chaining`, `ChunkProgram` and `Entry`) and [certificate.py](certificate.py). It checks **91** source statements per profile, including the [shared entry proofs](#reusing-a-derive-key-context):
 
 * **Pure-Rust BLAKE3 compression (zero assembly hypotheses).** [x86/ScalarCompress.lean](x86/ScalarCompress.lean) proves `X86Scalar.compress_eq`: the shipped pure-Rust `Platform::compress_in_place_x86_scalar_le32` (`src/platform.rs`, used on Zen 5 wide AVX-512 CPUs for inputs up to 32 bytes) computes the exact low eight words of C2SP `Blake3.BLAKE3_COMPRESS` across all seven rounds, quarter-round `g`, `MSG_SCHEDULE` permutations, little-endian message/counter decoding, and feed-forward XORs. [x86/Public.lean](x86/Public.lean) lifts this to `OneBlock.zen5_le32_no_asm`: the entire public `TreeHasher::new` → optional `on_this_core` → `compress_at` → `Hash::as_bytes` pipeline for `0..=32`-byte inputs on Zen 5 matches C2SP with **no assembly kernel premise**.
-* **x86-64 dispatch, one-block, stored-root, and concrete serial adapter.** [x86/Kernel.lean](x86/Kernel.lean), [x86/Packed.lean](x86/Packed.lean), [x86/Public.lean](x86/Public.lean), [x86/Root/Parent.lean](x86/Root/Parent.lean), and [x86/Backend.lean](x86/Backend.lean) verify `Platform::compress_in_place` across `SSE41`, `AVX2`, and `AVX512` (under `C1_x86`, backed separately by `prove_x86.py`), `hasher::parent_output` / `Output::root_hash` (both `dev` with `debug_assert_eq!(counter, 0)` and `release`), and **four of seven** `tree::PlatformKernels` methods directly (`degree` ∈ {4, 8, 32}, `parent_root`, unconditional `subtree = None`, and unconditional `children = None`), leaving only `chunks` and `parents` in [x86/Api/FunsExternal.lean](x86/Api/FunsExternal.lean)'s `Pending` slot. `Backend.chunkArgs` now proves the argument handoff of `chunk_root` to the separate `RootCalls.chunk` worker. `HashAll.hash` uses the actual turn and tree adapter.
+* **x86-64 dispatch, one-block, stored-root, and concrete serial adapter.** [x86/Kernel.lean](x86/Kernel.lean), [x86/Packed.lean](x86/Packed.lean), [x86/Public.lean](x86/Public.lean), [x86/Root/Parent.lean](x86/Root/Parent.lean), and [x86/Backend.lean](x86/Backend.lean) verify `Platform::compress_in_place` across `SSE41`, `AVX2`, and `AVX512` (under `C1_x86`, backed separately by `prove_x86.py`), `hasher::parent_output` / `Output::root_hash` (both `dev` with `debug_assert_eq!(counter, 0)` and `release`), and **five of seven** `tree::PlatformKernels` methods (`degree` ∈ {4, 8, 32}, `parent_root`, `chunk_root`, unconditional `subtree = None`, and unconditional `children = None`). Only `chunks` and `parents` remain in [Pending](x86/Api/FunsExternal.lean). `Backend.serial` uses the caller proof below when the input fits in one chunk. `HashAll.hash` uses the actual turn and tree adapter.
 * **Universal CPUID/XCR0 feature-licensing lattice.** [x86/Features.lean](x86/Features.lean) proves `os_saves_avx`, `cpuid_has_leaf`, `wide_cpu`, `family`, `features_of`, `features_of_lattice_sound`, and `x86_platform` symbolically over **all `2^{129}` possible `CpuWords`**, establishing `WIDE → AVX512 → AVX2 → SSE41`, mandatory `READ`, and full OS `XCR0` register-save checks (`YMM` bits 1–2 for AVX2; opmask + `ZMM` bits 5–7 for AVX-512) before licensing SIMD kernels.
 * **Shared tree-geometry helpers.** [x86/Helpers.lean](x86/Helpers.lean) proves `tree::left_chunks` equals `Blake3.leftCount` for every representable `n ≥ 2` (and refuses `n < 2`), and proves `throughput::level_of` returns `k` if and only if `len = 1024 * 2^k` (`k ≤ 53`) and refuses all other `u64` inputs.
+
+### One chunk on x86-64
+
+For **0 through 1,024 bytes**, [X86Chunk.paired](x86/Short.lean) checks that
+one `TreeHasher` reused for any number of such messages, with either setting
+of `on_this_core`, gives exactly the same 32 C2SP bytes as `hash_with`.
+`plain` includes `hash`; `keyed` covers any 32-byte key. `derive` checks
+both phases: a raw context and the material can each be 1,024 bytes. A
+prepared key is used as supplied; it requires no bound on its original
+context. These proofs need successful platform detection and the services
+below, **not** `C1`, parent compression, batch workers or a correct hash
+of a whole message.
+
+[Blocks.lean](x86/Blocks.lean) follows `chunk_root` and `chunk_root_partial`
+with **arbitrary** service replies. A larger input to the private caller
+fails its assertion before either service. This is not a limit on the
+public hash methods. There are two ways to pass the last block:
+
+| Input | Full blocks before the last | Separate last block | Length byte |
+| --- | ---: | --- | ---: |
+| 64, 128, …, 1,024 bytes | `len / 64 - 1` | Last block of the input; no padding call | 64 |
+| Empty or not a multiple of 64 | `len / 64` | Result of padding the remainder in fresh storage | `len % 64` |
+
+The [bindings](x86/Api/FunsExternal.lean) split off the last element when
+present. `Option::filter` runs the **extracted closure** on that pair;
+it does not assume which arm to take. Array repetition uses Aeneas's
+`Array.repeat`. We check the generated `MaybeUninit<u8>` copy dictionary
+separately; the repetition does not call it. No read of `none` supplies a byte.
+
+[Single.lean](x86/Single.lean) states the two remaining contracts:
+
+* `Padding` is needed **only** for the second row. Given fewer than 64 bytes,
+  `pad_block` must return those bytes followed by zeros. The returned view
+  and the destination writeback must agree on all 64 initialized bytes.
+* `Kernel` takes the selected platform, up to 15 full blocks, a key, a separate
+  64-byte final block, a length byte at most 64 and any flags byte. The
+  eight little-endian words returned by `call` must match the [program](../c1.py)
+  selected by the number of **preceding** blocks. `X86Chunk.kernel_iff`
+  proves this equivalent to returning the exact 32 bytes: chain the prefix
+  at counter zero, then compress the **actual 64 bytes** of the last block
+  with the supplied length and root flags. `X86Chunk.value` connects that
+  calculation to C2SP `chunkNode`. `realized` witnesses consistency, not
+  native correctness.
+
+**Checking your release library.** With `z3-solver` installed as for the
+[Arm check](#checking-the-arm64-macos-chunk-call), run:
+
+```sh
+python3 tools/verify/api/run.py --suite x86-linux --x86-chunk --out-dir ../x86-proof
+```
+
+Use `x86-macos` instead of `x86-linux` to check Intel macOS. The [checker](chunk_call.py)
+reads the SSE4.1 and AVX-512 instructions from the just-built core archive.
+For **each** entry it checks all 16 counts, plus the count-zero prefix
+where the input pointer equals the last-block pointer. Symbolic inputs
+include every byte of both blocks and key, the full flags byte (even with
+`CHUNK_START` set) and all values of the length byte. The [instruction
+prover](../prove_x86.py) uses the same steps as the Arm proofs, with
+counter zero, start byte 1 and end byte 10. The checker matches the row
+digest to the release proof and checks each worker's row. The reusable
+`.rlib` and `.rmeta` pairs are in `../x86-proof/x86-linux/release/lib/`.
+The two-vector client runs only on a matching host. On other hosts it
+is cross-compiled to an object, not executed.
+
+Trust the disassembly, instruction model, row printer, symbolic comparison,
+translation to Z3 and valid buffer assumptions. The [binding checks](block.py)
+pin the shims, short-load helper, trace hook, extern declarations, assembly
+and proof inputs for review. They do **not** prove Rust padding loads and
+stores, packing of the count, length and flags, selection inside `call`,
+memory layout, FFI, compiler or final link. The source proof does not cover
+`pair::parent` or the incremental stage, which also use `pad_block`.
 
 ## Streaming `ChunkState`, `Output`, Merkle helpers, and seekable XOF `OutputReader` checks
 
@@ -547,7 +618,8 @@ Aeneas/Charon and keeps them, the prelude and a clean Cargo cache under
 
 ```sh
 python3 tools/verify/api/run.py                     # one target per driver, dev + release
-python3 tools/verify/api/run.py --suite all-targets # also check x86_64-apple-darwin (74 + 35)
+python3 tools/verify/api/run.py --suite all-targets # also check x86_64-apple-darwin (91 + 35)
+python3 tools/verify/api/run.py --arm-chunk --x86-chunk  # also verify the release kernels (CI, requires Z3)
 python3 tools/verify/api/run.py --suite aarch64     # includes all-length TreeHasher::hash
 python3 tools/verify/api/run.py --suite stdio       # only owning batches and I/O
 python3 tools/verify/api/run.py --controls          # also run every fault control (weekly CI)
@@ -566,7 +638,7 @@ mkdir -p "$HOME/tmp"
 # AArch64 (125 statements, 63 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
-# x86-64 Linux & Intel macOS (74 statements each, 19 fault controls):
+# x86-64 Linux & Intel macOS, controls on the Linux extraction (91 statements each, 28 fault controls):
 python3 -I -B tools/verify/api/x86_check.py "$HOME/tmp/check-x86-linux" x86_64-unknown-linux-gnu
 python3 -I -B tools/verify/api/x86_check.py "$HOME/tmp/check-x86-macos" x86_64-apple-darwin
 python3 -I -B tools/verify/api/x86_controls.py "$HOME/tmp/controls-x86"
@@ -602,10 +674,15 @@ Each command requires a new output directory outside the checkout. The driver bu
 Every suite requires **both** kernel checkers to accept the same bytes and
 records both tool digests. For the two full entry suites, the [term
 audit](certificate.py) checks 33 proof paths and, separately, 39 execution
-paths. Arm adds 34 proof paths and 16 execution paths for the startup
-sequence and checked chunk programs. The execution paths must reach translated
+paths. Arm adds 35 proof paths and 16 execution paths for the startup
+sequence and checked chunk programs. x86-64 adds 51 and 17 for the
+single-chunk caller, including the filter closure and both lower calls.
+Both proof graphs must reach the checked rows through the chunk contracts.
+The execution paths must reach translated
 definitions without following theorem bodies or calling the specification
-or witness machines. In particular a repeated `TreeHasher::hash` cannot
+or witness machines. The one exception is by name: Arm's startup monitor
+ends by converting each result byte with `Walk.byte`, whose own body is
+searched under the same rule. In particular a repeated `TreeHasher::hash` cannot
 reach context setup. This guards against drift; it does not establish the
 soundness of extraction.
 
@@ -638,6 +715,13 @@ keeps at most `--jobs` controls in flight. It removes completed temporary worksp
 before scheduling more, but keeps results requested with `--out-dir`.
 
 A split off by one must stop the proof after successful translation. Removing the short-length assertion in release only must leave the development proof green and stop the release proof. The walk checks must also catch a counter advanced in bytes instead of chunks, stopping at three children, reversing the pair, losing the whole-tree guard and dropping the right length from `ahead`. The one-block controls cover the root bit, counter, length shift, byte order, padding and width. The stored-root controls change the level encoding, maximum right length, child order and total-length check. The adapter checks change NEON's degree, omit the root flag from its parent and drop the chunk's domain flags. A timeout or unrelated compilation error is not success.
+
+The [x86-64 chunk controls](x86_controls.py) invert the filter, count the
+last block twice, use 0 for a full block or 64 for a partial one, drop
+whole blocks before padding, pad the wrong slice, substitute the IV, or
+lose flags or the size check only in release. Each must give its entire
+failed equation. Dropping the prefix must include the case with **both**
+a nonempty prefix and a nonempty remainder.
 
 The AArch64 chunk and routing controls substitute the tail pointer for the
 prefix, force a single block, change padding, final length, start/end flags,

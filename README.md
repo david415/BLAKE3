@@ -64,7 +64,13 @@ Its checks go further than most:
   parent compression and, above 2,048 bytes, successful platform acquisition.
   On **0–64 bytes** the result also agrees with `compress_at(input, 0)`
   under [its separate contract](tools/verify/api/README.md#short-messages-on-aarch64).
-  They also cover batch layout and [streaming I/O](tools/verify/api/README.md#owning-batches-stdio-adapters-and-streaming-reads).
+  On [x86-64 Linux and macOS](tools/verify/api/README.md#one-chunk-on-x86-64),
+  the proof follows the Rust caller through the last block. For up to
+  1,024 bytes it needs detection, the selected chunk kernel and, only for
+  an empty or incomplete block, padding. The same bound applies separately
+  to a raw context. Add `--x86-chunk` to check the two assembled kernels
+  in a fresh release library, not the Rust shims. Both kernel checks use Z3.
+  The proofs also cover batch layout and [streaming I/O](tools/verify/api/README.md#owning-batches-stdio-adapters-and-streaming-reads).
   Under the core contracts, `Hasher::update_reader` keeps bytes delivered
   before a read error, and any finite sequence of `OutputReader` seeks and
   reads returns the requested XOF windows. A refused seek leaves the cursor

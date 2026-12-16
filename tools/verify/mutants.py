@@ -390,6 +390,10 @@ def chunk_root_mutant_jobs():
     edits = [
         ("input stride", 2, "        add rdi, 64\n", "        add rdi, 56\n", "differs from the specification"),
         ("CHUNK_START never set", 1, "        mov ecx, 1\n", "        mov ecx, 0\n", "differs from the specification"),
+        # A noninitial block distinguishes an arbitrary flags byte from
+        # modes whose low bit is always clear.
+        ("low flag lost", 1, "        movzx r11d, cl\n",
+         "        movzx r11d, cl\n        and r11d, 254\n", "differs from the specification"),
         ("CHUNK_END dropped", 0, "        or eax, 10\n", "        or eax, 8\n", "differs from the specification"),
         ("half the output unwritten", 0, "        movups xmmword ptr [r8+0x10], xmm1\n", "", "not exactly written"),
     ]

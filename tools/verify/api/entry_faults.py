@@ -85,7 +85,7 @@ GOALS = {
                  'Runtime.prefetch (Slice.len x) token.platform false'),
     'wide': ('platform.Sme2Turn.take p (decide (Slice.len x > 16384#usize))',
              'platform.Sme2Turn.take p (decide (16384 ≤ (↑x).length))'),
-    'worker': ('RootCalls.chunk k.platform x k.key 0#u8', 'RootCalls.chunk k.platform x k.key k.flags'),
+    'worker': ('chunk_root.chunk_root k.platform x k.key 0#u8', 'chunk_root.chunk_root k.platform x k.key k.flags'),
     'tree': ('hash_serial_on x s.domain.key 0#u8 p', 'hash_serial_on x s.domain.key s.domain.flags p'),
 }
 

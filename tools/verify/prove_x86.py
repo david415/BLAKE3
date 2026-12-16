@@ -29,7 +29,7 @@ from z3 import And, BitVec, BitVecVal, Concat, Extract, UGE, ULE, ZeroExt, simpl
 import aarch64
 import x86
 from aarch64 import Ptr, Region, Unproved
-from prove_hybrid import byte_symbols, same, table_cvs
+from prove_hybrid import Image, byte_symbols, c1, c1_value, same, table_cvs
 import lean_spec as spec
 
 ROOT_DIR = os.path.join(os.path.dirname(__file__), "..", "..")
@@ -74,10 +74,16 @@ class Setup:
             assert stack in ENTRY_STACKS, "a legal ABI entry-stack residue modulo 64"
             entry_stack = BitVecVal(stack, 64)
             entry_assumptions = []
-        syms = x86.symbols(so)
-        self.entry = syms[entry]
-        code = x86.disassemble(so, self.entry, x86.text_end(so))
-        img = x86.image(so)
+        if isinstance(so, Image):
+            # An isolated, relocation-free kernel in a Cargo archive. The
+            # machine cannot run into an adjacent routine or read its data.
+            syms, img, code = so
+            self.entry = syms[entry]
+            assert self.entry == min(code) == min(img)
+        else:
+            self.entry = x86.symbols(so)[entry]
+            code = x86.disassemble(so, self.entry, x86.text_end(so))
+            img = x86.image(so)
         regions = dict(regions)
         regions["image"] = Region("image", max(img) + 1, False, lambda o: BitVecVal(img[o], 8), alignment=4096)
         regs = SYSV_ARGS
@@ -277,20 +283,24 @@ def prove_wide(so, kernel, blocks):
 CHUNK_START, CHUNK_END, ROOT = 1, 2, 8
 
 
-def prove_chunk_root(so, isa, whole):
+def prove_chunk_root(so, isa, whole, *, input_is_last=False):
     """blake3_{isa}_chunk_root(input, key, last, packed, out): the root
     output of one chunk at counter 0, `whole` whole blocks at input and the
     last block (64 readable bytes, its length last_len) at last; packed =
     flags | last_len << 8 | whole << 16; out its 32 bytes. For every key,
-    message byte and last-block length, and mode flags with CHUNK_START
-    clear (the kernel's contract: it sets the chunk flags itself), no
-    alignment promised for any pointer."""
+    message byte, last-block length and flags byte, even when CHUNK_START
+    is already set in flags. No alignment promised for any pointer. With
+    no prefix, input and last may also be the same pointer."""
+    if input_is_last and whole != 0:
+        raise ValueError("input = last requires an empty prefix")
+    if not 0 <= whole < len(c1.PROGRAMS):
+        raise ValueError("chunk_root needs zero to fifteen prefix blocks")
     key, blocks, last = byte_symbols("key", 32), byte_symbols("in", 64 * whole), byte_symbols("last", 64)
-    last_len, flags = u8("last_len"), u8("flags") & 0xFE
+    last_len, flags = u8("last_len"), u8("flags")
     packed = ZeroExt(56, flags) | (ZeroExt(56, last_len) << 8) | BitVecVal(whole << 16, 64)
     regions = {"input": Region("input", 64 * whole, False, lambda o: blocks[o]), "key": Region("key", 32, False, lambda o: key[o]),
                "last": Region("last", 64, False, lambda o: last[o]), "out": Region("out", 32, True, None)}
-    args = [Ptr("input", 0), Ptr("key", 0), Ptr("last", 0), packed, Ptr("out", 0)]
+    args = [Ptr("last" if input_is_last else "input", 0), Ptr("key", 0), Ptr("last", 0), packed, Ptr("out", 0)]
     s = Setup(so, f"blake3_servil_{isa}_chunk_root", regions, args)
     # The last block's length and the mode flags are public, as lengths are.
     s.m.lengths |= {"last_len", "flags"}
@@ -298,12 +308,9 @@ def prove_chunk_root(so, isa, whole):
     d_row_facts(s.m, BitVecVal(0, 64), 1, [ZeroExt(24, last_len), BitVecVal(64, 32), f | (CHUNK_START | CHUNK_END | ROOT),
                                            f | CHUNK_START, f, f | (CHUNK_END | ROOT)])
     m = s.run()
-    cv = spec.words(key)
-    for b in range(whole):
-        cv = spec.compress(cv, spec.words(blocks[64 * b:64 * (b + 1)]), BitVecVal(0, 64), BitVecVal(64, 32),
-                           f | CHUNK_START if b == 0 else f)[:8]
-    want = spec.compress(cv, spec.words(last), BitVecVal(0, 64), ZeroExt(24, last_len),
-                         f | ((CHUNK_START if whole == 0 else 0) | CHUNK_END | ROOT))[:8]
+    program = c1.PROGRAMS[whole]
+    want = c1_value(program, blocks, last, key, BitVecVal(0, 64), flags,
+                    BitVecVal(CHUNK_START, 8), BitVecVal(CHUNK_END | ROOT, 8), last_len)
     out = m.regions["out"]
     if set(out.bytes) != set(range(32)):
         raise Unproved("the output is not exactly written")
@@ -311,6 +318,7 @@ def prove_chunk_root(so, isa, whole):
     for w in range(8):
         if not same(got[w], want[w]):
             raise Unproved(f"output word {w} differs from the specification")
+    return m.steps, program
 
 
 def prove_partial(so, kisa, last):
@@ -441,7 +449,8 @@ def prove_case(case):
     so = assemble("chunk_root" if kind == "chunk_root" else isa)
     try:
         if kind == "chunk_root":
-            steps, what = prove_chunk_root(so, isa, arg), f"chunk root, {arg} whole blocks and the last"
+            steps, _ = prove_chunk_root(so, isa, arg)
+            what = f"chunk root, {arg} whole blocks and the last"
         elif kind == "partial":
             kisa, last = arg
             steps, what = prove_partial(so, kisa, last), f"{kisa}, snapshot after block {last}"
@@ -489,7 +498,9 @@ def main():
     # A 32-input wide case holds up to 22 GB (k32 at 16 blocks, the VM,
     # October 26): those run wide_workers() at a time, the rest `count`.
     failed = 0
-    for batch, n in (([c for c in todo if c[1] == "wide"], min(count, wide_workers())), ([c for c in todo if c[1] != "wide"], count)):
+    wide = [c for c in todo if c[1] == "wide"]
+    other = [c for c in todo if c[1] != "wide"]
+    for batch, n in ((wide, min(count, wide_workers()) if wide else count), (other, count)):
         for (isa, kind, arg), verdict in workers.each(prove_case, batch, n):
             print(f"{isa} {kind} {arg or ''}: {verdict}", flush=True)
             failed += verdict.startswith("NOT")

@@ -182,11 +182,11 @@ keep both cases with no bytes readable through `input`. Also run both with
 separate `out` and a read-only key, while `call_in_place` also sets
 `key = out` (one writable 32-byte CV). The packed bytes remain symbolic,
 including the cases with start and end zero and with distinct start/end flags.
-For both variants, [the per-count programs](c1.py) select the prefix offsets,
-last block, lengths and flags for the reference calculation. The [Arm64
-macOS API check](api/README.md#checking-the-arm64-macos-chunk-call) also
-checks these programs in Lean and relates their result to the bytes the
-Rust caller needs.
+Both Arm variants and both x86-64 chunk-root kernels use [the same 16
+programs](c1.py) for the prefix offsets, last block, lengths and flags in
+the reference calculation. The [Arm64 macOS](api/README.md#checking-the-arm64-macos-chunk-call)
+and [x86-64 Linux and macOS](api/README.md#one-chunk-on-x86-64) API checks
+relate these programs in Lean to the bytes the Rust callers need.
 
 **Induction** (`induction.py`): two successive arrivals at a loop's head are
 generalized into one state at a symbolic iteration K (positions equal in
@@ -236,8 +236,12 @@ kernels):
   makes;
 - the chunk-root kernel's SSE4.1 and AVX-512 entries
   (`c/blake3_chunk_root_x86-64_unix.S`) at 0 to 15 whole blocks before
-  the last, so every input of a chunk or less, for every last-block
-  length and mode flags with CHUNK_START clear, the kernel's contract.
+  the last. The last block is a separate 64-byte input. Both its length
+  byte and the flags byte are arbitrary, even with CHUNK_START already
+  set. The [Rust caller proof](api/README.md#one-chunk-on-x86-64) checks
+  the last-block selection and length. `--x86-chunk` checks the kernels
+  from a Cargo archive and also tests the one-block pointer alias. Padding
+  and the FFI shim are still contracts.
   From four blocks its output masks are selects whose condition the
   path's lengths settle; the normal form takes such a select as the arm
   it selects;
@@ -308,9 +312,10 @@ Lessons the tools were built on:
   in the AVX2 kernel, its strides, its counter's direction, a loop that
   never ends, and a read past an input; four x86 memory controls (a write
   into the caller's stack, an aligned load of an unaligned buffer, a
-  prefetch address derived from a secret, a masked store); and four
+  prefetch address derived from a secret, a masked store); and five
   chunk-root controls (a wrong input stride, CHUNK_START never set,
-  CHUNK_END dropped, half the output unwritten). The last-block kernels
+  low flag bit cleared, CHUNK_END dropped, half the output unwritten).
+  The last-block kernels
   have ten controls, in vector-only and scalar/vector kernels: another
   lane's length or last pointer, omitted end flags, a reversed prefix/last
   switch and x18 overwritten. Their unmodified domains run beside them.

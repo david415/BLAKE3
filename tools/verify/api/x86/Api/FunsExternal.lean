@@ -26,13 +26,30 @@ def core.slice.SliceArray.as_flattened {T : Type u} {N : Usize} (s : Slice (Std.
   let flat := s.val.flatMap Std.Array.val
   if h : flat.length ≤ Usize.max then ok (.from flat h) else fail .panic
 
-/-- The single-chunk worker is below the extracted `chunk_root` method.
-    Keep platform, slice, key and flags visible at that boundary. -/
-class RootCalls where
-  chunk : platform.Platform → Slice U8 → CV → U8 → Result Key
+def core.mem.maybe_uninit.MaybeUninit.Insts.CoreCloneClone.clone {T : Type u}
+    (_ : core.marker.Copy T) (x : Option T) : Result (Option T) := ok x
 
-set_option linter.dupNamespace false in
-abbrev chunk_root.chunk_root [hot : RootCalls] := hot.chunk
+def core.slice.Slice.split_last {T : Type u} (s : Slice T) : Result (Option (T × Slice T)) :=
+  if h : s.val = [] then ok none else
+    ok (some (s.val.getLast h, .from s.val.dropLast (by
+      rw [List.length_dropLast]; exact le_trans (Nat.sub_le ..) s.property)))
+
+def core.option.Option.filter {T : Type u} {P : Type v} (f : core.ops.function.FnOnce P T Bool)
+    (x : Option T) (p : P) : Result (Option T) := do
+  match x with
+  | none => ok none
+  | some v => do
+    let keep ← f.call_once p v
+    ok (if keep then x else none)
+
+/-- Actual padding and kernel replies. The caller chooses the two inputs
+    independently: a slice of full blocks and one separate complete block. -/
+class RootCalls where
+  pad : Std.Array (Option U8) 64#usize → Slice U8 → Result (Block × Std.Array (Option U8) 64#usize)
+  kernel : platform.Platform → Slice Block → CV → Block → U8 → U8 → Result Key
+
+abbrev chunk_root.pad_block [hot : RootCalls] := hot.pad
+abbrev chunk_root.call [hot : RootCalls] := hot.kernel
 
 /-- The two remaining batch methods. -/
 class Pending where

@@ -1,10 +1,8 @@
-import Root.Parent
+import Single
 
-/-! Concrete x86-64 `PlatformKernels` adapter: proves **four of seven** methods
-    directly (`degree` across `SSE41`/`AVX2`/`AVX512`, `parent_root`,
-    unconditional `subtree = None`, and unconditional `children = None`),
-    and checks the argument handoff in `chunk_root`. Only `chunks` and
-    `parents` are in `Pending`. -/
+/-! Concrete x86-64 `PlatformKernels` adapter. The five extracted methods
+    include the single-chunk caller down to `pad_block` and `call`. Only
+    `chunks` and `parents` remain in `Pending`. -/
 open Aeneas Aeneas.Std Result actual_api OneBlock Walk
 namespace Backend
 open tree.PlatformKernels.Insts
@@ -61,11 +59,11 @@ variable [pending : Pending] [hot : RootCalls]
 
 omit host pending in
 theorem chunkArgs (k : K) (x : Input) :
-    Blake3_servil_coreTreeKernels.chunk_root k x = hot.chunk k.platform x k.key k.flags := by
-  simp only [Blake3_servil_coreTreeKernels.chunk_root, chunk_root.chunk_root]
+    Blake3_servil_coreTreeKernels.chunk_root k x = chunk_root.chunk_root k.platform x k.key k.flags := by
+  simp only [Blake3_servil_coreTreeKernels.chunk_root]
 
-/-- Two row operations and the single-chunk worker, never a hash of
-    a multi-chunk input. The last premise is vacuous above 1024 bytes. -/
+/-- Two batch operations and the services for single-chunk calls.
+    The last premise is vacuous above 1024 bytes. -/
 structure OpenRows (k : K) (stop : Nat) : Prop where
   chunks : ∀ (x : Input) (t : U64) (out : Row), 0 < x.val.length → count x ≤ (width k.platform).val →
     t.val + count x ≤ 2^64 → count x ≤ out.val.length →
@@ -75,8 +73,7 @@ structure OpenRows (k : K) (stop : Nat) : Prop where
     2 ≤ xs.length → xs.length ≤ 2 * (width k.platform).val → (xs.length + 1) / 2 ≤ out.val.length →
     ∃ n buf, Blake3_servil_coreTreeKernels.parents k src out = ok (n, buf) ∧
       n.val = (xs.length + 1) / 2 ∧ Filled out buf (layer (domain k) xs)
-  chunk_root : ∀ (x : Input), x.val.length = stop → x.val.length ≤ 1024 →
-    hot.chunk k.platform x k.key k.flags = ok (digest (chunk (domain k) x 0 0))
+  single : stop ≤ 1024 → X86Chunk.Laws hot k.platform stop
 
 theorem serial (native : C1 host) (x : Input) (key : CV) (flags : U8) (p : platform.Platform)
     (openRows : OpenRows ⟨key, flags, p⟩ x.val.length) :
@@ -88,7 +85,8 @@ theorem serial (native : C1 host) (x : Input) (key : CV) (flags : U8) (p : platf
     parents := openRows.parents
     subtree := fun y ahead c out _ _ _ _ _ _ => .inl ⟨out, subtree_none k y ahead c out, rfl⟩
     children := fun y ahead c _ _ _ _ _ => .inl (children_none k y ahead c)
-    chunk_root := fun y size small => (chunkArgs k y).trans (openRows.chunk_root y size small)
+    chunk_root := fun y size small => (chunkArgs k y).trans (X86Chunk.root _ _ _ _ small
+      (by rw [size]; exact openRows.single (by omega)))
   }
   have laws : Laws Blake3_servil_coreTreeKernels k (width p) (domain k) x.val.length :=
     ⟨rows, (degree k).1, (degree k).2, parent native k⟩
@@ -102,15 +100,12 @@ private abbrev exampleRows : Pending where
   chunks k := (exampleOps (domain k) (width k.platform)).chunks ()
   parents k := (exampleOps (domain k) (width k.platform)).parents ()
 
-private abbrev exampleRoot : RootCalls where
-  chunk _ x key f := ok (digest (chunk ⟨words key, f.val.toUInt32⟩ x 0 0))
-
 theorem witness (p : platform.Platform) : ∃ (r : Runtime) (b : Pending) (hot : RootCalls),
     r.detect = ok p ∧ C1 r ∧ ∀ (k : K) (stop : Nat), @OpenRows b hot k stop := by
   let _ : Pending := exampleRows
-  let _ : RootCalls := exampleRoot
-  refine ⟨exampleHost p, exampleRows, exampleRoot, rfl, (consistent p).1, ?_⟩
+  let _ : RootCalls := X86Chunk.exampleCalls
+  refine ⟨exampleHost p, exampleRows, X86Chunk.exampleCalls, rfl, (consistent p).1, ?_⟩
   intro k stop
   have h := realized (domain k) (width k.platform) stop (degree k).2
-  exact ⟨h.chunks, h.parents, h.chunk_root⟩
+  exact ⟨h.chunks, h.parents, fun _ => X86Chunk.realized _ _⟩
 end Backend

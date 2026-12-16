@@ -7,9 +7,28 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from control_result import check_mutation
+from control_result import check_mutation, equalities
 import entry_faults
 SPLIT = '    assert!(len > CHUNK_LEN as u64, "a chunk or less does not split");'
+
+# Change the translated callers, never the two opaque services. In particular
+# changing only `rem.is_empty()` must be visible in the generated closure.
+CHUNK = (
+    ('filter', 'filter(|_| rem.is_empty())', 'filter(|_| !rem.is_empty())', 'dev'),
+    ('blocks', 'call(platform, prefix, key, last, u8::try_from(BLOCK_LEN)',
+     'call(platform, whole, key, last, u8::try_from(BLOCK_LEN)', 'dev'),
+    ('full', 'u8::try_from(BLOCK_LEN).unwrap()', '0', 'dev'),
+    ('partial', 'return chunk_root_partial(platform, input, key, flags);',
+     'return chunk_root_partial(platform, rem, key, flags);', 'dev'),
+    ('pad', 'pad_block(&mut padded.0, tail)', 'pad_block(&mut padded.0, input)', 'dev'),
+    ('length', 'u8::try_from(tail.len()).expect("tail < BLOCK_LEN")', '64', 'dev'),
+    ('key', 'prefix, key, last, u8::try_from(tail.len())',
+     'prefix, crate::IV, last, u8::try_from(tail.len())', 'dev'),
+    ('flags', 'u8::try_from(BLOCK_LEN).unwrap(), flags)',
+     'u8::try_from(BLOCK_LEN).unwrap(), if cfg!(debug_assertions) { flags } else { 0 })', 'release'),
+    ('bounds', 'assert!(input.len() <= CHUNK_LEN, "one chunk or less");',
+     'debug_assert!(input.len() <= CHUNK_LEN, "one chunk or less");', 'release'),
+)
 
 CASES = [
     ('g_rot16', 'platform.rs',
@@ -46,13 +65,63 @@ CASES = [
      '0, self.flags | crate::PARENT | crate::ROOT);',
      '0, self.flags | crate::PARENT);', 'dev', 'Backend'),
     ('release_split', 'throughput.rs', SPLIT, '    #[cfg(debug_assertions)]\n' + SPLIT, 'release', 'Split'),
-] + entry_faults.cases(arm=False)
+] + entry_faults.cases(arm=False) + [
+    ('x86-chunk-' + name, 'ffi_chunk_root.rs', old, new, profile, 'Blocks') for name, old, new, profile in CHUNK
+]
+
+
+# Normalize whitespace but require the whole failed equation. In particular,
+# the dropped-prefix control must fail on a nonempty prefix and remainder;
+# a stuck equality on the empty-prefix case alone would prove nothing.
+FULL = 'RootCalls.kernel p pre key b 64#u8 f'
+TAIL = '(word (↑(rem x)).length)'
+REMAINDER = ('left : (↑(rem x)).length = (↑x).length % 64',)
+
+
+def padded(src='(rem x)', key='key', n=TAIL, var='last'):
+    return (f'do let ({var}, _) ← RootCalls.pad (Array.repeat 64#usize none) {src} '
+            f'RootCalls.kernel p (blocks x) {key} {var} {n} f')
+
+
+CHUNK_GOALS = {
+    'filter': ('ok (if ¬(↑s).length = 0 then some (b, pre) else none)',
+               'ok (if (↑s).length = 0 then some (b, pre) else none)', ('s : S U8',)),
+    'blocks': ('RootCalls.kernel p (blocks x) key b 64#u8 f', FULL, ('eq : ↑pre ++ [b] = ↑(blocks x)',)),
+    'full': ('RootCalls.kernel p pre key b 0#u8 f', FULL, ('zero : (↑(rem x)).length = 0',)),
+    'partial': ('chunk_root.chunk_root_partial p (rem x) key f', 'chunk_root.chunk_root_partial p x key f',
+                ('empty : ↑(blocks x) = []', 'empty : ¬↑(blocks x) = []\nnonzero : (↑(rem x)).length ≠ 0')),
+    'pad': ('(' + padded(src='x') + ')', padded(), REMAINDER),
+    'length': ('(' + padded(n='64#u8') + ')', padded(var='b'), REMAINDER),
+    'key': ('(' + padded(key='IV') + ')', padded(var='b'), REMAINDER),
+    'flags': ('RootCalls.kernel p pre key b 64#u8 0#u8', FULL, ('f : U8',)),
+    'bounds': ('(do let (whole, rem) ← core.slice.Slice.as_chunks 64#usize x '
+               'let o ← core.slice.Slice.split_last whole let o1 ← core.option.Option.filter '
+               'chunk_root.chunk_root.closure.Insts.CoreOpsFunctionFnOnceTupleShared5PairShared2ArrayU864Shared3SliceArrayU864Bool '
+               'o rem match o1 with | none => chunk_root.chunk_root_partial p x key f '
+               '| some p_1 => let (last, «prefix») := p_1 do '
+               'let r ← U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from BLOCK_LEN '
+               'let i ← core.result.Result.unwrap core.num.error.TryFromIntError.Insts.CoreFmtDebug r '
+               'chunk_root.call p «prefix» key last i f)', 'fail Error.assertionFailure', ('h : 1024 < (↑x).length',)),
+}
+
+
+def handoff_failure(name, profile, proof_error, errors):
+    tag = name.removeprefix('x86-chunk-')
+    assert profile == ('release' if tag in ('bounds', 'flags') else 'dev'), name
+    left, right, facts = CHUNK_GOALS[tag]
+    goals = equalities(name, proof_error, errors)
+    assert len(goals) == len(facts), (name, goals)
+    for (context, lhs, rhs), fact in zip(goals, facts, strict=True):
+        assert (lhs, rhs) == (left, right), (name, lhs, rhs)
+        assert set(fact.splitlines()) <= set(context.splitlines()), (name, fact)
 
 
 def reject(folder, name, file, old, new, profile, module):
     proof_error, errors = check_mutation('x86_check.py', folder, name, file, old, new, profile, module, 360)
     if name.startswith('x86-entry-'):
         entry_faults.require(name, profile, proof_error, errors)
+    elif name.startswith('x86-chunk-'):
+        handoff_failure(name, profile, proof_error, errors)
     print(f'{name}: rejected in {profile} at {proof_error}', flush=True)
 
 

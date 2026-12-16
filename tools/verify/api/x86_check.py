@@ -1,7 +1,7 @@
 """Check both Cargo translations (`dev` and `release`) on x86-64, including the
 pure-Rust `compress_in_place_x86_scalar_le32` BLAKE3 compressor, the CPUID/XCR0
 feature lattice, `left_chunks`/`level_of`, `TreeHasher`, `root_hash`, and
-`PlatformKernels` (including the handoff to the single-chunk worker).
+`PlatformKernels` (including the single-chunk caller through its final block).
 
     python3 -I -B tools/verify/api/x86_check.py NEW_DIRECTORY [TARGET]
 
@@ -24,8 +24,9 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 API = Path('tools/verify/api')
 X86 = API / 'x86'
-sys.path.insert(0, str(ROOT / API))
+sys.path[:0] = [str(ROOT / API), str(ROOT / API.parent)]
 import block
+import c1
 from certificate import replay
 
 SPEC = Path('c2sp/BLAKE3')
@@ -56,11 +57,12 @@ PENDING = {
     f'tree::_::{n}': f'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.{n}'
     for n in ('chunks', 'parents')
 }
-HOT = {'chunk_root::chunk_root': 'chunk_root.chunk_root'}
+HOT = {'chunk_root::pad_block': 'chunk_root.pad_block', 'chunk_root::call': 'chunk_root.call'}
 CUTS = RUNTIME_CUTS | PENDING | HOT | {'platform::_::drop': block.DROP}
 CHUNKS = block.CHUNKS
 MODELS = block.ENTRY_MODELS | {
     'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut',
+    'core.slice.Slice.split_last', 'core.option.Option.filter', block.SLOT + '.Insts.CoreCloneClone.clone',
     'core.slice.SliceArray.as_flattened', 'core.num.U64.trailing_zeros',
     CHUNKS + '.Insts.CoreIterTraitsIteratorIteratorMutASlice.next',
     'U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from',
@@ -71,15 +73,17 @@ MODELS = block.ENTRY_MODELS | {
 
 # Modules resolved in order from: SPEC, gen (Aeneas output), X86 (x86-specific), or API (shared).
 X86_OWN = {'Api/Block', 'Api/FunsExternal', 'ScalarCompress', 'Kernel', 'Packed', 'Public',
-           'Root/Parent', 'Backend', 'Route', 'Features', 'Helpers', 'Claims'}
+           'Root/Parent', 'Blocks', 'Single', 'Backend', 'Route', 'Short', 'Features', 'Helpers', 'Claims'}
 MODULES = (
     'Api/TypesExternal Api/Types Api/Block Api/Scratch Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
     'Checked Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
-    'Walk/Hash Walk/Model Window Bytes Key Initial ScalarCompress Kernel Encode Packed Public BlockClaims '
-    'Root/Place Root/Last Root/Parent Root/Join Backend Route Entry Features Helpers Claims'
+    'Walk/Hash Walk/Model Window Bytes Chaining Key Initial ScalarCompress Kernel Encode Packed Public BlockClaims '
+    'Root/Place Root/Last Root/Parent Root/Join Blocks ChunkProgram ChunkSteps Single Backend Route Entry Short '
+    'Features Helpers Claims'
 ).split()
 
-NATIVE = 'not run here; run prove_x86.py compress_in_place_sse41 compress_in_place_avx512 separately'
+NATIVE = ('not run here; --x86-chunk separately checks the release chunk kernels, not the Rust shims, '
+          'padding or final link. For compression see prove_x86.py compress.')
 CLAIMS = {
     'Split.left_len': [], 'Split.walk': [], 'Split.refused': [],
     'Walk.shortcut': [],
@@ -109,8 +113,21 @@ CLAIMS = {
     'Backend.chunkArgs': [], 'HashAll.route': ['Ready'], 'HashAll.hash': ['HashAll.Inputs'],
 }
 CLAIMS.update(block.entry_claims(arm=False))
+CLAIMS.update({
+    'X86Chunk.split': [], 'X86Chunk.copied': [], 'X86Chunk.refused': [],
+    'X86Chunk.direct': [], 'X86Chunk.padded': [], 'ChunkProgram.checked': [],
+    'X86Chunk.agreement': [], 'X86Chunk.kernel_iff': [], 'X86Chunk.value': [], 'X86Chunk.realized': [],
+    'X86Chunk.root': ['X86Chunk.Laws'], 'X86Chunk.serial': ['X86Chunk.Laws'],
+})
+CLAIMS.update({'X86Chunk.' + name: ['detected platform', 'X86Chunk.Kernel', 'X86Chunk.Padding if needed']
+               for name in ('plain', 'keyed', 'context', 'paired', 'derive')})
 REQUIRED = ['Blake3.' + n for n in ('BLAKE3_COMPRESS', 'blake3', 'keyed_hash', 'hash', 'derive_key', 'leftCount', 'tree.go')]
-REQUIRED += block.ENTRY_DEFS
+REQUIRED += block.ENTRY_DEFS + [
+    'Blake3.chunkNode', 'Stream.Chunk.chainBlocks', 'X86Chunk.flat', 'X86Chunk.Whole', 'X86Chunk.Fits',
+    'X86Chunk.Kernel', 'X86Chunk.compress', 'X86Chunk.Padding', 'X86Chunk.extend', 'X86Chunk.stored',
+    'ChunkProgram.programs', 'ChunkProgram.step', 'ChunkProgram.run', 'X86Chunk.target',
+    'actual_api.chunk_root.chunk_root', 'actual_api.chunk_root.chunk_root_partial',
+]
 LOWERINGS = Counter({
     'U64.sub': 2, 'U32.sub': 5, 'U64.shl': 5, 'U64.mul': 2, 'Usize.mul': 3,
     'Usize.add': 2, 'U64.add': 4, 'U32.shl': 8, 'U32.shr': 2, 'U32.add': 2,
@@ -128,7 +145,7 @@ def inputs(root):
     for folder in ('src', 'build', 'c', 'version', API):
         files += [p.relative_to(root) for p in (root / folder).rglob('*') if p.is_file() and
                   p.suffix in ('.rs', '.toml', '.S', '.lean', '.py') and 'target' not in p.relative_to(root).parts]
-    files += [SPEC / 'Blake3.lean', SPEC / 'Theorems.lean']
+    files += [SPEC / 'Blake3.lean', SPEC / 'Theorems.lean', *map(Path, block.X86_NATIVE)]
     return {str(p): digest(root / p) for p in sorted(set(files))}
 
 
@@ -257,12 +274,13 @@ def check(work, profile, target):
     for n in ('src', 'build', 'c', 'version', 'threads', 'test_vectors', str(API), str(SPEC)):
         shutil.copytree(ROOT / n, root / n, symlinks=True, ignore=shutil.ignore_patterns(
             '.git', 'target', '__pycache__', '.lake', '*.olean*'))
-    for n in ('Cargo.toml', 'build.rs', 'tools/release/Cargo.lock', 'tools/require_nextest.rs'):
+    evidence = [n for n in block.X86_NATIVE if n.startswith('tools/')]
+    for n in ('Cargo.toml', 'build.rs', 'tools/release/Cargo.lock', 'tools/require_nextest.rs', *evidence):
         (root / n).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / n, root / n)
     shutil.copyfile(root / 'tools/release/Cargo.lock', root / 'Cargo.lock')
     assert inputs(root) == original
-    block.review_calls(root, arm=False)
+    block.reviewed(root, original, arm=False)
     assert digest(root / SPEC / 'Blake3.lean') == REFERENCE
     assert digest(root / SPEC / 'Theorems.lean') == THEOREMS_REF
 
@@ -311,11 +329,12 @@ def check(work, profile, target):
         '-split-files', '-no-progress-bar', '-emit-json', '-max-heartbeats', '8000000',
         '-max-recdepth', '16000', '-print-error-emitters', '-filter-trait-methods', llbc])
     interface = bind(raw, gen, diagnostics, profile, target, original)
+    (gen / 'ChunkSteps.lean').write_bytes(c1.lean().encode())
     sources = {}
     for name in MODULES:
         if name in ('Blake3', 'Theorems'):
             cwd = root / SPEC
-        elif name in ('Api/Types', 'Api/Funs', 'Signatures'):
+        elif name in ('Api/Types', 'Api/Funs', 'Signatures', 'ChunkSteps'):
             cwd = gen
         elif name in X86_OWN:
             cwd = root / X86

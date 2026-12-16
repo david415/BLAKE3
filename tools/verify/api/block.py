@@ -73,8 +73,8 @@ def entry_claims(arm):
 
 # Changes require review of the evidence, NOT because Lean checks these
 # files. The proofs are conditional on the stated service contracts.
-NATIVE = {
-    'c/blake3_neon_hybrid_aarch64.S': '9fdbaa9f62b9b0dcd945aecac304e4f7a511a00f8f2e63f0ef548a2729c4d730',
+COMMON = {
+    'tools/verify/workers.py': '90b622407c166ea8a4610337cf66b9397671928d2eec9670cee46f35e41ea959',
     'tools/verify/prove_hybrid.py': 'b6095f5e7d1c47cec3a5cb093dc3376bb639110eb05eb7654c56851e48743716',
     'tools/verify/c1.py': 'f0d9433ad4d007180528cbaca4197f50c9ef707f57ac9b1b6c787f3f4f02939c',
     'tools/verify/aarch64.py': '68667600c074ad3430cd9824bd4757b3ff36b76e6a766c6422c22c8bbc438393',
@@ -87,36 +87,55 @@ NATIVE = {
 }
 
 
+NATIVE = COMMON | {
+    'c/blake3_neon_hybrid_aarch64.S': '9fdbaa9f62b9b0dcd945aecac304e4f7a511a00f8f2e63f0ef548a2729c4d730',
+}
+X86_NATIVE = COMMON | {
+    'c/blake3_chunk_root_x86-64_unix.S': 'b14146c7e123d9cdb4a32021a3f2df9ffe0c035f4ccf0a76ff56a1a3a7f768c6',
+    'tools/verify/prove_x86.py': '0ef9d3853ae3b7d7fbae743b81bfb16ab0da3463d189672f67e1336b771b1eea',
+    'tools/verify/x86.py': 'cb74e81ea4a7709b459cbe52c264f4a915868a58a378a40f3993fa7a81ca015d',
+}
+
+
+def boundary(text, start, digest):
+    message = f'review native boundary: {start}'
+    assert text.count(start) == 1, message
+    i = text.index(start)
+    body = text[i:text.index('\n}', i)+2]
+    assert sha256(body.encode()).hexdigest() == digest, message
+
+
 def review_calls(root, arm):
-    entry = (('lib.rs', 'fn prefetch_cold(', '454e2ff47613686ee52bac7523e4e0e398a964ff614845a189c61c9aa9e66684')
-             if arm else ('ffi_chunk_root.rs', 'fn chunk_root(', '7d4e359de7897a2898a70dbfd6ea5c00bf93a4e90f1b80dcbe82d5c026617582'))
-    drop = ('platform.rs', 'impl Drop for Sme2Turn {', '464ec49d3b9b9565a615296fefa41f26935dfabd9cafabc60dc3eb8cae7637f4')
-    for file, start, digest in (entry, drop):
-        text = (root/'src'/file).read_text()
-        assert text.count(start) == 1
-        i = text.index(start)
-        body = text[i:text.index('\n}', i)+2]
-        assert sha256(body.encode()).hexdigest() == digest, f'review native boundary: {start}'
+    src = root / 'src'
+    boundary((src/'platform.rs').read_text(), 'impl Drop for Sme2Turn {',
+             '464ec49d3b9b9565a615296fefa41f26935dfabd9cafabc60dc3eb8cae7637f4')
+    boundary((src/'trace.rs').read_text(), 'pub(crate) fn ran_kernel(',
+             '7e201abdd2e838ca0565cbec0a3445abb72659d82cda509ba8bb3c3c83f83959')
+    if arm:
+        boundary((src/'lib.rs').read_text(), 'fn prefetch_cold(',
+                 '454e2ff47613686ee52bac7523e4e0e398a964ff614845a189c61c9aa9e66684')
+    else:
+        # The two callers above these shims are now extracted, not pinned.
+        chunk = (src/'ffi_chunk_root.rs').read_text()
+        boundary(chunk, "pub(crate) fn pad_block<'a>(", '3a1f338af3799e11f520624bfff3d836bba2642bc20d63f20ef4fb1952a67c6b')
+        boundary(chunk, 'unsafe fn load_under_16(', 'bdfbe671622278dd671552fe3790a06264b2b4d1312c4e5318c0e6bac9b78e56')
+        boundary(chunk, 'fn call(', '293a10f3c8fb0dd1135a4f80cb1c3d208ff5e1778fe654604b4272a43553fde3')
+        boundary(chunk, 'pub(crate) mod ffi {', '234cf2931dfe66c8a7bc50cc84f1089150ddce0ec2534e1d8dbbf70132d743ec')
 
 
-def reviewed(root, inputs):
-    review_calls(root, arm=True)
-    for name, digest in NATIVE.items():
+def reviewed(root, inputs, *, arm=True):
+    review_calls(root, arm)
+    for name, digest in (NATIVE if arm else X86_NATIVE).items():
         assert inputs[name] == digest, f'review native evidence: {name}'
-    src = (root/'src/ffi_neon_hybrid.rs').read_text()
-    trace = (root/'src/trace.rs').read_text()
+    if not arm:
+        return
     startup = (root/'src/self_test.rs').read_text()
-    for text, start, digest in (
-        (startup, 'fn run_checks()', '093fbd9b9628487ac8c6824dd96065f29d0738010df9a9ed85b26df09dcb529e'),
-        (startup, 'impl Drop for Failed {', '4072bd7d8ef838cd4f0eaffe0a0e8ebb43826896d45c69e71915a701580f7956'),
-        (src, 'unsafe fn hash_chunk_with<', '9d6fc7a05e158e9c6be6ff211130cafac6b7bf0939f0b1d437d4564ec6ef21b9'),
-        (src, 'pub fn hash_two_chunks_unrolled(', 'f4627cd67d413f9d4168dcf836648d82e346819b176434efbdf9f7c407d0c625'),
-        (src, 'fn call_in_place<', '9c277a5d2d453ad070503aaa5ed9c276a0fd56654f2506b0aa85501f452cbfc2'),
-        (trace, 'pub(crate) fn ran_kernel(', '7e201abdd2e838ca0565cbec0a3445abb72659d82cda509ba8bb3c3c83f83959')):
-        assert text.count(start) == 1
-        i = text.index(start)
-        body = text[i:text.index('\n}', i)+2]
-        assert sha256(body.encode()).hexdigest() == digest, f'review native boundary: {start}'
+    boundary(startup, 'fn run_checks()', '093fbd9b9628487ac8c6824dd96065f29d0738010df9a9ed85b26df09dcb529e')
+    boundary(startup, 'impl Drop for Failed {', '4072bd7d8ef838cd4f0eaffe0a0e8ebb43826896d45c69e71915a701580f7956')
+    src = (root/'src/ffi_neon_hybrid.rs').read_text()
+    boundary(src, 'unsafe fn hash_chunk_with<', '9d6fc7a05e158e9c6be6ff211130cafac6b7bf0939f0b1d437d4564ec6ef21b9')
+    boundary(src, 'pub fn hash_two_chunks_unrolled(', 'f4627cd67d413f9d4168dcf836648d82e346819b176434efbdf9f7c407d0c625')
+    boundary(src, 'fn call_in_place<', '9c277a5d2d453ad070503aaa5ed9c276a0fd56654f2506b0aa85501f452cbfc2')
     # Include the extern block's ABI, attributes and signatures of c1 and c1u.
     start, stop = 'mod asm {', '        pub fn blake3_servil_hybrid_k1('
     assert src.count(start) == src.count(stop) == 1

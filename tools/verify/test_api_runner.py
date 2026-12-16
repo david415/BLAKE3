@@ -43,6 +43,37 @@ class ApiRunnerTests(unittest.TestCase):
         for s in ("x86-macos", "stream-x86-macos"):
             self.assertEqual(api_run.SUITES[s][1], "x86_64-apple-darwin")
 
+    def test_chunk_checks_run_on_each_selected_release_and_propagate_failures(self):
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            # The driver resolves its output directory. macOS's default temporary
+            # directory is a symbolic link, so compare resolved paths.
+            root = Path(td).resolve()
+            for name, value in (("host_key", ("Linux", "x86_64")), ("ensure_rust_toolchain", None),
+                                ("ensure_lean", root), ("ensure_aeneas", root), ("ensure_cargo_cache", None),
+                                ("ensure_gnu_timeout", None), ("run_suite", ("proof", 0, {"dev": "d", "release": "r"}))):
+                stack.enter_context(patch.object(api_run, name, return_value=value))
+            run = stack.enter_context(patch.object(api_run.subprocess, 'run'))
+            stack.enter_context(redirect_stdout(StringIO()))
+            stack.enter_context(redirect_stderr(StringIO()))
+            linux, mac = 'x86-linux', 'x86-macos'
+            targets = {linux: 'x86_64-unknown-linux-gnu', mac: 'x86_64-apple-darwin', 'aarch64': 'aarch64-apple-darwin'}
+            args = ['--toolchain-dir', td, '--jobs', '1', '--x86-chunk']
+            for choice, wanted in ((linux, [linux]), (mac, [mac]), ('all', [linux]),
+                                   ('all-targets', ['aarch64', linux, mac])):
+                out = root / choice
+                more = ['--arm-chunk'] if 'aarch64' in wanted else []
+                run.reset_mock()
+                self.assertEqual(api_run.main([*args, '--suite', choice, '--out-dir', str(out), *more]), 0)
+                self.assertCountEqual([tuple(c.args[0][-4:]) for c in run.call_args_list],
+                                      [(API/'chunk_call.py', out/name/'release', '1', targets[name]) for name in wanted])
+                self.assertTrue(all(c.kwargs['check'] for c in run.call_args_list))
+            for invalid in (['--suite', 'aarch64'], ['--suite', 'stream-x86'], ['--bootstrap-only']):
+                with self.assertRaises(SystemExit):
+                    api_run.main([*args, *invalid])
+            run.side_effect = subprocess.CalledProcessError(1, 'chunk_call.py')
+            with self.assertRaises(subprocess.CalledProcessError):
+                api_run.main([*args, '--suite', linux])
+
     def test_bootstrap_installs_all_missing_proof_targets_on_each_host(self):
         # Neither an Apple Silicon host nor a Linux/aarch64 host gets
         # x86_64-unknown-linux-gnu from a host-only toolchain install.
@@ -108,6 +139,12 @@ class ApiRunnerTests(unittest.TestCase):
                                      rf"python3 -I -B tools/verify/api/{re.escape(driver.name)} ")
         self.assertIn(f"{claims} statements", quality)
         self.assertIn(f"{controls} planted Rust faults", quality)
+        audit = import_module("certificate")
+        paths = [sum(map(len, getattr(audit, name).values())) for name in (
+            "PROOF_PATHS", "CODE_PATHS", "ARM_PATHS", "ARM_CODE_PATHS", "X86_PATHS", "X86_CODE_PATHS")]
+        self.assertIn("checks {} proof paths and, separately, {} execution paths. Arm adds {} proof paths and {} "
+                      "execution paths for the startup sequence and checked chunk programs. x86-64 adds {} and {} "
+                      "for".format(*paths), " ".join(manual.split()))
 
     def test_range_model_rejects_unbound_step_calls_and_unknown_warnings(self):
         from block import iterator_models

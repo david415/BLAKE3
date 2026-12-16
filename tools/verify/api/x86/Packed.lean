@@ -7,7 +7,7 @@ import Encode
 open Aeneas Aeneas.Std Result actual_api Checked
 namespace OneBlock
 
-private theorem narrow (x : Usize) (h : x.val ≤ 64) :
+theorem narrow (x : Usize) (h : x.val ≤ 64) :
     U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from x = ok (.Ok (word x.val)) := by
   have hm : x.val ≤ UScalar.max .U8 := by rw [UScalar.max, UScalarTy.U8_numBits_eq]; omega
   have ht : x.val < 2^UScalarTy.U8.numBits := by rw [UScalarTy.U8_numBits_eq]; omega

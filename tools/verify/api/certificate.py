@@ -31,8 +31,10 @@ PROOF_PATHS = {
     'Entry.window': ('OneBlock.derive', 'Entry.context', 'actual_api.throughput.TreeHasher.compress_at',
                      'Blake3.derive_key'),
 }
-# Require actual use of the publication and compression results on Arm.
-# Unused theorems about the same operations would also be exportable.
+# Require actual use of the publication and compression results. Unused
+# theorems about the same operations would also be exportable. Both
+# architectures must use the verified programs.
+SCHEDULE = ('ChunkProgram.checked', 'ChunkProgram.run_standard', 'ChunkProgram.run', 'ChunkProgram.leading')
 ARM_PATHS = {
     'Launch.reused': ('Launch.inspected',),
     'Launch.short': ('Launch.invoke', 'Launch.first', 'Launch.published',
@@ -46,7 +48,7 @@ ARM_PATHS = {
     'Serial.short': ('Serial.local_turn', 'ChunkKernel.ordinary', 'ChunkKernel.calls_iff'),
     'HashAll.one_plain': ('ChunkKernel.unrolled', 'ChunkKernel.one', 'ChunkKernel.calls_iff'),
     'ChunkKernel.calls_iff': ('ChunkProgram.unique', 'ChunkKernel.agreement'),
-    'ChunkKernel.agreement': ('ChunkProgram.checked', 'ChunkProgram.leading', 'ChunkProgram.run'),
+    'ChunkKernel.agreement': SCHEDULE,
 }
 ARM_CODE_PATHS = {
     'Launch.invoke': tuple('actual_api.' + n for n in (
@@ -58,10 +60,9 @@ ARM_CODE_PATHS = {
         'actual_api.core.intrinsics.transmute', 'actual_api.core.sync.atomic.AtomicU16Align2U16.load'),
     'actual_api.convenience.hash': ('actual_api.platform.Platform.detect', 'actual_api.hash_serial_cold'),
 }
-WALK = tuple('actual_api.' + name for name in (
-    'hash_serial_on', 'tree.hash', 'tree.hash_tree', 'tree.root_children', 'tree.wide',
-    'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.chunk_root',
-    'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.parent_root'))
+KERNELS = 'actual_api.tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.'
+WALK = ('actual_api.hash_serial_on', 'actual_api.tree.hash', 'actual_api.tree.hash_tree',
+        'actual_api.tree.root_children', 'actual_api.tree.wide', KERNELS + 'chunk_root', KERNELS + 'parent_root')
 CONTEXT = ('actual_api.throughput.context_key', 'actual_api.domain.Domain.from_mode',
            'actual_api.platform.words_from_le_bytes_32')
 CODE_PATHS = {
@@ -75,6 +76,46 @@ CODE_PATHS = {
     'actual_api.throughput.TreeHasher.hash': WALK + ('actual_api.throughput.TreeHasher.turn',
                                                     'actual_api.platform.Sme2Turn.impl.platform'),
 }
+
+# Follow the x86 adapter already required by WALK down to the two lower
+# calls. Require the actual filter closure, not just a model of Option.
+CHUNK = 'actual_api.chunk_root.chunk_root'
+PARTIAL = CHUNK + '_partial'
+X86_CODE_PATHS = {
+    'actual_api.convenience.hash': ('actual_api.hash_serial_cold', KERNELS + 'chunk_root'),
+    KERNELS + 'chunk_root': (CHUNK,),
+    CHUNK: ('actual_api.core.slice.Slice.as_chunks', 'actual_api.core.slice.Slice.split_last',
+            'actual_api.core.option.Option.filter', 'Aeneas.Std.core.slice.Slice.is_empty',
+            CHUNK + '.closure.Insts.CoreOpsFunctionFnOnceTupleShared5PairShared2ArrayU864Shared3SliceArrayU864Bool.call_once',
+            PARTIAL, 'actual_api.chunk_root.call', 'actual_api.RootCalls.kernel'),
+    PARTIAL: ('actual_api.core.slice.Slice.as_chunks', 'actual_api.core.mem.maybe_uninit.MaybeUninit.uninit',
+              'actual_api.chunk_root.pad_block', 'actual_api.RootCalls.pad', 'actual_api.chunk_root.call',
+              'actual_api.U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from'),
+}
+X86_PATHS = {
+    'X86Chunk.refused': (CHUNK,),
+    'X86Chunk.direct': (CHUNK, 'X86Chunk.split', 'actual_api.RootCalls.kernel'),
+    'X86Chunk.padded': (CHUNK, PARTIAL, 'X86Chunk.split', 'actual_api.RootCalls.pad', 'actual_api.RootCalls.kernel'),
+    'X86Chunk.value': ('Stream.Chunk.chunkNode_eq_chain', 'Stream.Chunk.chainBlocks', 'Blake3.chunkNode',
+                       'OneBlock.zeroPad', 'X86Chunk.compress'),
+    'X86Chunk.agreement': SCHEDULE,
+    'X86Chunk.kernel_iff': ('ChunkProgram.unique', 'X86Chunk.agreement'),
+    'X86Chunk.root': ('X86Chunk.direct', 'X86Chunk.padded', 'X86Chunk.kernel_iff', 'X86Chunk.value', 'Walk.first_chunk'),
+    'X86Chunk.serial': ('Backend.chunkArgs', 'X86Chunk.root', 'Walk.digest_spec', 'Walk.at_root', 'Walk.leaf'),
+    'Backend.serial': ('Backend.chunkArgs', 'X86Chunk.root'),
+    'Entry.derive': ('X86Chunk.root',),
+    'X86Chunk.plain': ('Entry.plain_from', 'X86Chunk.serial', 'Blake3.hash'),
+    'X86Chunk.keyed': ('Entry.with_from', 'X86Chunk.serial', 'Blake3.keyed_hash'),
+    'X86Chunk.context': ('Entry.context_from', 'Serial.route', 'X86Chunk.serial'),
+    'X86Chunk.paired': ('Entry.with_from', 'HashAll.route', 'OneBlock.setup', 'X86Chunk.serial', 'X86Chunk.context'),
+    'X86Chunk.derive': ('Entry.first', 'X86Chunk.context', 'X86Chunk.paired', 'Blake3.derive_key'),
+}
+
+
+# The Arm startup monitor returns its digest as specification bytes. This
+# conversion of one translated `U8` is the only model definition that an
+# execution may name, and only there. Its own body is still searched.
+RESULT_BYTE = ('Launch.invoke', 'Walk.byte')
 
 
 def require_paths(names, declarations, bodies, edges, paths, *, code):
@@ -99,8 +140,9 @@ def require_paths(names, declarations, bodies, edges, paths, *, code):
                 # must reach its callees without following any theorem bodies.
                 if declarations.get(name) != 'def':
                     continue
-                assert not name.startswith('Blake3.') and name not in (
-                    'Entry.output', 'Entry.domainOf', 'Walk.exampleOps', 'OneBlock.exampleHost'), (root, name)
+                assert (root, name) == RESULT_BYTE or not name.startswith(
+                    ('Blake3.', 'Walk.', 'X86Chunk.', 'ChunkProgram.', 'ChunkKernel.', 'Stream.Chunk.')), (root, name)
+                assert name not in ('Entry.output', 'Entry.domainOf', 'OneBlock.exampleHost'), (root, name)
                 if root == 'actual_api.throughput.TreeHasher.hash':
                     assert name not in CONTEXT, f'repeated hash calls key setup: {name}'
                 stack.append(bodies[name][1])
@@ -116,9 +158,8 @@ def inspect(path, claims, definitions):
     names = {0: ''}
     declarations = {}
     arm = 'ChunkKernel.Calls' in definitions or bool(ARM_PATHS.keys() & set(claims))
-    paths = PROOF_PATHS | ARM_PATHS if arm else PROOF_PATHS
-    code = CODE_PATHS | ARM_CODE_PATHS if arm else CODE_PATHS
-    entry = arm or bool(PROOF_PATHS.keys() & set(claims)) or 'Entry.prepare' in definitions
+    x86 = PARTIAL in definitions or any(n.startswith('X86Chunk.') for n in (*claims, *definitions))
+    entry = arm or x86 or bool(PROOF_PATHS.keys() & set(claims)) or 'Entry.prepare' in definitions
     bodies = {}
     # At most three outgoing expression edges; -1 empty and -2-i name i.
     edges = array('i')
@@ -179,6 +220,14 @@ def inspect(path, claims, definitions):
     result = dict(lean=meta['lean'], declarations=len(declarations), axioms=sorted(AXIOMS),
                   claims=list(claims), definitions=sorted(set(definitions)))
     if entry:
+        paths, code = PROOF_PATHS.copy(), CODE_PATHS.copy()
+        if arm:
+            paths.update(ARM_PATHS)
+            code.update(ARM_CODE_PATHS)
+        if x86:
+            for root, targets in X86_PATHS.items():
+                paths[root] = paths.get(root, ()) + targets
+            code.update(X86_CODE_PATHS)
         assert paths.keys() <= set(claims) and code.keys() <= set(definitions)
         graph = names, declarations, bodies, edges
         result.update(proof_paths=require_paths(*graph, paths, code=False),

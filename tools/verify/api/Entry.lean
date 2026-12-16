@@ -76,16 +76,22 @@ theorem context (law : Lower host pending hot) (ctx : Str) :
       Blake3.blake3 Blake3.IV Blake3.DERIVE_KEY_CONTEXT (bytes ctx.val) 32 :=
   context_from ctx (regular law ctx)
 
-theorem mode (law : Lower host pending hot) (m : Mode) :
+theorem mode_from (m : Mode) (phase : ∀ ctx, m = .DeriveKey ctx →
+    ∃ ck, context_key ctx = ok ck ∧ bytes ck.val =
+      Blake3.blake3 Blake3.IV Blake3.DERIVE_KEY_CONTEXT (bytes ctx.val) 32) :
     DomainOf host m (domainOf m).key (domainOf m).mode := by
   cases m with
   | Plain => exact .plain
   | Keyed k => exact .keyed k
   | DeriveKeyWith k => exact .prepared k
   | DeriveKey c =>
-    obtain ⟨k,run,post⟩ := context law c
+    obtain ⟨k,run,post⟩ := phase c rfl
     simp only [domainOf,← post]
     exact .context c k run
+
+theorem mode (law : Lower host pending hot) (m : Mode) :
+    DomainOf host m (domainOf m).key (domainOf m).mode :=
+  mode_from m (fun ctx _ => context law ctx)
 
 theorem with_from (m : Mode) (x : Input) (domain : DomainOf host m (domainOf m).key (domainOf m).mode)
     (serial : Exact hash_serial_cold x) :
@@ -125,6 +131,12 @@ theorem receiver (law : Lower host pending hot) (tree : HashAll.Inputs host pend
     obtain ⟨u,run,value⟩ := HashAll.hash tree ⟨d,own⟩ x
     exact ⟨u,run,rfl,by simp only [output,← w,← tag]; exact value⟩
 
+omit host pending hot in
+theorem same {v u : Hash} (h : v.val.map byte = u.val.map byte) : v = u := by
+  apply Std.Array.ext
+  exact List.map_injective_iff.mpr (show Function.Injective byte from
+    fun a b e => congrArg (fun t : UInt8 => (⟨t.toBitVec⟩ : U8)) e) h
+
 /-- The public contract: constructing once and hashing repeatedly gives
     precisely the same `Hash` as calling `hash_with` each time. Both return
     the C2SP bytes, not just values equal to each other. -/
@@ -138,11 +150,7 @@ theorem equivalent (law : Lower host pending hot) (hint : Prefetch host)
   intro x
   obtain ⟨u,hotCall,access,result⟩ := run x
   obtain ⟨v,once,value⟩ := hash_with law hint m x
-  have eq : v = u := by
-    apply Std.Array.ext
-    apply List.map_injective_iff.mpr (show Function.Injective byte from
-      fun a b e => congrArg (fun t : UInt8 => (⟨t.toBitVec⟩ : U8)) e)
-    exact value.trans result.symm
+  have eq : v = u := same (value.trans result.symm)
   exact ⟨u,hotCall,eq ▸ once,access,result⟩
 
 /-- Derive once and reuse: a single key and a single receiver serve all

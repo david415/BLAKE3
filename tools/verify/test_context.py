@@ -37,7 +37,11 @@ class ContextTests(unittest.TestCase):
             self.assertTrue({'core.str.Str.as_bytes', 'core.mem.maybe_uninit.MaybeUninit.write',
                              'core.mem.maybe_uninit.MaybeUninit.uninit'} <= driver.MODELS)
         self.assertNotIn('platform::_::take', x86_check.CUTS)
-        self.assertEqual(x86_check.CUTS['chunk_root::chunk_root'], 'chunk_root.chunk_root')
+        self.assertFalse({'chunk_root::chunk_root', 'chunk_root::chunk_root_partial'} & x86_check.CUTS.keys())
+        self.assertEqual(x86_check.HOT, {'chunk_root::pad_block': 'chunk_root.pad_block',
+                                         'chunk_root::call': 'chunk_root.call'})
+        self.assertTrue({'core.slice.Slice.split_last', 'core.option.Option.filter',
+                         block.SLOT + '.Insts.CoreCloneClone.clone'} <= x86_check.MODELS)
         self.assertEqual(set(x86_check.PENDING), {'tree::_::chunks', 'tree::_::parents'})
         self.assertIn('prefetch_cold', block.CUTS)
 
@@ -59,6 +63,64 @@ class ContextTests(unittest.TestCase):
         self.assertIn('actual_api.throughput.context_key', certificate.CODE_PATHS['Entry.prepare'])
         self.assertIn('actual_api.Mode.key', certificate.CODE_PATHS['actual_api.convenience.hash_with'])
         self.assertIn('actual_api.tree.hash', certificate.CODE_PATHS['actual_api.throughput.TreeHasher.hash'])
+
+    def test_x86_chunk_runs_the_filter_and_both_arms(self):
+        for module in ('Chaining', 'ChunkProgram', 'ChunkSteps', 'Blocks', 'Single', 'Short'):
+            self.assertIn(module, x86_check.MODULES)
+            self.assertEqual(module in x86_check.X86_OWN, module in ('Blocks', 'Single', 'Short'))
+        self.assertIn('ChunkProgram.checked', x86_check.CLAIMS)
+        self.assertIs(x86_check.c1, check.c1)
+        for name in ('refused', 'split', 'direct', 'padded', 'value', 'agreement', 'kernel_iff', 'realized'):
+            self.assertEqual(x86_check.CLAIMS['X86Chunk.' + name], [])
+        for name in ('plain', 'keyed', 'context', 'paired', 'derive'):
+            self.assertEqual(x86_check.CLAIMS['X86Chunk.' + name],
+                             ['detected platform', 'X86Chunk.Kernel', 'X86Chunk.Padding if needed'])
+        self.assertTrue(certificate.X86_PATHS.keys() <= x86_check.CLAIMS.keys())
+        self.assertTrue(certificate.X86_CODE_PATHS.keys() <= set(x86_check.REQUIRED))
+        self.assertIn('X86Chunk.root', certificate.X86_PATHS['Backend.serial'])
+        self.assertIn('Entry.first', certificate.X86_PATHS['X86Chunk.derive'])
+        self.assertIn('X86Chunk.kernel_iff', certificate.X86_PATHS['X86Chunk.root'])
+        self.assertIn('X86Chunk.agreement', certificate.X86_PATHS['X86Chunk.kernel_iff'])
+        for name in ('ChunkProgram.checked', 'ChunkProgram.run_standard', 'ChunkProgram.leading'):
+            self.assertIn(name, certificate.X86_PATHS['X86Chunk.agreement'])
+            self.assertIn(name, certificate.ARM_PATHS['ChunkKernel.agreement'])
+        root = 'actual_api.chunk_root.chunk_root'
+        partial = root + '_partial'
+        deps = certificate.X86_CODE_PATHS[root]
+        self.assertTrue({'actual_api.core.slice.Slice.split_last', 'actual_api.core.option.Option.filter',
+                         'actual_api.chunk_root.call', partial} <= set(deps))
+        self.assertTrue(any(n.startswith(root + '.closure.') and n.endswith('.call_once') for n in deps))
+        self.assertTrue({'actual_api.chunk_root.pad_block', 'actual_api.chunk_root.call'} <=
+                        set(certificate.X86_CODE_PATHS[partial]))
+
+    def test_execution_cannot_use_a_chunk_reference_or_witness(self):
+        # Reach the required definition *and* a disallowed callee. Do not
+        # finish the search early when the required edge is found.
+        for wrong in ('X86Chunk.exampleCalls', 'X86Chunk.compress', 'Walk.digest', 'Stream.Chunk.chainBlocks',
+                      'ChunkProgram.run', 'ChunkKernel.compress'):
+            names = {1: wrong, 2: 'required'}
+            bodies = {'entry': (0, 0), wrong: (0, -1), 'required': (0, -1)}
+            edges = [-3, -4, -1]
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(AssertionError, wrong):
+                certificate.require_paths(names, dict.fromkeys(bodies, 'def'), bodies, edges,
+                                          {'entry': ('required',)}, code=True)
+
+    def test_only_the_arm_monitor_may_name_the_result_byte_conversion(self):
+        # `Launch.invoke` ends with `Walk.byte`. The exception is one root and
+        # one name: its body is searched, and no other root or `Walk` name passes.
+        def search(root, callee, inner):
+            names = {1: callee, 2: 'required', 3: inner}
+            bodies = {root: (0, 0), callee: (0, -5), 'required': (0, -1), inner: (0, -1)}
+            return certificate.require_paths(names, dict.fromkeys(bodies, 'def'), bodies, [-3, -4, -1],
+                                             {root: ('required',)}, code=True)
+        self.assertEqual(certificate.RESULT_BYTE, ('Launch.invoke', 'Walk.byte'))
+        self.assertEqual(search('Launch.invoke', 'Walk.byte', 'UInt8.ofBitVec'), 1)
+        for root, callee, inner, wrong in (('Launch.invoke', 'Walk.byte', 'Blake3.hash', 'Blake3.hash'),
+                                           ('Launch.invoke', 'Walk.bytes', 'UInt8.ofBitVec', 'Walk.bytes'),
+                                           ('Launch.invoke', 'Walk.digest', 'UInt8.ofBitVec', 'Walk.digest'),
+                                           ('actual_api.convenience.hash', 'Walk.byte', 'UInt8.ofBitVec', 'Walk.byte')):
+            with self.subTest(root=root, callee=callee, inner=inner), self.assertRaisesRegex(AssertionError, wrong):
+                search(root, callee, inner)
 
     def test_actual_code_is_not_just_in_the_same_export(self):
         # A theorem is allowed to talk about the spec and the reference
@@ -95,6 +157,16 @@ class ContextTests(unittest.TestCase):
                 certificate.ARM_PATHS['witness'] = ('Entry.prepare',)
                 with self.assertRaisesRegex(AssertionError, 'witness: missing dependency paths'):
                     certificate.inspect(path, roots, ['Entry.prepare', 'raw'])
+            # For x86 keep both the common and the additional targets of
+            # Entry.derive. A proof-only edge cannot satisfy the code check.
+            with patch.multiple(certificate, PARTIAL='raw', X86_CODE_PATHS={'raw': ('Blake3.blake3',)},
+                                X86_PATHS={'Entry.derive': ('witness',)}):
+                with self.assertRaisesRegex(AssertionError, 'raw: missing dependency paths'):
+                    inspect(1, 6)
+                certificate.X86_CODE_PATHS.clear()
+                self.assertEqual(inspect(1, 6)['proof_paths'], 3)
+                with self.assertRaisesRegex(AssertionError, 'Entry.derive: missing dependency paths'):
+                    inspect(1, 3)
             for code, proof in [(0, 6), (3, 6), (5, 6), (1, 3), (1, 4)]:
                 with self.assertRaises(AssertionError):
                     inspect(code, proof)
@@ -198,6 +270,34 @@ class ContextTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             check_order(moved, moved)
 
+    def test_x86_caller_rejects_unrelated_or_incomplete_goals(self):
+        cases = [case for case in x86_controls.CASES if case[0].startswith('x86-chunk-')]
+        self.assertEqual({c[0].removeprefix('x86-chunk-') for c in cases},
+                         {'filter', 'blocks', 'full', 'partial', 'pad', 'length', 'key', 'flags', 'bounds'})
+        line = 'Blocks.lean:54:83: error: unsolved goals'
+        for case in cases:
+            name, file, old, new, profile, module = case
+            self.assertEqual(module, 'Blocks')
+            self.assertEqual((API.parents[2] / 'src' / file).read_text().count(old), 1, name)
+            self.assertNotEqual(old, new)
+            with self.subTest(name=name), patch.object(x86_controls, 'check_mutation') as run, patch('builtins.print'):
+                run.return_value = line, line + '\n⊢ RootCalls.kernel p pre key b 64#u8 f = fail Error.assertionFailure'
+                with self.assertRaises(AssertionError):
+                    x86_controls.reject(None, *case)
+                tag = name.removeprefix('x86-chunk-')
+                lhs, rhs, facts = x86_controls.CHUNK_GOALS[tag]
+                msg = ''.join(f'{line}\n{fact}\n⊢ {lhs} =\n  {rhs}\n' for fact in facts)
+                run.return_value = line, msg
+                x86_controls.reject(None, *case)
+                with self.assertRaises(AssertionError):
+                    x86_controls.handoff_failure(name, 'release' if profile == 'dev' else 'dev', line, msg)
+                for bad in [msg.replace(lhs, 'other', 1), msg.replace(rhs, 'other', 1), msg + msg,
+                            msg.replace('⊢ ', '⊢ True\nHint: '), msg + 'Blocks.lean:2:3: error: This simp argument is unused:\n⊢ False',
+                            msg.replace(' =\n  ', ' =\n  other '), *(msg.replace(f, '') for f in facts if f)]:
+                    run.return_value = line, bad
+                    with self.assertRaises(AssertionError):
+                        x86_controls.reject(None, *case)
+
     def test_empty_tag_rejection_cannot_borrow_the_panic_from_the_guard(self):
         line = 'Publication.lean:85:49: error: unsolved goals'
         read = 'read : Runtime.startup.read { initial := 0#u16 } core.sync.atomic.Ordering.Relaxed = ok (slot hi 0#u8)'
@@ -232,7 +332,9 @@ class ContextTests(unittest.TestCase):
                 accept = control_result.require_rejection
                 self.assertEqual(accept(name, module, 1, correct), line)
                 bad = [line + '\n⊢ True', correct.replace('⊢ ', '⊢ True\nHint: '), correct + correct,
-                       header + '`simp` made no progress', correct.replace(' = ', ' = other', 1)]
+                       header + '`simp` made no progress', correct.replace(' = ', ' = other', 1),
+                       '⊢ other = true\n' + correct,
+                       correct + header + 'This simp argument is unused:\n⊢ other = true\n']
                 if len(blocks) > 1:
                     bad += [line + '\n' + b for b in blocks]
                 for old, new in [('3#u64', '4#u64'), ('fail', 'ok'), ('false', 'true'),
@@ -290,18 +392,37 @@ class ContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             d = Path(folder) / 'src'
             d.mkdir()
-            for name in ('lib.rs', 'platform.rs', 'ffi_chunk_root.rs'):
+            for name in ('lib.rs', 'platform.rs', 'ffi_chunk_root.rs', 'trace.rs'):
                 (d / name).write_bytes((API.parents[2] / 'src' / name).read_bytes())
+            file = 'ffi_chunk_root.rs'
             for arm in (True, False):
                 block.review_calls(d.parent, arm)
-                entry = ('lib.rs', 'fn prefetch_cold(') if arm else ('ffi_chunk_root.rs', 'fn chunk_root(')
-                for name, start in (entry, ('platform.rs', 'impl Drop for Sme2Turn {')):
+                entries = [('lib.rs', 'fn prefetch_cold(')] if arm else [
+                    (file, 'fn pad_block'), (file, 'fn load_under_16('), (file, 'fn call('),
+                    (file, 'unsafe extern "sysv64"'), ('trace.rs', 'pub(crate) fn ran_kernel(')]
+                for name, start in [*entries, ('platform.rs', 'impl Drop for Sme2Turn {')]:
                     path = d / name
                     original = path.read_text()
+                    self.assertEqual(original.count(start), 1)
                     path.write_text(original.replace(start, start + ' '))
                     with self.assertRaisesRegex(AssertionError, 'review native boundary'):
                         block.review_calls(d.parent, arm)
                     path.write_text(original)
+            # The extraction, not the native-source fingerprint, must reject
+            # changes to the actual caller, including the cutoff and filter.
+            path = d / file
+            path.write_text(path.read_text().replace('rem.is_empty()', '!rem.is_empty()'))
+            block.review_calls(d.parent, arm=False)
+
+    def test_x86_kernel_pins_match_the_actual_prover_and_code(self):
+        inputs = x86_check.inputs(x86_check.ROOT)
+        for name in ('tools/verify/prove_x86.py', 'tools/verify/x86.py', 'tools/verify/lean/compress.json',
+                     'tools/verify/c1.py', 'tools/verify/prove_hybrid.py', 'tools/verify/workers.py',
+                     'c/blake3_chunk_root_x86-64_unix.S'):
+            self.assertIn(name, inputs)
+            with self.assertRaisesRegex(AssertionError, 'review native evidence'):
+                block.reviewed(x86_check.ROOT, inputs | {name: 'changed'}, arm=False)
+        block.reviewed(x86_check.ROOT, inputs, arm=False)
 
 
 if __name__ == '__main__':

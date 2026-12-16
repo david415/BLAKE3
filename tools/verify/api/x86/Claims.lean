@@ -2,6 +2,7 @@ import Walk.Model
 import BlockClaims
 import Root.Join
 import Entry
+import Short
 import Features
 import Helpers
 
@@ -79,3 +80,20 @@ import Helpers
 #print axioms Entry.equivalent
 #print axioms Entry.derive
 #print axioms Entry.window
+#print axioms X86Chunk.split
+#print axioms X86Chunk.copied
+#print axioms X86Chunk.refused
+#print axioms X86Chunk.direct
+#print axioms X86Chunk.padded
+#print axioms ChunkProgram.checked
+#print axioms X86Chunk.agreement
+#print axioms X86Chunk.kernel_iff
+#print axioms X86Chunk.value
+#print axioms X86Chunk.realized
+#print axioms X86Chunk.root
+#print axioms X86Chunk.serial
+#print axioms X86Chunk.plain
+#print axioms X86Chunk.keyed
+#print axioms X86Chunk.context
+#print axioms X86Chunk.paired
+#print axioms X86Chunk.derive

@@ -5,7 +5,8 @@ Used identically by normal users and GitHub Actions CI so formal verification
 stays automated, reproducible, and free of maintainer-only setup steps:
 
     python3 tools/verify/api/run.py                 # all default suites, dev + release
-    python3 tools/verify/api/run.py --suite all-targets  # also x86-64 macOS (74 + 35)
+    python3 tools/verify/api/run.py --suite all-targets  # also both x86-64 macOS suites
+    python3 tools/verify/api/run.py --arm-chunk --x86-chunk  # also check release chunk kernels (requires Z3)
     python3 tools/verify/api/run.py --controls      # also run all planted semantic Rust fault controls
     python3 tools/verify/api/run.py --bootstrap-only
 
@@ -493,9 +494,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--controls", action="store_true", help="also run all planted semantic fault controls, regardless of --suite")
     parser.add_argument("--bootstrap-only", action="store_true", help="only provision and verify the pinned toolchain")
     parser.add_argument('--arm-chunk', action='store_true', help='also prove the Darwin release chunk call and kernels (requires z3)')
+    parser.add_argument('--x86-chunk', action='store_true', help='also prove the selected x86-64 release chunk kernels (requires z3)')
     args = parser.parse_args(argv)
-    if args.arm_chunk and ('aarch64' not in resolve_suites(args.suite) or args.bootstrap_only):
-        parser.error('--arm-chunk requires a run including the aarch64 suite')
+    suites = resolve_suites(args.suite)
+    chunks = {}
+    if args.arm_chunk:
+        if 'aarch64' not in suites or args.bootstrap_only:
+            parser.error('--arm-chunk requires a run including the aarch64 suite')
+        chunks['aarch64'] = 'aarch64-apple-darwin'
+    if args.x86_chunk:
+        selected = {s: SUITES[s][1] for s in suites if SUITES[s][0] == 'x86_check.py'}
+        if not selected or args.bootstrap_only:
+            parser.error('--x86-chunk requires a run including x86-linux or x86-macos')
+        chunks.update(selected)
 
     tc_dir = args.toolchain_dir.expanduser().resolve()
     tc_dir.mkdir(parents=True, exist_ok=True)
@@ -524,7 +535,6 @@ def main(argv: list[str] | None = None) -> int:
         out_dir.mkdir(parents=True, exist_ok=False)
 
     try:
-        suites = resolve_suites(args.suite)
         print(f"[verify] running suites {suites} -> {out_dir}", flush=True)
         results: list[tuple[str, float, dict[str, str]]] = []
         with ThreadPoolExecutor(max_workers=max(1, min(args.jobs, len(suites)))) as pool:
@@ -537,9 +547,9 @@ def main(argv: list[str] | None = None) -> int:
                     f"dev={digests['dev']} release={digests['release']}",
                     flush=True,
                 )
-        if args.arm_chunk:
-            subprocess.run([sys.executable, '-I', '-B', API / 'chunk_call.py', out_dir / 'aarch64/release',
-                            str(max(1, args.jobs))], env=env, check=True, timeout=1200)
+        for suite, target in chunks.items():
+            subprocess.run([sys.executable, '-I', '-B', API / 'chunk_call.py', out_dir / suite / 'release',
+                            str(max(1, args.jobs)), target], env=env, check=True, timeout=1200)
         if args.controls:
             run_controls(out_dir, env, max(1, args.jobs), discard=tmp_ctx is not None)
         print(f"[verify] ALL {len(results)} suite(s) PASSED (dev + release + leanchecker + leanchecker-paranoid).")

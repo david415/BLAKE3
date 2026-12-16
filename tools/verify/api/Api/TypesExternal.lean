@@ -3,6 +3,10 @@ public import Aeneas
 @[expose] public section
 open Aeneas Aeneas.Std
 
+/-- Uninitialized storage carries no value. On x86 the generated `Padded`
+    field already needs this model when the types are elaborated. -/
+abbrev actual_api.core.mem.maybe_uninit.MaybeUninit (T : Type u) := Option T
+
 /-- Value model of the forward mutable iterator. Like the prelude's
     IterMut, retain the slice for writebacks and advance a cursor. -/
 structure actual_api.core.slice.iter.ChunksExactMut (T : Type) where

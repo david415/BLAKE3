@@ -22,13 +22,6 @@ def compress (ptr : PrefixPtr U8) (blocks : Usize) (lastBlock : Block) (n : U8)
   Walk.pack (Blake3.first8 (Blake3.BLAKE3_COMPRESS initial
     (Blake3.wordsLE (bytes lastBlock.val) 0 16) t.val.toUInt64 n.val.toUInt32 bits))
 
-private theorem flags (a b : U8) : (a ||| b).val.toUInt32 = a.val.toUInt32 ||| b.val.toUInt32 := by
-  have small (x : U8) : x.val.toUInt32.toNat = x.val := by
-    have : x.val < 256 := x.hBounds
-    rw [Nat.toUInt32_eq,UInt32.toNat_ofNat',Nat.mod_eq_of_lt (by omega)]
-  apply UInt32.toNat_inj.mp
-  rw [small,UScalar.val_or,UInt32.toNat_or,small,small]
-
 /-- The native prover compares eight output words against the compression
     program for this block count. Its key buffer is little-endian. -/
 def target (ptr : PrefixPtr U8) (blocks : Usize) (lastBlock : Block) (n : U8)
@@ -42,13 +35,8 @@ theorem agreement (ptr : PrefixPtr U8) (blocks : Usize) (b : Block) (n : U8)
     (cv : CV) (t : U64) (f first finish : U8) (hi : blocks.val ≤ 16)
     (tag : blocks.val = 1 ∨ first = 1#u8) :
     target ptr blocks b n cv t f first finish hi = Walk.unpack (compress ptr blocks b n cv t f first finish) := by
-  have h : blocks.val-1 = 0 ∨ first = 1#u8 := tag.imp_left (by omega)
-  simp only [target,ChunkProgram.checked,Vector.getElem_ofFn,ChunkProgram.run,
-    ChunkProgram.standard,List.foldl_append,List.foldl_cons,List.foldl_nil,compress,Walk.unpack_pack]
-  rw [ChunkProgram.leading _ _ _ _ _ _ _ _ _ _ h]
-  by_cases zero : blocks.val-1 = 0 <;>
-    simp only [ChunkProgram.step,Option.getD,zero,decide_true,decide_false,Bool.false_eq_true,↓reduceIte,flags]
-  rfl
+  rw [target,ChunkProgram.checked,Vector.getElem_ofFn,compress,Walk.unpack_pack]
+  exact ChunkProgram.run_standard (blocks.val-1) _ _ _ _ _ _ _ _ (tag.imp_left (by omega))
 
 /-- C1 (`false`) or C1u (`true`) with a separate 32-byte output. Only
     assume success and the word comparison, on exactly the shapes needed. -/
@@ -77,7 +65,7 @@ theorem calls_iff {r : RootCalls} {u : Bool} : Calls r u ↔
 theorem one {r : RootCalls} (native : Calls r true) : Hot.C1out r := by
   intro ptr b n cv t f start finish out hn
   rw [calls_iff.mp native _ _ _ _ _ _ _ _ _ _ (by decide) (by decide) hn (Nat.zero_le _) (.inl rfl)]
-  rw [compressed,words_rust,flags,flags]; rfl
+  rw [compressed,words_rust,ChunkProgram.flags,ChunkProgram.flags]; rfl
 
 private theorem pre (x : S U8) (key : Walk.Words) (mode : UInt32) (t : Nat) :
     chainBlocks key mode (x.val.take (whole x)) t 0 (length x - 1) =
@@ -133,28 +121,18 @@ theorem child (native : Calls hot true) (x : S U8) (cv : CV) (t : U64) (f : U8) 
   have run := apply_kernel x cv t f false out short native
   simpa only [Bool.false_eq_true,↓reduceIte,finish,UInt32.or_zero,Blake3.Node.cv] using run
 
-omit hot in
-theorem first_chunk (d : Walk.Domain) (x : S U8) (short : x.val.length ≤ 1024) :
-    Walk.chunk d x 0 0 = Blake3.chunkNode d.key d.mode (bytes x.val) 0 := by
-  unfold Walk.chunk
-  have all : (bytes x.val).extract 0 1024 = bytes x.val := by
-    apply ByteArray.ext; apply Array.toList_inj.mp
-    rw [ByteArray.data_extract,Array.toList_extract,List.extract_eq_take_drop,Nat.sub_zero,List.drop_zero,
-      List.take_of_length_le (by simpa using short)]
-  rw [Nat.mul_zero,Nat.zero_add,Nat.mul_one,all]
-
 theorem ordinary (native : Calls hot false) (x : S U8) (cv : CV) (f : U8)
     (short : x.val.length ≤ 1024) :
     hash_one_chunk_root x cv f = ok (Walk.digest (Walk.chunk ⟨words cv,f.val.toUInt32⟩ x 0 0)) := by
   let out := Std.Array.repeat 32#usize 0#u8
-  rw [(arguments x cv 0#u64 f 10#u8 out short).1,first_chunk _ _ short]
+  rw [(arguments x cv 0#u64 f 10#u8 out short).1,Walk.first_chunk _ _ short]
   exact apply_kernel x cv 0#u64 f true out short native
 
 theorem unrolled (native : Calls hot true) (x : S U8) (cv : CV) (f : U8) (out : Key)
     (short : x.val.length ≤ 1024) :
     neon_hybrid.hash_chunk_slice_unrolled x cv 0#u64 f 10#u8 out =
       ok (Walk.digest (Walk.chunk ⟨words cv,f.val.toUInt32⟩ x 0 0)) := by
-  rw [(arguments x cv 0#u64 f 10#u8 out short).2,first_chunk _ _ short]
+  rw [(arguments x cv 0#u64 f 10#u8 out short).2,Walk.first_chunk _ _ short]
   exact apply_kernel x cv 0#u64 f true out short native
 
 end ChunkKernel
