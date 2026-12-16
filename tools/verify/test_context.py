@@ -152,7 +152,7 @@ class ContextTests(unittest.TestCase):
         seen = set()
         for arm, suite in ((True, controls), (False, x86_controls)):
             cases = entry_faults.cases(arm)
-            self.assertEqual(len(cases), 14 if arm else 7)
+            self.assertEqual(len(cases), 15 if arm else 7)
             for case in cases:
                 name, file, old, new, profile, target = case
                 self.assertEqual(suite.CASES.count(case), 1, name)
@@ -180,6 +180,23 @@ class ContextTests(unittest.TestCase):
                         with self.assertRaises(AssertionError):
                             suite.reject(None, *case)
         self.assertEqual(seen, set(entry_faults.GOALS))
+
+    def test_claim_control_needs_the_two_orders_in_one_goal(self):
+        line = 'Initialize.lean:103:23: error: unsolved goals'
+        run = 'let _ ← self_test.run'
+        moved, expected = f'{run}\n      claim', f'claim\n    {run}'
+
+        def check_order(left, right):
+            goal = (f'{line}\n⊢ (do\n      {left}\n      complete\n      ok (done ())) =\n'
+                    f'    do\n    {right}\n    complete\n    ok (done ())')
+            entry_faults.require('arm-entry-claim', 'dev', line, goal)
+
+        check_order(moved, expected)
+        for wrong in (expected, run, 'claim', 'claim ' + moved, moved + ' claim'):
+            with self.assertRaises(AssertionError):
+                check_order(wrong, expected)
+        with self.assertRaises(AssertionError):
+            check_order(moved, moved)
 
     def test_empty_tag_rejection_cannot_borrow_the_panic_from_the_guard(self):
         line = 'Publication.lean:85:49: error: unsolved goals'

@@ -83,15 +83,18 @@ extracted Rust. It leaves the six-case self-test's reply arbitrary:
   fails at the pre-initialization panic before using a worker. Only the
   two `repr(u8)` tags 6 (NEON) and 7 (SME2) license the `transmute` in
   this model. It marks any other tag undefined.
-* The first caller claims the barrier with bit 32 set and the process
-  ID in the low 32 bits. A successful self-test supplies a platform. The
-  publication must install its tag, preserving the high byte read at that
-  point, which may differ from the earlier high byte. `Launch.record_step`
-  also checks which word a failed exchange passes to the next iteration.
-  `Launch.first` checks the release store of the completion value 2 with
-  an arbitrary reply. A self-test failure propagates through the model.
-* `Launch.invoke` uses a successful completion store and feeds the
-  candidate published word to later reads. A mismatched word fails the
+* `Launch.first` checks that the caller claims the barrier **before**
+  running the self-test. It sets bit 32 and puts the process ID in the
+  low 32 bits. The monitor can stop at the claim or at the self-test
+  with different errors: whichever comes first determines the result.
+  This checks call order in the translation, not a race between callers.
+* A successful self-test supplies a platform. Publication installs its
+  tag, preserving the high byte read at that point, which may differ
+  from the earlier high byte. `Launch.record_step` also checks which word
+  a failed exchange passes to the next iteration. The completion store
+  must request release ordering and write 2. Its reply is arbitrary.
+* `Launch.invoke` uses a successful claim and completion store and feeds
+  the candidate published word to later reads. A mismatched word fails the
   monitor; that rejection is **not** an extra runtime assertion. On a
   match, detection returns the self-tested platform. `Launch.reused`
   separately checks a second initialization with every startup service
@@ -560,7 +563,7 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (125 statements, 62 fault controls):
+# AArch64 (125 statements, 63 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
 # x86-64 Linux & Intel macOS (74 statements each, 19 fault controls):
@@ -613,8 +616,9 @@ Reversing Arm's size guard must put an atomic load opposite the expected
 unheld turn in the same failed goal. The startup faults weaken the acquire
 check or release publication, confuse the whole word with the low byte,
 change the owner tag, lose a high bit or store a wrong completion value.
-The high-bit and completion faults affect only the release build.
-They require the changed and expected operands in the failed equations;
+Moving `run()` before the barrier must put the two different call orders
+in the same failed equation. The high-bit and completion faults affect
+only the release build. Each fault requires the changed and expected operands;
 repeating the first key word must fail all three non-plain cases. The
 three-chunk x86 level control requires the explicit disagreement between
 counting trailing zeros of 3 and refusing that subtree. The parallel-tree
