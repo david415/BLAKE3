@@ -33,6 +33,25 @@ def core.slice.SliceArray.as_flattened {T : Type u} {N : Usize} (s : Slice (Std.
   let flat := s.val.flatMap Std.Array.val
   if h : flat.length ≤ Usize.max then ok (.from flat h) else fail .panic
 
+/-- In the count-one call only the separate `last` argument is read.
+    Represent `as_ptr` on a nonempty slice by a token carrying its first
+    element. This is *not* a memory/address model. The kernel law must
+    hold independently of this token. The empty case is unreachable. -/
+def core.slice.Slice.as_ptr {T : Type u} (s : Slice T) : Result (ConstRawPtr T) :=
+  match s.val with
+  | [] => fail .undef
+  | v :: _ => ok ⟨v⟩
+
+/-- `TreeHasher.hash` is transparent. The long branch remains open; the
+    short branch hands off at `hash_chunk_with`, not at the digest API.
+    Keep all ten arguments and the const-generic kernel choice. -/
+class RootCalls where
+  long : throughput.TreeHasher → Slice U8 → Result Hash
+  chunk : Bool → ConstRawPtr U8 → Usize → Block → U8 → CV → U64 → U8 → U8 → U8 → Key → Result Key
+
+abbrev throughput.TreeHasher.hash_long [hot : RootCalls] := hot.long
+abbrev neon_hybrid.hash_chunk_with [hot : RootCalls] := hot.chunk
+
 /-- The pinned prelude's `FnMut` has no writeback for a mutable argument.
     Here each of the three callbacks takes one mutable output slice. Aeneas
     returns that slice after the result and the updated closure state. -/

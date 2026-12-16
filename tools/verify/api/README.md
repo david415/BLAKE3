@@ -30,7 +30,54 @@ Three functions are external to these claims. Read the [models](Api/Block.lean),
 2. `call_in_place` must meet `C1`: one 64-byte block (including the actual padding), the original key, counter, and `length * 2^24 + flags` give the low eight compression words. The proof checks packing **above** this boundary. The native shim uses `x0 = x6` for the block and `x2 = x5` for the in-place result. Run `python3 tools/verify/prove_hybrid.py c1 c1u` separately on a supported assembly-proof host. This includes both joint aliases, and retains the separate input and last-block cases. The solver and its instruction model are not Lean. The symbol choice in the shim, memory representation, valid accesses, no other effects, trace hook, calling convention and return still need justification. The driver checks reviewed fingerprints to flag drift, not to prove these properties.
 3. Only `DeriveKey(str)` needs a successful `context_key` with the right first-phase bytes. Plain, keyed and `DeriveKeyWith` need no such premise. A prepared key is used as supplied.
 
-The driver inserts the external parameters (`Runtime`, `Pending` and `TweakGroups`), qualifies shadowed `platform` names and binds the three mutable-row callback types described below. Each transform must be reversible byte-for-byte. It checks every template signature. Aeneas warns about missing mixed zip; we supply the forward mutable/shared cases, chunk views, writebacks and conversions. [Compare.lean](Compare.lean) runs two translated iterator bodies on 380 shapes per profile against [ordinary Rust](fixture.rs), including empty inputs, unequal lengths in both directions, trailing bytes and untouched destinations. This is a model check, not a proof of the standard library.
+The driver inserts the external parameters (`Runtime`, `Pending`, `TweakGroups` and `RootCalls`), qualifies shadowed `platform` names and binds the three mutable-row callback types described below. Each transform must be reversible byte-for-byte. It checks every template signature. Aeneas warns about missing mixed zip; we supply the forward mutable/shared cases, chunk views, writebacks and conversions. [Compare.lean](Compare.lean) runs two translated iterator bodies on 380 shapes per profile against [ordinary Rust](fixture.rs), including empty inputs, unequal lengths in both directions, trailing bytes and untouched destinations. This is a model check, not a proof of the standard library.
+
+## Short messages on AArch64
+
+[Hot.same](Hot.lean) compares two different methods on the **same**
+`TreeHasher`. For 0 through 64 bytes inclusive, `hash(input)` returns exactly
+what `compress_at(input, 0)` returns. Both results are successful and equal
+to the 32 C2SP bytes, assuming initialized detection and the two native
+contracts below. `Hot.configured` includes the mode constructor, optional
+`on_this_core` and `as_bytes`. It needs no context service for a supplied key.
+This proof doesn't assume `TreeContract.hash_one_block_root_exact` from the
+separate `tree` suite.
+
+* `Hot.route` checks the 64-byte cutoff and detection before hashing, even
+  for failing replies. There is no obligation on `hash_long`. The private
+  `hash_one_block_root` itself refuses longer slices in both profiles.
+* `Hot.arguments` checks the `TryFrom` full-block view, zero padding for
+  shorter slices, length conversion, **unpadded** byte count, counter 0,
+  base flags, start byte 1, end byte 10, and unrolled selection. It does
+  not assume the call is successful. `Hot.hash` relates its answer to
+  `Blake3.blake3` under `Ready` and `Hot.C1out` only.
+* `C1out` is the one-block `hash_chunk_with::<true>` contract: the last
+  block is read and a separate 32-byte array is overwritten. This is **not**
+  `Top.C1u` for an in-place parent. `compress_at` uses `OneBlock.C1` instead.
+  `Hot.realized` checks consistency, not native correctness. The value model
+  uses a first-element token for `as_ptr` on nonempty slices. `C1out` has to
+  hold for **any** token, since no prefix bytes should be read. Addresses,
+  shim flag packing and FFI effects are not proved by Lean. We fingerprint
+  the shim and separately exercise all four one-block alias combinations in
+  `python3 tools/verify/prove_hybrid.py c1 c1u` (68 symbolic cases including
+  other block counts). These are distinct proofs, not a binary linkage claim.
+
+**Extraction boundary.** The pinned Aeneas cannot join the borrowed input
+and borrowed scratch block after `input.try_into()` (`InterpReduceCollapse`).
+We do not replace the Rust or assume a successful conversion. In this suite
+we check Charon's captured local source bytes against the original snapshot.
+[hot.py](hot.py) retains `raw/charon.llbc` and puts the identical trailing
+sequence through `return` in each arm of that one match in `raw/api.llbc`.
+Only one arm runs. Before accepting the translation it compares the rest
+of the crate, the selector and both statement paths, including operands,
+source locations and cleanup edges. It interns whole JSON nodes, **not**
+digests. [Flow.lean](Flow.lean) and generated `gen/FlowCheck.lean` prove
+that the two plans execute identically for arbitrary state-dependent steps,
+branch choices and early stops. This is an order proof; the JSON reader,
+atom identification, sequential interpretation of structured LLBC and
+Rust/borrow translation are still trusted. No invalid or partial Aeneas
+output is a proof input. Controls change the padding, length, end flags,
+variant and two release-only guards.
 
 ## Per-lane compression with independent counters
 
@@ -237,7 +284,7 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (47 statements, 27 fault controls):
+# AArch64 (56 statements, 33 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
 # x86-64 Linux & Intel macOS (53 statements each, 12 fault controls):

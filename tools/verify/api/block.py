@@ -1,4 +1,4 @@
-"""One-block translation boundary. No rewritten operations or proof axioms."""
+"""One-block translation bindings. See hot.py for branch separation."""
 from hashlib import sha256
 import re
 
@@ -13,8 +13,11 @@ PENDING = {f'tree::_::{n}':f'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKe
 CUTS.update(PENDING)
 GROUPS = 'ffi_packed.hash_packed_tweak_groups'
 CUTS['ffi_packed::hash_packed_tweak_groups'] = GROUPS
+HOT = {'throughput::_::hash_long': 'throughput.TreeHasher.hash_long',
+       'neon_hybrid::hash_chunk_with': 'neon_hybrid.hash_chunk_with'}
+CUTS.update(HOT)
 CHUNKS = 'core.slice.iter.ChunksExactMut'
-MODELS = {'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut',
+MODELS = {'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut', 'core.slice.Slice.as_ptr',
           'core.slice.SliceArray.as_flattened', 'core.num.U64.trailing_zeros',
           CHUNKS+'.Insts.CoreIterTraitsIteratorIteratorMutASlice.next',
           'U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from'}
@@ -31,7 +34,7 @@ CLAIMS.update({
 # checks these files. It only checks a statement conditional on C1.
 NATIVE = {
     'c/blake3_neon_hybrid_aarch64.S': '9fdbaa9f62b9b0dcd945aecac304e4f7a511a00f8f2e63f0ef548a2729c4d730',
-    'tools/verify/prove_hybrid.py': '5205784f0eac1c55687fbdd355a990d020855477b894d78c905fbf6bffc28fe4',
+    'tools/verify/prove_hybrid.py': 'befe10a014cf8b8e590efb8f149c74c8a53e14e5e6ca86b21b9da44a3fc01622',
     'tools/verify/aarch64.py': 'fd8476e7433cd692269c6ac09e226fda8b2d52c6cddc4a89527d3794f6111536',
     'tools/verify/canon.py': '54eca59a839ee764baacc348cc973001169e43aef0d1348d6c7bad482c3b9d1a',
     'tools/verify/mem_contract.py': 'd15aa699cc54f20240873b398568972a580e9c89502010d7f526b64478795aff',
@@ -48,6 +51,7 @@ def reviewed(root, inputs):
     src = (root/'src/ffi_neon_hybrid.rs').read_text()
     trace = (root/'src/trace.rs').read_text()
     for text, start, digest in (
+        (src, 'unsafe fn hash_chunk_with<', '9d6fc7a05e158e9c6be6ff211130cafac6b7bf0939f0b1d437d4564ec6ef21b9'),
         (src, 'fn call_in_place<', '9c277a5d2d453ad070503aaa5ed9c276a0fd56654f2506b0aa85501f452cbfc2'),
         (trace, 'pub(crate) fn ran_kernel(', '7e201abdd2e838ca0565cbec0a3445abb72659d82cda509ba8bb3c3c83f83959')):
         assert text.count(start) == 1
@@ -94,7 +98,7 @@ def bind_dispatch(funs):
 
 
 def bind(raw, gen, tr, crate, diagnostics, models):
-    """Check all Runtime, Pending and TweakGroups boundaries in LLBC and Aeneas."""
+    """Check Runtime, Pending, TweakGroups and RootCalls in LLBC and Aeneas."""
     opaque = {d['def_id']: d['lean_name'] for d in tr['functions'] if d['is_opaque'] and d['is_local']}
     assert set(opaque.values()) == set(CUTS.values()) and len(opaque) == len(CUTS)
     local = [d for d in crate['fun_decls'] if d and d['item_meta']['is_local']]
@@ -111,7 +115,7 @@ def bind(raw, gen, tr, crate, diagnostics, models):
     assert funs.count(b'Iterator.zip.trait_default') == 3
     assert funs.count(b'Zip.Insts.CoreIterTraitsIteratorIteratorPair.next') == 3
     ns = b'namespace actual_api\n'
-    host = b'variable [host : Runtime] [pending : Pending] [groups : TweakGroups]\n'
+    host = b'variable [host : Runtime] [pending : Pending] [groups : TweakGroups] [hot : RootCalls]\n'
     # Parameter `platform` shadows the namespace in one invocation.
     # Keep this qualification independent of the dispatcher's reversible bindings.
     use = b'platform.Platform.compress_in_place platform '
@@ -132,7 +136,8 @@ def bind(raw, gen, tr, crate, diagnostics, models):
         assert name not in seen
         seen.add(name)
         ext = name in CUTS.values()
-        slot = 'TweakGroups' if name == GROUPS else 'Pending' if name in PENDING.values() else 'Runtime'
+        slot = ('RootCalls' if name in HOT.values() else 'TweakGroups' if name == GROUPS
+                else 'Pending' if name in PENDING.values() else 'Runtime')
         args = (' r' if ext else '') + ''.join(' '+v for v in re.findall(r'[({](\w+)\s*:\s+', sig))
         examples.append('example' + (f' (r : {slot})' if ext else '') + sig.rstrip() +
                         ' := @actual_api.' + name + args)

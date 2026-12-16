@@ -58,6 +58,19 @@ CASES = [
      'run_neon(outputs, total - 10, 1);', 'dev', 'Dispatch'),
     ('dispatch-threshold', 'ffi_packed.rs', 'if rem >= pad_min {',
      'if if cfg!(debug_assertions) { rem >= pad_min } else { rem > pad_min } {', 'release', 'Dispatch'),
+    ('hot-pad', 'lib.rs', 'padded = [0u8; BLOCK_LEN];\n            padded[..input.len()]',
+     'padded = [1u8; BLOCK_LEN];\n            padded[..input.len()]', 'dev', 'Hot'),
+    ('hot-length', 'lib.rs', 'u8::try_from(input.len()).expect("block <= 64")',
+     'u8::try_from(BLOCK_LEN).expect("block <= 64")', 'dev', 'Hot'),
+    ('hot-end', 'lib.rs', '            CHUNK_END | ROOT,\n            &mut out,',
+     '            CHUNK_END,\n            &mut out,', 'dev', 'Hot'),
+    ('hot-kernel', 'ffi_neon_hybrid.rs', 'unsafe { hash_chunk_with::<true>(input, blocks, last,',
+     'unsafe { hash_chunk_with::<false>(input, blocks, last,', 'dev', 'Hot'),
+    ('hot-bounds', 'lib.rs', 'assert!(input.len() <= BLOCK_LEN, "one block or less");',
+     'debug_assert!(input.len() <= BLOCK_LEN, "one block or less");', 'release', 'Hot'),
+    ('hot-cut', 'throughput.rs', 'if input.len() <= crate::BLOCK_LEN {',
+     'if if cfg!(debug_assertions) { input.len() <= crate::BLOCK_LEN } else { input.len() < crate::BLOCK_LEN } {',
+     'release', 'Hot'),
 ]
 
 
@@ -72,9 +85,26 @@ def dispatch_failure(name, proof_error, errors):
     assert kind in proof_error and operand in errors, (name, proof_error, operand)
 
 
+def hot_failure(name, profile, proof_error, errors):
+    # Require a goal about the disputed handoff, not a match in a hint.
+    expected, operands = {
+        'hot-pad': ('dev', ('Array.repeat 64#usize 1#u8', 'token (padded x h)')),
+        'hot-length': ('dev', ('TryFromIntError.try_from BLOCK_LEN', 'word ↑(Slice.len x)')),
+        'hot-end': ('dev', ('cv 0#u64 f 1#u8 2#u8', 'cv 0#u64 f 1#u8 10#u8')),
+        'hot-kernel': ('dev', ('RootCalls.chunk false', 'RootCalls.chunk true')),
+        'hot-bounds': ('release', ('TryFromSharedArraySlice.try_from 64#usize x', 'fail Error.assertionFailure')),
+        'hot-cut': ('release', ('Slice.len x < BLOCK_LEN', '(↑x).length ≤ 64')),
+    }[name]
+    assert profile == expected and proof_error.endswith('unsolved goals'), (name, proof_error)
+    goal = errors.split(proof_error, 1)[1].split('\nHot.lean:', 1)[0].partition('⊢')[2]
+    assert all(op in ' '.join(goal.split()) for op in operands), (name, operands, goal)
+
+
 def reject(folder, name, file, old, new, profile, module):
     proof_error, errors = check_mutation('check.py', folder, name, file, old, new, profile, module, 300)
-    if module == 'Dispatch':
+    if module == 'Hot':
+        hot_failure(name, profile, proof_error, errors)
+    elif module == 'Dispatch':
         dispatch_failure(name, proof_error, errors)
     elif name == 'degree':
         # The proof uses an equality constructor: require the disagreement

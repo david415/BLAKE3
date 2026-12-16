@@ -47,8 +47,11 @@ Its checks go further than most:
 
 - **Symbolic Z3 proofs** check assembly kernels. **Lean 4 source proofs** check parts of
   the Rust tree, dispatch, scalar compression, streaming hash and XOF against the C2SP
-  specification. For AArch64 Darwin they also cover batch layout and show that
-  `Hasher::update_reader` keeps the bytes delivered before a read error in a
+  specification. For AArch64 Darwin the proofs check that, on **0–64 bytes**,
+  `TreeHasher::hash` and `compress_at` with counter zero return the same digest
+  under [two explicit kernel contracts](tools/verify/api/README.md#short-messages-on-aarch64).
+  They also cover batch layout and show that `Hasher::update_reader` keeps
+  the bytes delivered before a read error in a
   [finite stream model](tools/verify/api/README.md#owning-batches-stdio-adapters-and-streaming-reads).
   Run `python3 tools/verify/api/run.py`
   to extract and replay both `dev` and `release` proofs as CI does (Rust `nightly-2026-11-25`,

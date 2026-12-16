@@ -6,7 +6,8 @@ import Encode
 open Aeneas Aeneas.Std Result actual_api Checked
 namespace OneBlock
 
-private theorem narrow (x : Usize) (h : x.val ≤ 64) :
+-- Shared with the separate `hash_one_block_root` path (Hot.lean).
+theorem narrow (x : Usize) (h : x.val ≤ 64) :
     U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from x = ok (.Ok (word x.val)) := by
   have hm : x.val ≤ UScalar.max .U8 := by rw [UScalar.max,UScalarTy.U8_numBits_eq]; omega
   have ht : x.val < 2^UScalarTy.U8.numBits := by rw [UScalarTy.U8_numBits_eq]; omega
@@ -15,9 +16,9 @@ private theorem narrow (x : Usize) (h : x.val ≤ 64) :
   apply UScalar.eq_of_val_eq
   rw [UScalar.cast_val_eq,wval ht,Nat.mod_eq_of_lt ht]
 
-private def root (f : U8) : U8 := f ||| 1#u8 ||| 2#u8 ||| 8#u8
+def root (f : U8) : U8 := f ||| 1#u8 ||| 2#u8 ||| 8#u8
 
-private theorem flags (f : U8) : (root f).val.toUInt32 =
+theorem flags (f : U8) : (root f).val.toUInt32 =
     (f.val.toUInt32 ||| Blake3.CHUNK_START ||| Blake3.CHUNK_END ||| Blake3.ROOT) := by
   apply UInt32.toNat_inj.mp
   have h (a : U8) : a.val.toUInt32.toNat = a.val := by
@@ -26,9 +27,9 @@ private theorem flags (f : U8) : (root f).val.toUInt32 =
   rw [h,root,UScalar.val_or,UScalar.val_or,UScalar.val_or,UInt32.toNat_or,UInt32.toNat_or,UInt32.toNat_or,h]
   rfl
 
-private def emptyBlock := Std.Array.repeat 64#usize 0#u8
+def emptyBlock := Std.Array.repeat 64#usize 0#u8
 
-private theorem buffer (x : S U8) (h : x.val.length ≤ 64) :
+theorem buffer (x : S U8) (h : x.val.length ≤ 64) :
     ∃ (s : S U8) (back : S U8 → Block),
       core.array.Array.index_mut (core.ops.index.IndexMutSlice
         (core.slice.index.SliceIndexRangeToUsizeSlice U8)) emptyBlock ⟨x.len⟩ = ok (s,back) ∧

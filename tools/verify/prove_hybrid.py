@@ -116,9 +116,10 @@ def prove_c1(obj, blocks, alias, entry="blake3_servil_hybrid_c1", end="blake3_se
     from `last`, every block at `counter`, the first with flags | start,
     the last with flags | end and block length last_len (packed =
     flags | start << 8 | end << 16 | last_len << 24); out may be key.
-    In the one-block in-place call the first and last pointers also coincide."""
-    if input_is_last and (blocks != 1 or not alias):
-        raise ValueError("the joint alias case is one block in place")
+    At count one the input and last pointers may coincide, independently
+    of whether the output overwrites the key."""
+    if input_is_last and blocks != 1:
+        raise ValueError("input = last requires exactly one block")
     inp = byte_symbols("in", 64 * (blocks - 1))
     last = byte_symbols("last", 64)
     key = byte_symbols("key", 32)
@@ -138,8 +139,8 @@ def prove_c1(obj, blocks, alias, entry="blake3_servil_hybrid_c1", end="blake3_se
     m.x[5] = Ptr("key" if alias else "out", 0)
     m.x[6] = Ptr("last", 0)
     if input_is_last:
-        # ffi_neon_hybrid.rs passes the block twice and the CV twice.
-        # Keep the separate, zero-readable-byte prefix cases as well.
+        # hash_one_block_root passes the same block twice but writes
+        # a separate result; call_in_place also passes the CV twice.
         m.x[0] = m.x[6]
     s.run_and_check_abi()
     cv = spec.words(key)
@@ -369,7 +370,8 @@ def cases(only):
             out.append(Case("c1", blocks, alias))
             out.append(Case("c1u", blocks, alias))
     for name in ("c1", "c1u"):
-        out.append(Case(name, 1, out_is_key=True, input_is_last=True))
+        for alias in (False, True):
+            out.append(Case(name, 1, out_is_key=alias, input_is_last=True))
     for name in ([f"k{n}" for n in range(2, 11)] + [f"p{n}" for n in (2, 3, 4, 5, 7, 8, 9)]
                  + [f"kn{n}" for n in (2, 4, 5, 6, 8)] + [f"pn{n}" for n in (2, 4, 5, 6, 10)]):
         for blocks in (range(1, 17) if name[0] == "k" or name in ("pn6", "pn10") else [1]):

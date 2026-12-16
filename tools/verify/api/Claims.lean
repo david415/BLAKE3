@@ -4,6 +4,8 @@ import Tweak
 import Dispatch
 import Root.Join
 import Backend
+import FlowCheck
+import Hot
 
 #print axioms Split.left_len
 #print axioms Split.walk
@@ -52,3 +54,12 @@ import Backend
 #print axioms Backend.parent
 #print axioms Backend.serial
 #print axioms Backend.witness
+#print axioms HotFlow.checked
+#print axioms Hot.realized
+#print axioms Hot.arguments
+#print axioms Hot.too_long
+#print axioms Hot.route
+#print axioms Hot.single
+#print axioms Hot.hash
+#print axioms Hot.same
+#print axioms Hot.configured

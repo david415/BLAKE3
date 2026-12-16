@@ -14,8 +14,8 @@ premises), and the universal `2^{129}`-state x86-64 CPUID/XCR0 feature lattice.
 
 Commands:
 
-    python3 tools/verify/prove_hybrid.py [KERNEL...]   # c/blake3_neon_hybrid_aarch64.S: c1, c1u, k2-k10, p2-p9, q2-q9, l2-l9, kn, pn, x1, x4, x8 (575 cases)
-    python3 tools/verify/prove_hybrid.py c1 c1u        # 66 cases, including both one-block joint aliases
+    python3 tools/verify/prove_hybrid.py [KERNEL...]   # c/blake3_neon_hybrid_aarch64.S: c1, c1u, k2-k10, p2-p9, q2-q9, l2-l9, kn, pn, x1, x4, x8 (577 cases)
+    python3 tools/verify/prove_hybrid.py c1 c1u        # 68 cases, all four one-block alias combinations per kernel
     python3 tools/verify/prove_sme2.py [KERNEL...]     # c/blake3_sme2_aarch64.S: chunks, chunks_at, messages, parents, xof, and the chunk and parent kernels at every group count (36 cases, minutes); c/blake3_sme2_hybrid_aarch64.S: chunks_x2 (2 cases, 2 min)
     python3 tools/verify/prove_sme2.py xof_every messages_every x2_every  # the other kernels at every group count (x2_every about 12 minutes)
     python3 tools/verify/lean/emit.py                   # the definition, from the Lean specification (needs Lean)
@@ -177,10 +177,11 @@ inputs, pointers are (region, offset) pairs. The run checks:
 
 For C1 and C1u, each block count is checked with `out` separate from
 `key` and with `out = key`, always against the original key. At count one,
-keep both cases with no bytes readable through `input`. Also run the exact
-pointer arrangement of `ffi_neon_hybrid.rs`: `input = last` (one readable
-64-byte block) **and** `key = out` (one writable 32-byte CV). The packed
-bytes remain symbolic, including the caller's case with start and end zero.
+keep both cases with no bytes readable through `input`. Also run both with
+`input = last` (one readable 64-byte block): `hash_one_block_root` uses a
+separate `out` and a read-only key, while `call_in_place` also sets
+`key = out` (one writable 32-byte CV). The packed bytes remain symbolic,
+including the cases with start and end zero and with distinct start/end flags.
 
 **Induction** (`induction.py`): two successive arrivals at a loop's head are
 generalized into one state at a symbolic iteration K (positions equal in

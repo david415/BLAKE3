@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[3]
 API = Path('tools/verify/api')
 sys.path.insert(0, str(ROOT/API))
 import block
+import hot
 from certificate import replay
 SPEC = Path('c2sp/BLAKE3')
 REFERENCE = 'ef233d0586e1ba85ea3634be9fefb6721937504579ec50d73b47f300d092fd65'
@@ -30,13 +31,13 @@ LEAN = '611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9'
 AENEAS = 'nightly-2026.12.12-b89ab1e'
 ROOTS = block.ROOTS + ['tree::wide', 'tree::root_children', 'tree::hash', 'throughput::Cv::at',
                        'throughput::LastCv::at', 'throughput::Cv::unset', 'throughput::TreeHasher::root_hash',
-                       'hash_serial_on', 'ffi_packed::run_packed_aarch64']
+                       'hash_serial_on', 'ffi_packed::run_packed_aarch64', 'throughput::TreeHasher::hash']
 MODELS = block.MODELS | {'Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from',
                         'core.num.error.TryFromIntError.Insts.CoreFmtDebug.fmt', 'core.ops.range.RangeInclusive.contains'}
 MODULES = ('Api/TypesExternal Api/Types Api/Block Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
            'Checked Dispatch Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
            'Walk/Hash Walk/Model Window Bytes Key Kernel Encode Packed Public BlockClaims Tweak '
-           'Root/Place Root/Last Root/Parent Root/Join Backend Claims').split()
+           'Root/Place Root/Last Root/Parent Root/Join Backend Flow FlowCheck Hot Claims').split()
 # External correctness hypotheses, not ordinary domain conditions on inputs.
 CLAIMS = {'Split.left_len': [], 'Split.walk': [], 'Split.refused': []}
 NATIVE = ('not run here: prove_hybrid.py c1 c1u for scalar kernels, prove_packed_aarch64.py for selected '
@@ -55,7 +56,12 @@ CLAIMS.update({'Top.place': [], 'Top.invalid': [], 'Top.last': [], 'Top.check': 
                'Top.rebuild': ['Ready','C1u'], 'Top.configured': ['Ready','C1u','DomainOf']})
 CLAIMS.update({'Backend.degree': [], 'Backend.parent': ['C1'], 'Backend.serial': ['C1','Walk.Rows'],
                'Backend.witness': []})
+CLAIMS.update({'HotFlow.checked': [], 'Hot.realized': [], 'Hot.arguments': [], 'Hot.too_long': [],
+               'Hot.route': [], 'Hot.single': ['C1out'], 'Hot.hash': ['Ready','C1out'],
+               'Hot.same': ['Ready','C1out','C1'], 'Hot.configured': ['Ready','C1out','DomainOf']})
 REQUIRED = ['Blake3.'+n for n in ('BLAKE3_COMPRESS', 'blake3', 'keyed_hash', 'hash', 'derive_key', 'leftCount', 'tree.go')]
+REQUIRED += ['HotFlow.execute', 'HotFlow.original', 'HotFlow.separated', 'HotFlow.run',
+             'Hot.C1out', 'Hot.padded', 'Hot.token']
 LOWERINGS = Counter({'U64.sub': 2, 'U32.sub': 3, 'U64.shl': 6, 'U64.mul': 2, 'U64.shr': 2,
                      'Usize.mul': 5, 'Usize.add': 5, 'Usize.sub': 3, 'U64.add': 4, 'U32.add': 1})
 
@@ -112,7 +118,19 @@ def compiler(trace, sysroot, work):
                 args=[a.replace(str(work), '$BUILD') for a in args])
 
 
-def bind(raw, gen, diagnostics, profile):
+def source_files(crate, original):
+    """Check the local source captured by Charon against the checkout snapshot."""
+    seen = set()
+    for f in crate['files']:
+        if f and f['crate_name'] == 'blake3_servil_core':
+            name = f['name']['Local']
+            assert name not in seen and original.get(name) == sha256(f['contents'].encode()).hexdigest(), name
+            seen.add(name)
+    assert {'src/lib.rs', 'src/throughput.rs', 'src/ffi_packed.rs', 'src/ffi_neon_hybrid.rs'} <= seen
+    return sorted(seen)
+
+
+def bind(raw, gen, diagnostics, profile, original):
     # Reject new opaque calls. Compile the translation itself, not its axiom template.
     llbc = json.loads((raw/'api.llbc').read_bytes())
     tr = json.loads((raw/'translation.json').read_bytes())
@@ -124,9 +142,11 @@ def bind(raw, gen, diagnostics, profile):
     assert target['key'] == TARGET and target['value']['is_little_endian'] and target['value']['target_pointer_size'] == 8
     dev = profile == 'dev'
     assert crate['runtime_checks'] == dict(ub_checks=dev, overflow_checks=dev, contract_checks=False)
+    flow = hot.validate(raw/'charon.llbc', raw/'api.llbc', gen/'FlowCheck.lean')
     warnings = block.bind(raw, gen, tr, crate, diagnostics, MODELS)
     functions = [('actual_api.' if d['is_opaque'] else '') + d['lean_name'] for d in tr['functions']]
-    return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS,
+    return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS, flow=flow,
+                captured=source_files(crate, original),
                 cuts=sorted(block.CUTS.values()), functions=functions, warnings=warnings,
                 raw={p.name:digest(p) for p in raw.iterdir() if p.is_file()})
 
@@ -209,7 +229,8 @@ def check(work, profile):
     assert LEAN in run('lean', [lean/'lean','--version'])
     assert AENEAS in run('version', ['aeneas','-version'])
     llbc = raw/'api.llbc'
-    cmd = ['charon', 'cargo', '--sysroot', 'default', '--preset=aeneas', '--dest-file', llbc]
+    cmd = ['charon', 'cargo', '--sysroot', 'default', '--preset=aeneas', '--no-dedup-serialized-ast',
+           '--dest-file', raw/'charon.llbc']
     for flag, items in (('--start-from', ROOTS), ('--opaque', block.CUTS)):
         for item in items:
             cmd += [flag, 'crate::'+item]
@@ -217,13 +238,15 @@ def check(work, profile):
     sysroot = Path(run('sysroot', ['rustc','--print','sysroot']).strip())
     trace = run('charon', cmd+['--', '--lib', *opts, '--locked', '--target', TARGET, '-v'])
     rust = compiler(trace, sysroot, work)
+    hot.distribute(raw/'charon.llbc', llbc)
     diagnostics = run('aeneas', ['aeneas', '-backend', 'lean', '-dest', raw, '-namespace', 'actual_api',
         '-split-files', '-no-progress-bar', '-emit-json', '-max-heartbeats', '8000000', '-max-recdepth',
         '16000', '-print-error-emitters', '-filter-trait-methods', llbc])
-    interface = bind(raw, gen, diagnostics, profile)
+    interface = bind(raw, gen, diagnostics, profile, original)
     sources = {}
     for name in MODULES:
-        cwd = (root/SPEC if name in ('Blake3','Theorems') else gen if name in ('Api/Types','Api/Funs','Signatures') else root/API)
+        cwd = (root/SPEC if name in ('Blake3','Theorems') else gen
+               if name in ('Api/Types','Api/Funs','Signatures','FlowCheck') else root/API)
         output = obj/(name+'.olean')
         output.parent.mkdir(exist_ok=True)
         sources[name] = digest(cwd/(name+'.lean'))
@@ -234,6 +257,9 @@ def check(work, profile):
             # The constructive dispatcher witness does not use Classical.choice.
             expected = []
             for n in CLAIMS:
+                if n == 'HotFlow.checked':
+                    expected.append(f"'{n}' does not depend on any axioms")
+                    continue
                 axioms = 'propext, Quot.sound' if n == 'Dispatch.realized' else 'propext, Classical.choice, Quot.sound'
                 expected.append(f"'{n}' depends on axioms: [{axioms}]")
             assert msg.splitlines() == expected
@@ -264,6 +290,7 @@ def both(output):
     output.mkdir()
     a, b = (check(output/p,p) for p in ('dev','release'))
     assert a['inputs'] == b['inputs']
+    assert a['extraction']['captured'] == b['extraction']['captured']
     assert a['extraction']['functions'] == b['extraction']['functions'] and a['fixtures'] == b['fixtures']
     assert all(b['sources'][n] == h for n,h in a['sources'].items() if n!='Api/Funs')
     profile_delta(*[(output/p/'raw/Funs.lean').read_text() for p in ('dev','release')])
@@ -273,7 +300,7 @@ def both(output):
                   exports=exports, axioms=a['proof']['axioms'], native_evidence=NATIVE)
     (output/'passed.json').write_text(json.dumps(policy, indent=2)+'\n')
     labels = sorted({s for assumptions in CLAIMS.values() for s in assumptions})
-    print(f'Both profiles: {len(CLAIMS)} source statements checked. No binary claim.')
+    print(f'Both profiles: {len(CLAIMS)} statements including one LLBC path check. No binary claim.')
     print('External hypotheses:', labels, '| Native evidence:', NATIVE)
 
 
