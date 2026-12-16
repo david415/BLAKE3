@@ -47,9 +47,13 @@ Its checks go further than most:
 
 - **Symbolic Z3 proofs** check assembly kernels. **Lean 4 source proofs** check parts of
   the Rust tree, dispatch, scalar compression, streaming hash and XOF against the C2SP
-  specification. For AArch64 Darwin the proofs check that, on **0–64 bytes**,
-  `TreeHasher::hash` and `compress_at` with counter zero return the same digest
-  under [two explicit kernel contracts](tools/verify/api/README.md#short-messages-on-aarch64).
+  specification. For AArch64 Darwin they check `TreeHasher::hash` at
+  **every input length** under [explicit contracts for each path](tools/verify/api/README.md#whole-messages-on-aarch64).
+  For messages up to 1,024 bytes an existing hasher needs only successful
+  startup and a scalar kernel. Longer messages rely on child values or batch operations,
+  parent compression and, above 2,048 bytes, successful platform acquisition.
+  On **0–64 bytes** the result also agrees with `compress_at(input, 0)`
+  under [its separate contract](tools/verify/api/README.md#short-messages-on-aarch64).
   They also cover batch layout and [streaming I/O](tools/verify/api/README.md#owning-batches-stdio-adapters-and-streaming-reads).
   Under the core contracts, `Hasher::update_reader` keeps bytes delivered
   before a read error, and any finite sequence of `OutputReader` seeks and

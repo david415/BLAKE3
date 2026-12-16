@@ -99,7 +99,7 @@ CLAIMS = {
     'Top.compatible': [], 'Top.parent': ['C1_x86'], 'Top.join': ['Ready', 'C1_x86'],
     'Top.rebuild': ['Ready', 'C1_x86'], 'Top.configured': ['Ready', 'C1_x86', 'DomainOf'],
     'Backend.degree': [], 'Backend.subtree_none': [], 'Backend.children_none': [],
-    'Backend.parent': ['C1_x86'], 'Backend.serial': ['C1_x86', 'Walk.OpenRows'], 'Backend.witness': [],
+    'Backend.parent': ['C1_x86'], 'Backend.serial': ['C1_x86', 'Backend.OpenRows'], 'Backend.witness': [],
     'X86Features.os_saves_avx_spec': [], 'X86Features.cpuid_has_leaf_spec': [],
     'X86Features.wide_cpu_spec': [], 'X86Features.family_spec': [],
     'X86Features.features_of_spec': [], 'X86Features.features_of_lattice_sound': [],

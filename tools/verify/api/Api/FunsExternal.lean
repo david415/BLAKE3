@@ -33,24 +33,26 @@ def core.slice.SliceArray.as_flattened {T : Type u} {N : Usize} (s : Slice (Std.
   let flat := s.val.flatMap Std.Array.val
   if h : flat.length ≤ Usize.max then ok (.from flat h) else fail .panic
 
-/-- In the count-one call only the separate `last` argument is read.
-    Represent `as_ptr` on a nonempty slice by a token carrying its first
-    element. This is *not* a memory/address model. The kernel law must
-    hold independently of this token. The empty case is unreachable. -/
-def core.slice.Slice.as_ptr {T : Type u} (s : Slice T) : Result (ConstRawPtr T) :=
-  match s.val with
-  | [] => fail .undef
-  | v :: _ => ok ⟨v⟩
+/-- Value view of the slice backing `input`. Unlike an address token this
+    records the available prefix, including the empty case. The separate
+    `last` argument supplies the full last block even at count one. No
+    pointer arithmetic, lifetime, allocation or memory claim. -/
+structure PrefixPtr (T : Type u) where
+  source : Slice T
 
-/-- `TreeHasher.hash` is transparent. The long branch remains open; the
-    short branch hands off at `hash_chunk_with`, not at the digest API.
-    Keep all ten arguments and the const-generic kernel choice. -/
+def core.slice.Slice.as_ptr {T : Type u} (s : Slice T) : Result (PrefixPtr T) := ok ⟨s⟩
+
+/-- Both chunk shims hand off at `hash_chunk_with`, keeping all ten
+    arguments and the compile-time kernel choice. Two-chunk child CVs
+    and shared turn acquisition are separate lower services. -/
 class RootCalls where
-  long : throughput.TreeHasher → Slice U8 → Result Hash
-  chunk : Bool → ConstRawPtr U8 → Usize → Block → U8 → CV → U64 → U8 → U8 → U8 → Key → Result Key
+  chunk : Bool → PrefixPtr U8 → Usize → Block → U8 → CV → U64 → U8 → U8 → U8 → Key → Result Key
+  pair : Slice U8 → CV → U64 → U8 → Result (Std.Array Key 2#usize)
+  acquire : platform.Platform → Bool → Result platform.Sme2Turn
 
-abbrev throughput.TreeHasher.hash_long [hot : RootCalls] := hot.long
 abbrev neon_hybrid.hash_chunk_with [hot : RootCalls] := hot.chunk
+abbrev neon_hybrid.hash_two_chunks_unrolled [hot : RootCalls] := hot.pair
+abbrev platform.Sme2Turn.take [hot : RootCalls] := hot.acquire
 
 /-- The pinned prelude's `FnMut` has no writeback for a mutable argument.
     Here each of the three callbacks takes one mutable output slice. Aeneas
@@ -67,14 +69,13 @@ class TweakGroups where
 abbrev ffi_packed.hash_packed_tweak_groups [groups : TweakGroups] {OUT : Usize} :=
   @TweakGroups.run groups OUT
 
-/-- The five methods of PlatformKernels that remain open. No slots for
-    degree, the root parent, the generic algorithm, or hash_serial_on. -/
+/-- The four methods of PlatformKernels that remain open. No slots for
+    degree, either root, the generic algorithm, or hash_serial_on. -/
 class Pending where
   chunks : tree.PlatformKernels → Slice U8 → U64 → Slice Key → Result (Usize × Slice Key)
   parents : tree.PlatformKernels → Slice Key → Slice Key → Result (Usize × Slice Key)
   subtree : tree.PlatformKernels → Slice U8 → Usize → U64 → Slice Key → Result (Option Usize × Slice Key)
   children : tree.PlatformKernels → Slice U8 → Usize → U64 → Result (Option (Std.Array Key 2#usize))
-  chunk_root : tree.PlatformKernels → Slice U8 → Result Key
 
 namespace tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels
 variable [pending : Pending]
@@ -82,6 +83,5 @@ abbrev chunks := pending.chunks
 abbrev parents := pending.parents
 abbrev subtree := pending.subtree
 abbrev children := pending.children
-abbrev chunk_root := pending.chunk_root
 end tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels
 end actual_api

@@ -70,7 +70,7 @@ structure OpenRows (k : K) (stop : Nat) : Prop where
     2 ≤ xs.length → xs.length ≤ 2 * (width k.platform).val → (xs.length + 1) / 2 ≤ out.val.length →
     ∃ n buf, Blake3_servil_coreTreeKernels.parents k src out = ok (n, buf) ∧
       n.val = (xs.length + 1) / 2 ∧ Filled out buf (layer (domain k) xs)
-  chunk_root : ∀ (x : Input), x.val.length ≤ 1024 →
+  chunk_root : ∀ (x : Input), x.val.length = stop → x.val.length ≤ 1024 →
     Blake3_servil_coreTreeKernels.chunk_root k x =
       ok (digest (chunk (domain k) x 0 0))
 

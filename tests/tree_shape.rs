@@ -3,7 +3,7 @@
 //! is refused.
 
 use blake3_servil_core::throughput::{Cv, LastCv, TreeHasher as Tree, left_len, level_of};
-use blake3_servil_core::{CHUNK_LEN, Hash, Mode};
+use blake3_servil_core::{BLOCK_LEN, CHUNK_LEN, Hash, Mode};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const KEY: [u8; 32] = [0x6b; 32];
@@ -19,6 +19,35 @@ fn official(msg: &[u8], keyed: bool) -> [u8; 32] {
 
 fn tree(keyed: bool) -> Tree {
     Tree::new(if keyed { Mode::Keyed(&KEY) } else { Mode::Plain })
+}
+
+/// Cross-check the native calls left as contracts in the `TreeHasher::hash`
+/// source proof. Vary the starting alignment too, including on full chunks.
+#[test]
+fn every_tail_through_two_chunks_matches_official() {
+    blake3_servil_core::initialize();
+    let key = std::array::from_fn(|i| i as u8);
+    let context = "tree hash native boundary";
+    let prepared = blake3_servil_core::throughput::context_key(context);
+    let threshold = 16 * CHUNK_LEN;
+    let bytes = message(threshold + BLOCK_LEN);
+    for (label, mode, reference) in [
+        ("plain", Mode::Plain, blake3::Hasher::new()),
+        ("keyed", Mode::Keyed(&key), blake3::Hasher::new_keyed(&key)),
+        ("derive", Mode::DeriveKey(context), blake3::Hasher::new_derive_key(context)),
+        ("prepared", Mode::DeriveKeyWith(&prepared), blake3::Hasher::new_derive_key(context)),
+    ] {
+        let tree = Tree::new(mode);
+        let local = Tree::new(mode).on_this_core();
+        for len in (0..=2 * CHUNK_LEN + 1).chain([threshold - 1, threshold, threshold + 1]) {
+            let offset = (len + 1) % BLOCK_LEN;
+            let input = &bytes[offset..][..len];
+            let want = reference.clone().update(input).finalize();
+            assert_eq!(tree.hash(input).as_bytes(), want.as_bytes(), "tree {label} {len}");
+            assert_eq!(local.hash(input).as_bytes(), want.as_bytes(), "local {label} {len}");
+            assert_eq!(blake3_servil_core::convenience::hash_with(mode, input).as_bytes(), want.as_bytes(), "cold {label} {len}");
+        }
+    }
 }
 
 /// The lengths tried: every chunk count to 40 with a byte less, exact, and

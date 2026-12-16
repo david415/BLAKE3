@@ -44,8 +44,9 @@ This proof doesn't assume `TreeContract.hash_one_block_root_exact` from the
 separate `tree` suite.
 
 * `Hot.route` checks the 64-byte cutoff and detection before hashing, even
-  for failing replies. There is no obligation on `hash_long`. The private
-  `hash_one_block_root` itself refuses longer slices in both profiles.
+  for failing replies. The private `hash_one_block_root` itself refuses
+  longer slices in both profiles. The public call then uses the real
+  `hash_long` [covered below](#whole-messages-on-aarch64).
 * `Hot.arguments` checks the `TryFrom` full-block view, zero padding for
   shorter slices, length conversion, **unpadded** byte count, counter 0,
   base flags, start byte 1, end byte 10, and unrolled selection. It does
@@ -54,30 +55,88 @@ separate `tree` suite.
 * `C1out` is the one-block `hash_chunk_with::<true>` contract: the last
   block is read and a separate 32-byte array is overwritten. This is **not**
   `Top.C1u` for an in-place parent. `compress_at` uses `OneBlock.C1` instead.
-  `Hot.realized` checks consistency, not native correctness. The value model
-  uses a first-element token for `as_ptr` on nonempty slices. `C1out` has to
-  hold for **any** token, since no prefix bytes should be read. Addresses,
-  shim flag packing and FFI effects are not proved by Lean. We fingerprint
-  the shim and separately exercise all four one-block alias combinations in
+  `Hot.realized` checks consistency, not native correctness. At count one
+  `C1out` has to hold for **any** backing slice, since no prefix bytes should
+  be read. Addresses, shim flag packing and FFI effects are not proved by
+  Lean. We fingerprint the shim and separately exercise all four one-block
+  alias combinations in
   `python3 tools/verify/prove_hybrid.py c1 c1u` (68 symbolic cases including
   other block counts). These are distinct proofs, not a binary linkage claim.
 
 **Extraction boundary.** The pinned Aeneas cannot join the borrowed input
-and borrowed scratch block after `input.try_into()` (`InterpReduceCollapse`).
-We do not replace the Rust or assume a successful conversion. In this suite
-we check Charon's captured local source bytes against the original snapshot.
-[hot.py](hot.py) retains `raw/charon.llbc` and puts the identical trailing
-sequence through `return` in each arm of that one match in `raw/api.llbc`.
-Only one arm runs. Before accepting the translation it compares the rest
-of the crate, the selector and both statement paths, including operands,
-source locations and cleanup edges. It interns whole JSON nodes, **not**
-digests. [Flow.lean](Flow.lean) and generated `gen/FlowCheck.lean` prove
-that the two plans execute identically for arbitrary state-dependent steps,
-branch choices and early stops. This is an order proof; the JSON reader,
-atom identification, sequential interpretation of structured LLBC and
-Rust/borrow translation are still trusted. No invalid or partial Aeneas
-output is a proof input. Controls change the padding, length, end flags,
-variant and two release-only guards.
+and borrowed scratch block after `try_into()` (`InterpReduceCollapse`).
+This affects three helpers: `hash_one_block_root`, `hash_one_chunk_root`
+and `hash_chunk_slice_unrolled`. We do not replace the Rust or assume a
+successful conversion. The driver checks Charon's local source bytes against
+the original snapshot. [hot.py](hot.py) retains `raw/charon.llbc` and puts
+an identical copy of each match's trailing sequence through `return` in
+both arms in `raw/api.llbc`. Only one arm runs. It compares the rest of the
+crate, each selector and both statement paths, including operands, source
+locations and cleanup edges. It interns whole JSON nodes, **not** digests.
+[Flow.lean](Flow.lean) and generated `gen/FlowCheck.lean` prove three
+pairs of plans equivalent for arbitrary state-dependent steps, branch
+choices and early stops. These are order proofs; the JSON reader, atom
+identification, sequential interpretation of structured LLBC and Rust/borrow
+translation are still trusted. No invalid or partial Aeneas output is a
+proof input.
+
+## Whole messages on AArch64
+
+[HashAll](HashAll.lean) checks the **32 bytes returned by the actual
+`TreeHasher::hash` path** against C2SP for every slice. The `plain` and
+`keyed` statements include `TreeHasher::new`, optional `on_this_core` and
+`Hash::as_bytes`. `prepared` uses the supplied context key. Only `derive`
+needs the successful, correct context-hashing phase. This is a source result
+for `aarch64-apple-darwin`, not a claim about all builds, native memory or
+the other suites' opaque methods.
+
+The following statements require successful platform detection. Each uses
+**only** the additional services in its row:
+
+| Bytes | What the Rust proof checks | Services still required |
+|---|---|---|
+| 0–1,024 (`one`) | The 64-byte cutoff, the original input and padded or borrowed last block, their lengths, flags and counter zero. | `ChunkKernel.Calls true`: unrolled scalar compression into a separate destination. At 0–64 `Hot.hash` needs just its count-one case. |
+| 1,025–2,048 (`two`) | Calls the two-chunk helper, takes the children in order, flattens them and compresses and serializes the parent with `PARENT` and `ROOT`. | `Pairs`: correct **unrooted** child CVs at counters 0 and 1, not their parent. `Top.C1u`: in-place unrolled parent compression. |
+| Above 2,048 (`many`) | Chooses the platform to request, sets the size bit at 16 KiB, reads the returned turn and runs `hash_serial_on` and the tree walk. | `Available`: acquisition succeeds. `Walk.Batches` for either possible platform and `OneBlock.C1` for the ordinary in-place parent. **No** scalar chunk-root premise. |
+
+`HashAll.Inputs` collects these laws. `HashAll.realized` constructs a joint
+mathematical witness, not a proof of the services. [HashRoute](HashRoute.lean)
+checks the handoffs before using any lower digest law. Pinning requests NEON;
+the large-input result holds for either platform returned. This proof neither
+justifies the accelerator's atomics nor proves its availability or cleanup.
+The translation has **no call** for implicit destruction. The driver checks
+that `Sme2Turn::drop` is the sole unused opaque local signature, checks the
+signature and source fingerprint, and supplies no body for it.
+
+**What does a scalar call have to do?** [ChunkInput](ChunkInput.lean)
+checks both wrappers including the release arithmetic and their refusals
+above 1,024 bytes. They send 1–16 blocks. The last length is zero only for
+empty input and **64**, not zero, for positive multiples of 64.
+[ChunkKernel](ChunkKernel.lean) requires chaining the first `blocks - 1`
+full blocks from the slice, then compressing the separately supplied
+64-byte block at the given length. It does not assume that Rust chose the
+right prefix, count, block, length, variant, flags or counter.
+[Shared chaining lemmas](Chaining.lean) relate this to C2SP `chunkNode`.
+`child` checks the unrolled wrapper's unrooted result at any `u64` chunk
+counter. `HashAll.same` checks agreement with the ordinary root helper
+under the two separate-output contracts, including on empty input.
+
+`as_ptr` is a [value model](Api/FunsExternal.lean) carrying the backing
+slice, not a model of pointer arithmetic. [block.py](block.py) binds just
+the two forwarding parameters from `ConstRawPtr` to `PrefixPtr`, checks a
+byte-for-byte inverse and checks both external signatures under that same
+model. The kernel result can depend on only the first `64 * (blocks - 1)`
+bytes via that argument. This says nothing about actual addresses read,
+prefetch, alias safety, ABI, implicit cleanup, or code generation. The
+`hash_chunk_with` and `hash_two_chunks_unrolled` bodies are fingerprinted
+review boundaries, not translated proofs of those bodies.
+
+For a separate native check, `every_tail_through_two_chunks_matches_official`
+in [tree_shape.rs](../../../tests/tree_shape.rs) compares `TreeHasher::hash`
+with and without pinning and `convenience::hash_with` against official BLAKE3
+1.8.7. It tries all four modes, every byte length from 0 through 2,049 and
+16 KiB minus one, exactly and plus one. This samples the native services;
+it does not discharge the Lean hypotheses.
 
 ## Per-lane compression with independent counters
 
@@ -142,12 +201,21 @@ Rust-to-kernel handoff.
 
 ## Concrete serial adapter
 
-[Backend](Backend.lean) checks **two of the seven** methods on the real `tree::PlatformKernels` implementation:
+[Backend](Backend.lean) checks **three of the seven** methods on the real AArch64 `tree::PlatformKernels` implementation:
 
 * `degree` calls `simd_degree` and selects 16 on NEON, 128 on SME2. No compression premise.
 * `parent_root` flattens the two CVs, sets `PARENT | ROOT`, uses counter zero and length 64, dispatches to ordinary **C1** and serializes the digest. This is a different route from the C1u call in `TreeHasher::root_hash`.
+* `chunk_root` forwards the key and flags to `hash_one_chunk_root`. `Backend.chunk` proves this gives the reference digest under `ChunkKernel.Calls false` (ordinary, separate output).
 
-The checker extracts `hash_serial_on` and its actual trait dictionary. Besides `Runtime` it binds a separate [Pending](Api/FunsExternal.lean) parameter for exactly the five unverified methods: `chunks`, `parents`, `subtree`, `children` and `chunk_root`. `Backend.serial` gives the reference 32 bytes under `C1` and `Walk.Rows` for these five callbacks on the chosen domain and platform. `Backend.witness` checks consistency with a mathematical implementation. It does **not** discharge those assumptions for the production backend or check detection, hardware ownership, unsafe effects or other `TreeHasher::hash` paths. The generic proofs and the other public methods do not use `Pending`.
+The checker extracts `hash_serial_on` and its actual trait dictionary.
+[Pending](Api/FunsExternal.lean) supplies just `chunks`, `parents`, `subtree`
+and `children`. `Backend.serial` needs `C1`, `Walk.Batches` on the chosen
+domain and platform, and **only for a message of at most 1,024 bytes** the
+ordinary separate-output law. The shared `Walk.Rows.chunk_root` obligation
+now applies only at the original message length. `Backend.witness` checks
+consistency of the four batch laws with a mathematical implementation. It
+does **not** establish them for production, or check hardware ownership or
+unsafe effects.
 
 ## x86-64 Rust API, pure-Rust compression, and feature-lattice checks
 
@@ -297,11 +365,18 @@ for `aarch64-apple-darwin` (1 MiB heap cap).
 
 ### One-command runner (recommended for users and CI)
 
-Normal users and GitHub Actions CI (`Rust-to-C2SP Lean 4 API proofs` in `.github/workflows/ci.yml`) run the same hash-pinned script, which verifies and caches the exact pinned Rust nightly, Lean `4.36.0`, Aeneas/Charon, Mathlib prelude, and clean Cargo cache under `~/.cache/blake3-servil-api-verify`:
+Users and GitHub Actions CI (`Rust-to-C2SP Lean 4 API proofs`) run the
+same script. It installs the pinned Rust nightly via rustup with the
+standard libraries for every target in the suite list. That includes
+`x86_64-unknown-linux-gnu` even on Arm hosts: both default x86 drivers
+use it. The runner checks the archive hashes for Lean `4.36.0` and
+Aeneas/Charon and keeps them, the prelude and a clean Cargo cache under
+`~/.cache/blake3-servil-api-verify`.
 
 ```sh
 python3 tools/verify/api/run.py                     # one target per driver, dev + release
 python3 tools/verify/api/run.py --suite all-targets # also check x86_64-apple-darwin (53 + 35)
+python3 tools/verify/api/run.py --suite aarch64     # includes all-length TreeHasher::hash
 python3 tools/verify/api/run.py --suite stdio       # only owning batches and I/O
 python3 tools/verify/api/run.py --controls          # also run every fault control (weekly CI)
 ```
@@ -316,7 +391,7 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (56 statements, 33 fault controls):
+# AArch64 (85 statements, 48 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
 # x86-64 Linux & Intel macOS (53 statements each, 12 fault controls):
@@ -345,7 +420,7 @@ python3 -I -B tools/verify/api/tree_controls.py "$HOME/tmp/controls-tree"
 # Zero-axiom Batch/Part/Prepared slot layout (#458), many::assert_slots (#419), and SME2 batch-sizing proofs (26 statements, 12 fault controls):
 python3 -I -B tools/verify/api/batch_check.py "$HOME/tmp/check-batch"
 python3 -I -B tools/verify/api/batch_controls.py "$HOME/tmp/controls-batch"
-# OwnedBatch, Packed<N>, std::io and streaming copy (25 statements, 15 fault controls):
+# OwnedBatch, Packed<N>, std::io, streaming copy and seek (41 statements, 23 fault controls):
 python3 -I -B tools/verify/api/stdio_check.py "$HOME/tmp/check-stdio"
 python3 -I -B tools/verify/api/stdio_controls.py "$HOME/tmp/controls-stdio"
 ```
@@ -362,7 +437,14 @@ This is a check of the diagnostic, not a proof of the reason a tactic failed. Th
 keeps at most `--jobs` controls in flight. It removes completed temporary workspaces
 before scheduling more, but keeps results requested with `--out-dir`.
 
-A split off by one must stop the proof after successful translation. Removing the short-length assertion in release only must leave the development proof green and stop the release proof. The walk checks must also catch a counter advanced in bytes instead of chunks, stopping at three children, reversing the pair, losing the whole-tree guard and dropping the right length from `ahead`. The one-block controls cover the root bit, counter, length shift, byte order, padding and width. The stored-root controls change the level encoding, maximum right length, child order and total-length check. The adapter checks change NEON's degree and omit the root flag from its parent. A timeout or unrelated compilation error is not success.
+A split off by one must stop the proof after successful translation. Removing the short-length assertion in release only must leave the development proof green and stop the release proof. The walk checks must also catch a counter advanced in bytes instead of chunks, stopping at three children, reversing the pair, losing the whole-tree guard and dropping the right length from `ahead`. The one-block controls cover the root bit, counter, length shift, byte order, padding and width. The stored-root controls change the level encoding, maximum right length, child order and total-length check. The adapter checks change NEON's degree, omit the root flag from its parent and drop the chunk's domain flags. A timeout or unrelated compilation error is not success.
+
+The AArch64 chunk and routing controls substitute the tail pointer for the
+prefix, force a single block, change padding, final length, start/end flags,
+kernel variant, cutoff, counter, child order, pinning or the 16 KiB turn
+threshold, or remove a length guard. Each must leave the disputed values
+in the same failed Lean goal. The guard and threshold faults change only
+the release profile.
 
 ## Check locally without running a producer's build
 

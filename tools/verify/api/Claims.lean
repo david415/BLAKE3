@@ -3,9 +3,9 @@ import BlockClaims
 import Tweak
 import Dispatch
 import Root.Join
-import Backend
 import FlowCheck
 import Hot
+import HashAll
 
 #print axioms Split.left_len
 #print axioms Split.walk
@@ -50,11 +50,9 @@ import Hot
 #print axioms Top.join
 #print axioms Top.rebuild
 #print axioms Top.configured
-#print axioms Backend.degree
-#print axioms Backend.parent
-#print axioms Backend.serial
-#print axioms Backend.witness
 #print axioms HotFlow.checked
+#print axioms HotFlow.checkedChunk
+#print axioms HotFlow.checkedUnrolled
 #print axioms Hot.realized
 #print axioms Hot.arguments
 #print axioms Hot.too_long
@@ -62,4 +60,35 @@ import Hot
 #print axioms Hot.single
 #print axioms Hot.hash
 #print axioms Hot.same
+#print axioms Hot.receiver
 #print axioms Hot.configured
+#print axioms ChunkInput.cover
+#print axioms ChunkInput.range
+#print axioms ChunkInput.used_val
+#print axioms ChunkInput.arguments
+#print axioms ChunkInput.refused
+#print axioms ChunkKernel.one
+#print axioms ChunkKernel.value
+#print axioms ChunkKernel.child
+#print axioms ChunkKernel.ordinary
+#print axioms ChunkKernel.unrolled
+#print axioms Backend.degree
+#print axioms Backend.parent
+#print axioms Backend.chunkArgs
+#print axioms Backend.chunk
+#print axioms Backend.serial
+#print axioms Backend.witness
+#print axioms HashRoute.medium
+#print axioms HashRoute.children
+#print axioms HashRoute.serial
+#print axioms HashAll.one
+#print axioms HashAll.same
+#print axioms HashAll.two
+#print axioms HashAll.many
+#print axioms HashAll.realized
+#print axioms HashAll.hash
+#print axioms HashAll.configured
+#print axioms HashAll.plain
+#print axioms HashAll.keyed
+#print axioms HashAll.prepared
+#print axioms HashAll.derive

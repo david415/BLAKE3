@@ -94,7 +94,7 @@ def exampleOps (d : Domain) (w : Usize) : tree.Kernels Unit where
 /-- For each domain and each allowed width the seven laws hold together. -/
 theorem realized (d : Domain) (w : Usize) (stop : Nat) (h : Degree w.val) :
     Laws (exampleOps d w) () w d stop := by
-  refine ⟨⟨?_,?_,?_,?_,by intros; rfl⟩,rfl,h,?_⟩
+  refine ⟨⟨⟨?_,?_,?_,?_⟩,by intros; rfl⟩,rfl,h,?_⟩
   · intro x t out _ _ _ cap
     simpa only [exampleOps,singles_size] using
       stored out (singles d x t.val) (by rw [singles_size]; exact cap)

@@ -47,11 +47,11 @@ theorem root_children (laws : Laws ops k w d stop) (x : Input) (ahead : Usize) (
         exact Nat.le_trans (Nat.min_le_left _ _) laws.valid.hi
   · simp only [tree.root_children,fast,bind_ok]
 
-private theorem single (d : Domain) (x : Input) (n : count x = 1) :
-    node d (chunks d x 0) 0 (count x) = chunk d x 0 0 := by
-  have eq := (full d x 0#u64).same 0 (count_pos x)
-  rw [lit] at eq
-  rw [n,node,Blake3.tree.go,dite_eq_left (by decide)]
+theorem leaf (d : Domain) (x : Input) (j : Nat) (hj : j < count x) :
+    node d (chunks d x 0) j 1 = chunk d x 0 j := by
+  have eq := (full d x 0#u64).same j hj
+  rw [lit,Nat.zero_add] at eq
+  rw [node,Blake3.tree.go,dite_eq_left (by decide)]
   exact eq
 
 /-- Every input, including the empty input. No whole-message hypothesis
@@ -65,8 +65,8 @@ theorem hash (x : Input) (laws : Laws ops k w d x.val.length) :
     by_cases h : x.len ≤ CHUNK_LEN
     · have short : x.val.length ≤ 1024 := by
         have := (UScalar.le_equiv ..).mp h; rwa [len,CHUNK_LEN,lit] at this
-      rw [single d x (by unfold count; omega)]
-      simp only [tree.hash,h,↓reduceIte,laws.chunk_root x short]
+      rw [show count x = 1 by unfold count; omega,leaf d x 0 (count_pos x)]
+      simp only [tree.hash,h,↓reduceIte,laws.chunk_root x rfl short]
     · have many : 2 ≤ count x := by
         have := mt (UScalar.le_equiv ..).mpr h
         rw [len,CHUNK_LEN,lit] at this; unfold count; omega

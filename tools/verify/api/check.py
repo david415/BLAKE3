@@ -36,8 +36,9 @@ MODELS = block.MODELS | {'Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_f
                         'core.num.error.TryFromIntError.Insts.CoreFmtDebug.fmt', 'core.ops.range.RangeInclusive.contains'}
 MODULES = ('Api/TypesExternal Api/Types Api/Block Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
            'Checked Dispatch Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
-           'Walk/Hash Walk/Model Window Bytes Key Kernel Encode Packed Public BlockClaims Tweak '
-           'Root/Place Root/Last Root/Parent Root/Join Backend Flow FlowCheck Hot Claims').split()
+           'Walk/Hash Walk/Model Window Bytes Chaining Key Kernel Encode Packed Public BlockClaims Tweak '
+           'Root/Place Root/Last Root/Parent Root/Join Hot ChunkInput ChunkKernel Backend HashRoute HashAll '
+           'Flow FlowCheck Claims').split()
 # External correctness hypotheses, not ordinary domain conditions on inputs.
 CLAIMS = {'Split.left_len': [], 'Split.walk': [], 'Split.refused': []}
 NATIVE = ('not run here: prove_hybrid.py c1 c1u for scalar kernels, prove_packed_aarch64.py for selected '
@@ -54,16 +55,32 @@ CLAIMS.update({'Dispatch.realized': [], 'Dispatch.coverage': ['Dispatch.Laws']})
 CLAIMS.update({'Top.place': [], 'Top.invalid': [], 'Top.last': [], 'Top.check': [], 'Top.unset': [],
                'Top.compatible': [], 'Top.parent': ['C1u'], 'Top.join': ['Ready','C1u'],
                'Top.rebuild': ['Ready','C1u'], 'Top.configured': ['Ready','C1u','DomainOf']})
-CLAIMS.update({'Backend.degree': [], 'Backend.parent': ['C1'], 'Backend.serial': ['C1','Walk.Rows'],
-               'Backend.witness': []})
-CLAIMS.update({'HotFlow.checked': [], 'Hot.realized': [], 'Hot.arguments': [], 'Hot.too_long': [],
-               'Hot.route': [], 'Hot.single': ['C1out'], 'Hot.hash': ['Ready','C1out'],
-               'Hot.same': ['Ready','C1out','C1'], 'Hot.configured': ['Ready','C1out','DomainOf']})
+PATH_CHECKS = tuple('HotFlow.checked'+label for label in hot.READERS)
+CLAIMS.update({name: [] for name in PATH_CHECKS})
+CLAIMS.update({'Hot.realized': [], 'Hot.arguments': [], 'Hot.too_long': [], 'Hot.route': [],
+               'Hot.single': ['C1out'], 'Hot.hash': ['Ready','C1out'], 'Hot.same': ['Ready','C1out','C1'],
+               'Hot.receiver': ['DomainOf'], 'Hot.configured': ['Ready','C1out','DomainOf']})
+CLAIMS.update({'ChunkInput.'+name: [] for name in ('cover','range','used_val','arguments','refused')})
+ORDINARY, UNROLLED = 'ChunkKernel.Calls false', 'ChunkKernel.Calls true'
+CLAIMS.update({'ChunkKernel.one': [UNROLLED], 'ChunkKernel.value': [], 'ChunkKernel.child': [UNROLLED],
+               'ChunkKernel.ordinary': [ORDINARY], 'ChunkKernel.unrolled': [UNROLLED]})
+CLAIMS.update({'Backend.degree': [], 'Backend.parent': ['C1'], 'Backend.chunkArgs': [], 'Backend.chunk': [ORDINARY],
+               'Backend.serial': ['C1',ORDINARY+' if length <= 1024','Walk.Batches'], 'Backend.witness': []})
+CLAIMS.update({'HashRoute.medium': [], 'HashRoute.children': ['pair result'], 'HashRoute.serial': ['Ready']})
+CLAIMS.update({'HashAll.one': ['Ready',UNROLLED], 'HashAll.same': ['Ready',UNROLLED,ORDINARY],
+               'HashAll.two': ['Ready','HashAll.Pairs','C1u'],
+               'HashAll.many': ['Ready','HashAll.Available','C1','Walk.Batches'], 'HashAll.realized': [],
+               'HashAll.hash': ['HashAll.Inputs'], 'HashAll.configured': ['HashAll.Inputs','DomainOf'],
+               'HashAll.plain': ['HashAll.Inputs'], 'HashAll.keyed': ['HashAll.Inputs'],
+               'HashAll.prepared': ['HashAll.Inputs'], 'HashAll.derive': ['HashAll.Inputs','context_key']})
 REQUIRED = ['Blake3.'+n for n in ('BLAKE3_COMPRESS', 'blake3', 'keyed_hash', 'hash', 'derive_key', 'leftCount', 'tree.go')]
-REQUIRED += ['HotFlow.execute', 'HotFlow.original', 'HotFlow.separated', 'HotFlow.run',
-             'Hot.C1out', 'Hot.padded', 'Hot.token']
+REQUIRED += ['HotFlow.'+n+label for label in hot.READERS for n in ('original','separated')]
+REQUIRED += ['HotFlow.execute', 'HotFlow.run', 'Hot.C1out', 'Hot.padded', 'Hot.token', 'Hot.call',
+             'actual_api.PrefixPtr.source', 'Blake3.chunkNode', 'Stream.Chunk.chainBlocks',
+             'ChunkInput.length', 'ChunkInput.whole', 'ChunkInput.suffix', 'ChunkInput.last', 'ChunkInput.used',
+             'ChunkKernel.compress', 'ChunkKernel.Calls', 'ChunkKernel.finish', 'HashAll.Pairs', 'HashAll.Available']
 LOWERINGS = Counter({'U64.sub': 2, 'U32.sub': 3, 'U64.shl': 6, 'U64.mul': 2, 'U64.shr': 2,
-                     'Usize.mul': 5, 'Usize.add': 5, 'Usize.sub': 3, 'U64.add': 4, 'U32.add': 1})
+                     'Usize.mul': 8, 'Usize.add': 5, 'Usize.sub': 5, 'U64.add': 4, 'U32.add': 1})
 
 
 def digest(path):
@@ -126,7 +143,8 @@ def source_files(crate, original):
             name = f['name']['Local']
             assert name not in seen and original.get(name) == sha256(f['contents'].encode()).hexdigest(), name
             seen.add(name)
-    assert {'src/lib.rs', 'src/throughput.rs', 'src/ffi_packed.rs', 'src/ffi_neon_hybrid.rs'} <= seen
+    assert {'src/lib.rs', 'src/throughput.rs', 'src/ffi_packed.rs', 'src/ffi_neon_hybrid.rs',
+            'src/tree.rs', 'src/platform.rs'} <= seen
     return sorted(seen)
 
 
@@ -144,8 +162,12 @@ def bind(raw, gen, diagnostics, profile, original):
     assert crate['runtime_checks'] == dict(ub_checks=dev, overflow_checks=dev, contract_checks=False)
     flow = hot.validate(raw/'charon.llbc', raw/'api.llbc', gen/'FlowCheck.lean')
     warnings = block.bind(raw, gen, tr, crate, diagnostics, MODELS)
-    functions = [('actual_api.' if d['is_opaque'] else '') + d['lean_name'] for d in tr['functions']]
-    return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS, flow=flow,
+    # No model or call for implicit destruction. Check the sole unused
+    # opaque declaration, and require every other symbol in the export.
+    drop, = [d for d in tr['functions'] if d['lean_name'] == block.DROP]
+    assert drop['is_local'] and drop['is_opaque'] and drop['lean_file'] == 'FunsExternal_Template.lean'
+    functions = [('actual_api.' if d['is_opaque'] else '') + d['lean_name'] for d in tr['functions'] if d is not drop]
+    return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS, flow=flow, unused=block.DROP,
                 captured=source_files(crate, original),
                 cuts=sorted(block.CUTS.values()), functions=functions, warnings=warnings,
                 raw={p.name:digest(p) for p in raw.iterdir() if p.is_file()})
@@ -254,13 +276,13 @@ def check(work, profile):
                          '-DwarningAsError=true', '-o', output, name+'.lean'], cwd)
         if name == 'Claims':
             print(msg, end='')
-            # The constructive dispatcher witness does not use Classical.choice.
             expected = []
             for n in CLAIMS:
-                if n == 'HotFlow.checked':
+                if n in PATH_CHECKS:
                     expected.append(f"'{n}' does not depend on any axioms")
                     continue
-                axioms = 'propext, Quot.sound' if n == 'Dispatch.realized' else 'propext, Classical.choice, Quot.sound'
+                constructive = n in ('Dispatch.realized', 'ChunkInput.range')
+                axioms = 'propext, Quot.sound' if constructive else 'propext, Classical.choice, Quot.sound'
                 expected.append(f"'{n}' depends on axioms: [{axioms}]")
             assert msg.splitlines() == expected
     # Same mixed zip, both directions. Compare the translated loop bodies
@@ -292,7 +314,15 @@ def both(output):
     assert a['inputs'] == b['inputs']
     assert a['extraction']['captured'] == b['extraction']['captured']
     assert a['extraction']['functions'] == b['extraction']['functions'] and a['fixtures'] == b['fixtures']
-    assert all(b['sources'][n] == h for n,h in a['sources'].items() if n!='Api/Funs')
+    # The original and separated plans account for release's smaller
+    # arithmetic prefixes and continuations; validate each independently.
+    assert all(b['sources'][n] == h for n,h in a['sources'].items() if n not in ('Api/Funs','FlowCheck'))
+    for info, prefix, tail in ((a,57,72),(b,53,70)):
+        plans = info['extraction']['flow']['plans']
+        assert (plans['Block']['prefix'], plans['Block']['shared']) == (18,66)
+        assert (plans['Chunk']['prefix'], plans['Chunk']['shared']) == (prefix,tail)
+        assert (plans['Unrolled']['prefix'], plans['Unrolled']['shared']) == (prefix,tail-4)
+        assert all(p['arms'] == [4,29] for p in plans.values())
     profile_delta(*[(output/p/'raw/Funs.lean').read_text() for p in ('dev','release')])
     assert a['proof']['definitions'] == b['proof']['definitions']
     exports = {d['profile']:{k:d['proof'][k] for k in ('sha256','size')} for d in (a,b)}
@@ -300,7 +330,7 @@ def both(output):
                   exports=exports, axioms=a['proof']['axioms'], native_evidence=NATIVE)
     (output/'passed.json').write_text(json.dumps(policy, indent=2)+'\n')
     labels = sorted({s for assumptions in CLAIMS.values() for s in assumptions})
-    print(f'Both profiles: {len(CLAIMS)} statements including one LLBC path check. No binary claim.')
+    print(f'Both profiles: {len(CLAIMS)} statements including three LLBC path checks. No binary claim.')
     print('External hypotheses:', labels, '| Native evidence:', NATIVE)
 
 

@@ -1,4 +1,4 @@
-"""One-block translation bindings. See hot.py for branch separation."""
+"""AArch64 block and tree translation bindings. See hot.py for branch separation."""
 from hashlib import sha256
 import re
 
@@ -9,13 +9,18 @@ CUTS = {'platform::_::detect': 'platform.Platform.detect',
         'throughput::context_key': 'throughput.context_key',
         'neon_hybrid::call_in_place': 'neon_hybrid.call_in_place'}
 PENDING = {f'tree::_::{n}':f'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.{n}'
-           for n in ('chunks','parents','children','subtree','chunk_root')}
+           for n in ('chunks','parents','children','subtree')}
 CUTS.update(PENDING)
 GROUPS = 'ffi_packed.hash_packed_tweak_groups'
 CUTS['ffi_packed::hash_packed_tweak_groups'] = GROUPS
-HOT = {'throughput::_::hash_long': 'throughput.TreeHasher.hash_long',
-       'neon_hybrid::hash_chunk_with': 'neon_hybrid.hash_chunk_with'}
+HOT = {'neon_hybrid::hash_chunk_with': 'neon_hybrid.hash_chunk_with',
+       'neon_hybrid::hash_two_chunks_unrolled': 'neon_hybrid.hash_two_chunks_unrolled',
+       'platform::_::take': 'platform.Sme2Turn.take'}
 CUTS.update(HOT)
+# The backend does not translate implicit cleanup calls. Keep the opaque
+# signature in the inventory but never provide an executable replacement.
+DROP = 'platform.Sme2Turn.Insts.CoreOpsDropDrop.drop'
+CUTS['platform::_::drop'] = DROP
 CHUNKS = 'core.slice.iter.ChunksExactMut'
 MODELS = {'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut', 'core.slice.Slice.as_ptr',
           'core.slice.SliceArray.as_flattened', 'core.num.U64.trailing_zeros',
@@ -30,8 +35,8 @@ CLAIMS.update({
     'OneBlock.packed': [], 'OneBlock.Encode.invalid_width': [], 'OneBlock.instance_exists': [],
 })
 
-# Changes require review of the evidence, NOT because the Lean proof
-# checks these files. It only checks a statement conditional on C1.
+# Changes require review of the evidence, NOT because Lean checks these
+# files. The proofs are conditional on the stated service contracts.
 NATIVE = {
     'c/blake3_neon_hybrid_aarch64.S': '9fdbaa9f62b9b0dcd945aecac304e4f7a511a00f8f2e63f0ef548a2729c4d730',
     'tools/verify/prove_hybrid.py': 'befe10a014cf8b8e590efb8f149c74c8a53e14e5e6ca86b21b9da44a3fc01622',
@@ -50,8 +55,11 @@ def reviewed(root, inputs):
         assert inputs[name] == digest, f'review native evidence: {name}'
     src = (root/'src/ffi_neon_hybrid.rs').read_text()
     trace = (root/'src/trace.rs').read_text()
+    platform = (root/'src/platform.rs').read_text()
     for text, start, digest in (
         (src, 'unsafe fn hash_chunk_with<', '9d6fc7a05e158e9c6be6ff211130cafac6b7bf0939f0b1d437d4564ec6ef21b9'),
+        (src, 'pub fn hash_two_chunks_unrolled(', 'f4627cd67d413f9d4168dcf836648d82e346819b176434efbdf9f7c407d0c625'),
+        (platform, 'impl Drop for Sme2Turn {', '464ec49d3b9b9565a615296fefa41f26935dfabd9cafabc60dc3eb8cae7637f4'),
         (src, 'fn call_in_place<', '9c277a5d2d453ad070503aaa5ed9c276a0fd56654f2506b0aa85501f452cbfc2'),
         (trace, 'pub(crate) fn ran_kernel(', '7e201abdd2e838ca0565cbec0a3445abb72659d82cda509ba8bb3c3c83f83959')):
         assert text.count(start) == 1
@@ -97,6 +105,25 @@ def bind_dispatch(funs):
     return before + sep + bound + end + after
 
 
+def bind_prefix(funs):
+    """Keep the slice backing both prefix pointers. Only the two
+    forwarding declarations take the raw-pointer type; no call edits.
+    """
+    source, model = b'ConstRawPtr', b'PrefixPtr'
+    assert funs.count(source) == 2 and model not in funs
+    call = b'core.slice.Slice.as_ptr '
+    assert funs.count(call) == 6
+    for reader in (b'hash_one_block_root', b'hash_one_chunk_root', b'neon_hybrid.hash_chunk_slice_unrolled'):
+        header = b'def ' + reader + b'\n'
+        assert funs.count(header) == 1 and funs.partition(header)[2].partition(b'\n\n')[0].count(call) == 2
+    for fn in (b'hash_chunk', b'hash_chunk_unrolled'):
+        header = b'def neon_hybrid.' + fn + b'\n  (input : ConstRawPtr Std.U8) (blocks : Std.Usize)'
+        assert funs.count(header) == 1
+    bound = funs.replace(source, model)
+    assert bound.replace(model, source) == funs
+    return bound
+
+
 def bind(raw, gen, tr, crate, diagnostics, models):
     """Check Runtime, Pending, TweakGroups and RootCalls in LLBC and Aeneas."""
     opaque = {d['def_id']: d['lean_name'] for d in tr['functions'] if d['is_opaque'] and d['is_local']}
@@ -125,16 +152,27 @@ def bind(raw, gen, tr, crate, diagnostics, models):
     assert bound.replace(host, b'').replace(qualified, use) == funs
     (gen/'Api').mkdir()
     (gen/'Api/Types.lean').write_bytes((raw/'Types.lean').read_bytes())
-    (gen/'Api/Funs.lean').write_bytes(bind_dispatch(bound))
-
-    # Type-check all the supplied replacements against the generated declarations.
+    (gen/'Api/Funs.lean').write_bytes(bind_prefix(bind_dispatch(bound)))
     template = (raw/'FunsExternal_Template.lean').read_text()
+    (gen/'Signatures.lean').write_text(signatures(template, funs, models))
+    return warnings
+
+
+def signatures(template, funs, models):
+    """Type-check every supplied service under the same pointer model."""
+    assert b'CoreOpsDropDrop' not in funs, 'review destructor invocation'
     examples = ['import Api.Funs', 'open Aeneas Aeneas.Std Result actual_api',
                 'example (T : Type) : Type := actual_api.'+CHUNKS+' T']
     seen = set()
     for name, sig in re.findall(r'^axiom\s+([\w.]+)(.*?)(?=\n\n|\Z)', template, re.M | re.S):
         assert name not in seen
         seen.add(name)
+        if name == DROP:
+            assert ' '.join(sig.split()) == ': platform.Sme2Turn → Result platform.Sme2Turn'
+            continue
+        pointer = name in ('core.slice.Slice.as_ptr', 'neon_hybrid.hash_chunk_with')
+        assert sig.count('ConstRawPtr') == int(pointer) and 'PrefixPtr' not in sig
+        sig = sig.replace('ConstRawPtr', 'PrefixPtr')
         ext = name in CUTS.values()
         slot = ('RootCalls' if name in HOT.values() else 'TweakGroups' if name == GROUPS
                 else 'Pending' if name in PENDING.values() else 'Runtime')
@@ -142,5 +180,4 @@ def bind(raw, gen, tr, crate, diagnostics, models):
         examples.append('example' + (f' (r : {slot})' if ext else '') + sig.rstrip() +
                         ' := @actual_api.' + name + args)
     assert seen == models | set(CUTS.values()) and len(seen) == template.count('axiom')
-    (gen/'Signatures.lean').write_text('\n'.join(examples)+'\n')
-    return warnings
+    return '\n'.join(examples)+'\n'

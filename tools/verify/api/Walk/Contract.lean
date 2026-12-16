@@ -34,7 +34,7 @@ structure Wide (d : Domain) (a : Forest) (i n bytes w : Nat) (vs : List Words) :
     (the count range asserted by Rust alone is insufficient). Full width
     is required only at power-of-two byte lengths. The children shortcut
     owes the *unrooted* reference split, never the final hash. -/
-structure Rows {K : Type} (ops : tree.Kernels K) (k : K) (w : Usize) (d : Domain) (stop : Nat) : Prop where
+structure Batches {K : Type} (ops : tree.Kernels K) (k : K) (w : Usize) (d : Domain) (stop : Nat) : Prop where
   chunks : ∀ (x : Input) (t : U64) (out : Row), 0 < x.val.length → count x ≤ w.val →
     t.val + count x ≤ 2^64 → count x ≤ out.val.length →
     ∃ n buf, ops.chunks k x t out = ok (n,buf) ∧ n.val = count x ∧ Filled out buf (singles d x t.val)
@@ -50,10 +50,15 @@ structure Rows {K : Type} (ops : tree.Kernels K) (k : K) (w : Usize) (d : Domain
   children : ∀ (x : Input) (ahead : Usize) (t : U64) (a : Forest) (i : Nat),
     View d a i x t → Room x ahead t i stop → 2 ≤ count x →
     ops.children k x ahead t = ok none ∨ ops.children k x ahead t = ok (some (answer d a i (count x)))
-  chunk_root : ∀ x : Input, x.val.length ≤ 1024 → ops.chunk_root k x = ok (digest (chunk d x 0 0))
 
-/-- Separate the degree and root-parent obligations from the five row
-    services, since they need no multi-block compressor. -/
+/-- The fifth operation is needed only at the root, on a one-chunk
+    message. Multi-chunk callers incur no scalar chunk-root premise. -/
+structure Rows {K : Type} (ops : tree.Kernels K) (k : K) (w : Usize) (d : Domain) (stop : Nat) : Prop
+    extends Batches ops k w d stop where
+  chunk_root : ∀ x : Input, x.val.length = stop → x.val.length ≤ 1024 →
+    ops.chunk_root k x = ok (digest (chunk d x 0 0))
+
+/-- Degree and parent root require no multi-block compressor. -/
 structure Laws {K : Type} (ops : tree.Kernels K) (k : K) (w : Usize) (d : Domain) (stop : Nat) : Prop
     extends Rows ops k w d stop where
   degree : ops.degree k = ok w

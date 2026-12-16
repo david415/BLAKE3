@@ -1,5 +1,6 @@
 """Separate, disposable source mutations. Run after the positive check."""
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -71,6 +72,37 @@ CASES = [
     ('hot-cut', 'throughput.rs', 'if input.len() <= crate::BLOCK_LEN {',
      'if if cfg!(debug_assertions) { input.len() <= crate::BLOCK_LEN } else { input.len() < crate::BLOCK_LEN } {',
      'release', 'Hot'),
+    ('chunk-prefix', 'lib.rs', 'neon_hybrid::hash_chunk(\n                input.as_ptr(),',
+     'neon_hybrid::hash_chunk(\n                tail.as_ptr(),', 'dev', 'ChunkInput'),
+    ('chunk-count', 'lib.rs', 'input.as_ptr(),\n                blocks,\n                last,',
+     'input.as_ptr(),\n                1,\n                last,', 'dev', 'ChunkInput'),
+    ('chunk-pad', 'ffi_neon_hybrid.rs', 'padded = [0u8; BLOCK_LEN];\n            padded[..tail.len()]',
+     'padded = [1u8; BLOCK_LEN];\n            padded[..tail.len()]', 'dev', 'ChunkInput'),
+    ('chunk-length', 'ffi_neon_hybrid.rs', 'u8::try_from(tail.len()).expect("tail block <= 64")',
+     'u8::try_from(BLOCK_LEN).expect("tail block <= 64")', 'dev', 'ChunkInput'),
+    ('chunk-start', 'ffi_neon_hybrid.rs', 'crate::CHUNK_START,\n            end_flags,',
+     '0,\n            end_flags,', 'dev', 'ChunkInput'),
+    ('chunk-end', 'lib.rs', '                CHUNK_END | ROOT,\n                &mut out,',
+     '                CHUNK_END,\n                &mut out,', 'dev', 'ChunkInput'),
+    ('chunk-kernel', 'ffi_neon_hybrid.rs', 'unsafe { hash_chunk_with::<false>(input, blocks, last,',
+     'unsafe { hash_chunk_with::<true>(input, blocks, last,', 'dev', 'ChunkInput'),
+    ('chunk-bounds', 'ffi_neon_hybrid.rs', 'assert!(input.len() <= CHUNK_LEN, "one chunk or less");',
+     'debug_assert!(input.len() <= CHUNK_LEN, "one chunk or less");', 'release', 'ChunkInput'),
+    ('chunk-adapter', 'tree.rs', 'return crate::hash_one_chunk_root(input, self.key, self.flags).0;',
+     'return crate::hash_one_chunk_root(input, self.key, 0).0;', 'dev', 'Backend'),
+    ('route-counter', 'throughput.rs', 'hash_chunk_slice_unrolled(input, self.domain.key(), 0,',
+     'hash_chunk_slice_unrolled(input, self.domain.key(), 1,', 'dev', 'HashRoute'),
+    ('route-chunk', 'throughput.rs', 'if input.len() <= CHUNK_LEN {\n            let _ =',
+     'if input.len() < CHUNK_LEN {\n            let _ =', 'dev', 'HashRoute'),
+    ('route-pair', 'throughput.rs', 'if input.len() <= 2 * CHUNK_LEN {\n            let _ =',
+     'if input.len() < 2 * CHUNK_LEN {\n            let _ =', 'dev', 'HashRoute'),
+    ('route-order', 'throughput.rs', '&children[0], &children[1]));',
+     '&children[1], &children[0]));', 'dev', 'HashRoute'),
+    ('route-threshold', 'throughput.rs', 'self.turn_if(len >= crate::SME2_SIZED_LEN)',
+     'self.turn_if(if cfg!(debug_assertions) { len >= crate::SME2_SIZED_LEN } else { len > crate::SME2_SIZED_LEN })',
+     'release', 'HashRoute'),
+    ('route-platform', 'throughput.rs', 'Sme2Turn::take(self.platform(), sme2_sized)',
+     'Sme2Turn::take(crate::platform::Platform::detect(), sme2_sized)', 'dev', 'HashRoute'),
 ]
 
 
@@ -85,25 +117,62 @@ def dispatch_failure(name, proof_error, errors):
     assert kind in proof_error and operand in errors, (name, proof_error, operand)
 
 
-def hot_failure(name, profile, proof_error, errors):
-    # Require a goal about the disputed handoff, not a match in a hint.
-    expected, operands = {
-        'hot-pad': ('dev', ('Array.repeat 64#usize 1#u8', 'token (padded x h)')),
-        'hot-length': ('dev', ('TryFromIntError.try_from BLOCK_LEN', 'word ↑(Slice.len x)')),
-        'hot-end': ('dev', ('cv 0#u64 f 1#u8 2#u8', 'cv 0#u64 f 1#u8 10#u8')),
-        'hot-kernel': ('dev', ('RootCalls.chunk false', 'RootCalls.chunk true')),
-        'hot-bounds': ('release', ('TryFromSharedArraySlice.try_from 64#usize x', 'fail Error.assertionFailure')),
-        'hot-cut': ('release', ('Slice.len x < BLOCK_LEN', '(↑x).length ≤ 64')),
+def handoff_failure(name, profile, proof_error, errors):
+    # Every failed goal must show the mutant on the left of the equality
+    # and the expected call on the right. A wrong cutoff affects the arm at
+    # the boundary *and* every subsequent proof that the arm was skipped.
+    parent = 'Runtime.detect aarch64_parent_compress s.domain.key'
+    serial = 'hash_serial_on x s.domain.key s.domain.flags turn.platform'
+    expected, left, *right = {
+        'hot-pad': ('dev', 'Array.repeat 64#usize 1#u8', 'token (padded x h)'),
+        'hot-length': ('dev', 'TryFromIntError.try_from BLOCK_LEN', 'word ↑(Slice.len x)'),
+        'hot-end': ('dev', 'cv 0#u64 f 1#u8 2#u8', 'cv 0#u64 f 1#u8 10#u8'),
+        'hot-kernel': ('dev', 'RootCalls.chunk false', 'RootCalls.chunk true'),
+        'hot-bounds': ('release', 'TryFromSharedArraySlice.try_from 64#usize x', 'fail Error.assertionFailure'),
+        'hot-cut': ('release', 'Slice.len x < BLOCK_LEN', '(↑x).length ≤ 64'),
+        'chunk-prefix': ('dev', 'source := suffix x', 'source := x'),
+        'chunk-count': ('dev', '{ source := x } 1#usize', '{ source := x } (word (length x))'),
+        'chunk-pad': ('dev', 'Array.repeat 64#usize 1#u8', '(word (length x)) (last x)'),
+        'chunk-length': ('dev', 'TryFromIntError.try_from BLOCK_LEN', 'word ↑(Slice.len (suffix x))'),
+        'chunk-start': ('dev', 'cv t f 0#u8 finish out', 'cv t f 1#u8 finish out'),
+        'chunk-end': ('dev', 'cv 0#u64 f 1#u8 2#u8', 'cv 0#u64 f 1#u8 10#u8'),
+        'chunk-kernel': ('dev', 'RootCalls.chunk true', 'RootCalls.chunk false'),
+        'chunk-bounds': ('release', 'Usize.div_ceil (Slice.len x) BLOCK_LEN', 'fail Error.assertionFailure'),
+        'chunk-adapter': ('dev', 'hash_one_chunk_root x k.key 0#u8', 'hash_one_chunk_root x k.key k.flags'),
+        'route-counter': ('dev', 's.domain.key 1#u64 s.domain.flags', 's.domain.key 0#u64 s.domain.flags'),
+        'route-chunk': ('dev', 'Slice.len x < CHUNK_LEN', 'Runtime.detect RootCalls.chunk true', parent, serial),
+        'route-pair': ('dev', 'Slice.len x < 2048#usize', parent, serial),
+        'route-order': ('dev', '4#u8 ||| 8#u8) r l', '4#u8 ||| 8#u8) l r'),
+        'route-threshold': ('release', 'Slice.len x > 16384#usize', '16384 ≤ (↑x).length'),
+        'route-platform': ('dev', 'platform.Platform.detect RootCalls.acquire p',
+                           'RootCalls.acquire (if s.on_this_core = true then platform.Platform.NEON else p)'),
     }[name]
     assert profile == expected and proof_error.endswith('unsolved goals'), (name, proof_error)
-    goal = errors.split(proof_error, 1)[1].split('\nHot.lean:', 1)[0].partition('⊢')[2]
-    assert all(op in ' '.join(goal.split()) for op in operands), (name, operands, goal)
+    goals = []
+    for block in re.split(r'(?m)^.+\.lean:\d+:\d+: error(?:\([^)]*\))?: ', errors)[1:]:
+        kind, _, detail = block.partition('\n')
+        if kind == 'This simp argument is unused:':
+            continue
+        assert kind == 'unsolved goals', (name, kind)
+        # Only the turnstile line and its indented continuations. Ignore
+        # hypotheses, tactic hints, source paths and separate diagnostics.
+        lines = re.findall(r'(?m)^⊢ [^\n]*(?:\n +[^\n]*)*', detail)
+        assert len(lines) == 1, (name, lines)
+        goals.append(' '.join(lines[0].split()))
+    assert goals and proof_error in errors.splitlines(), name
+    if len(right) == 1:
+        right *= len(goals)  # the full and padded arms can fail identically
+    assert len(goals) == len(right), (name, goals)
+    for goal, wanted in zip(goals, right, strict=True):
+        # The platform `if` may itself contain `on_this_core = true then`.
+        sides = re.split(r' = (?!true then )', goal)
+        assert len(sides) == 2 and left in sides[0] and wanted in sides[1], (name, left, wanted, goal)
 
 
 def reject(folder, name, file, old, new, profile, module):
     proof_error, errors = check_mutation('check.py', folder, name, file, old, new, profile, module, 300)
-    if module == 'Hot':
-        hot_failure(name, profile, proof_error, errors)
+    if name.startswith(('hot-', 'chunk-', 'route-')):
+        handoff_failure(name, profile, proof_error, errors)
     elif module == 'Dispatch':
         dispatch_failure(name, proof_error, errors)
     elif name == 'degree':

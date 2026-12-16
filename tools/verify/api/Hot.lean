@@ -11,40 +11,40 @@ namespace Hot
     method call assumed. The count-one result is independent of the prefix
     pointer token and of the original destination contents. -/
 def C1out (r : RootCalls) : Prop :=
-  ∀ (ptr : ConstRawPtr U8) (b : Block) (n : U8) (cv : CV) (t : U64) (f start last : U8)
+  ∀ (ptr : PrefixPtr U8) (b : Block) (n : U8) (cv : CV) (t : U64) (f start last : U8)
     (out : Key), n.val ≤ 64 →
       r.chunk true ptr 1#usize b n cv t f start last out =
         ok (Walk.pack (words (compressed cv b t n.val (f ||| start ||| last).val)))
 
-/-- Check consistency with successful detection and the separate in-place
-    contract, while both longer inputs and the long hash worker fail. -/
+/-- The count-one contract and in-place contract hold together, even
+    when all multi-block requests, pair and turn services fail. -/
 theorem realized (p : platform.Platform) :
     ∃ (r : RootCalls) (h : Runtime), C1out r ∧ C1 h ∧ h.detect = ok p ∧
-      ∀ s x, r.long s x = fail .panic := by
+      (∀ x k t f, r.pair x k t f = fail .panic) ∧ (∀ q busy, r.acquire q busy = fail .panic) ∧
+      ∀ u ptr blocks b n cv t f start last out, blocks ≠ 1#usize →
+        r.chunk u ptr blocks b n cv t f start last out = fail .panic := by
   let calls : RootCalls := {
-    long _ _ := fail .panic
+    pair _ _ _ _ := fail .panic
+    acquire _ _ := fail .panic
     chunk u _ blocks b n cv t f start last _ :=
       if u ∧ blocks = 1#usize ∧ n.val ≤ 64 then
         ok (Walk.pack (words (compressed cv b t n.val (f ||| start ||| last).val)))
       else fail .panic }
-  refine ⟨calls,exampleHost p,?_,(consistent p).1,rfl,fun _ _ => rfl⟩
-  intro ptr b n cv t f start last out hn
-  simp +instances only [calls,hn,and_self,↓reduceIte]
+  refine ⟨calls,exampleHost p,?_,(consistent p).1,rfl,fun _ _ _ _ => rfl,fun _ _ => rfl,?_⟩
+  · intro ptr b n cv t f start last out hn
+    simp +instances only [calls,hn,and_self,↓reduceIte]
+  · intro u ptr blocks b n cv t f start last out many
+    simp +instances [calls,many]
 
 def padded (x : S U8) (h : x.val.length ≤ 64) : Block :=
   .from (x.val ++ List.replicate (64-x.val.length) 0#u8) (by
     rw [List.length_append,List.length_replicate,lit]; omega)
 
-def token (b : Block) : ConstRawPtr U8 := ⟨b.val.headD 0#u8⟩
+def token (b : Block) : PrefixPtr U8 := ⟨b.to_slice⟩
 
-private theorem ptr (b : Block) : core.slice.Slice.as_ptr b.to_slice = ok (token b) := by
-  have l : b.val.length = 64 := b.property
-  rw [core.slice.Slice.as_ptr,Std.Array.val_to_slice,token]
-  cases e : b.val with
-  | nil => rw [e] at l; contradiction
-  | cons => rfl
+private theorem ptr (b : Block) : core.slice.Slice.as_ptr b.to_slice = ok (token b) := rfl
 
-private theorem full (x : S U8) (h : x.val.length ≤ 64) (len : x.len = 64#usize) :
+theorem full (x : S U8) (h : x.val.length ≤ 64) (len : x.len = 64#usize) :
     core.array.TryFromSharedArraySlice.try_from 64#usize x = ok (.Ok (padded x h)) := by
   have e : x.val.length = 64 := congrArg UScalar.val len
   simp only [core.array.TryFromSharedArraySlice.try_from,len,↓reduceDIte]
@@ -82,24 +82,24 @@ theorem too_long (x : S U8) (cv : CV) (f : U8) (h : 64 < x.val.length) :
   have hx : ¬ x.len ≤ BLOCK_LEN := by simp [UScalar.le_equiv,BLOCK_LEN,h]
   simp only [hash_one_block_root,hx,massert,↓reduceIte,bind_fail]
 
-variable [host : Runtime]
+variable [host : Runtime] [pending : Pending]
 
 /-- Detection and the long-worker response are arbitrary here. -/
 theorem route (s : TreeHasher) (x : S U8) : s.hash x =
     if x.val.length ≤ 64 then
       Std.bind host.detect (fun _ => hash_one_block_root x s.domain.key s.domain.flags)
-    else hot.long s x := by
+    else s.hash_long x := by
   have e : x.len ≤ BLOCK_LEN ↔ x.val.length ≤ 64 := by rw [UScalar.le_equiv,BLOCK_LEN]; rfl
   simp only [TreeHasher.hash,e,platform.Platform.detect,domain.Domain.impl.key,domain.Domain.impl.flags,
-    bind_ok,TreeHasher.hash_long]
+    bind_ok]
 
-omit hot host in
+omit hot host pending in
 private theorem startEnd (f : U8) : f ||| 1#u8 ||| 10#u8 = OneBlock.root f := by
   apply UScalar.eq_of_val_eq
   simp only [OneBlock.root,UScalar.val_or,Nat.or_assoc]
   rfl
 
-omit host in
+omit host pending in
 theorem single (native : C1out hot) (x : S U8) (cv : CV) (f : U8) (h : x.val.length ≤ 64) :
     ∃ out, hash_one_block_root x cv f = ok out ∧
       out.val.map byte = root32 (words cv) f.val.toUInt32 (bytes x.val) 0 := by
@@ -138,20 +138,33 @@ theorem same (ready : Ready host) (unrolled : C1out hot) (packed : C1 host)
     fun a b e => congrArg (fun u : UInt8 => (⟨u.toBitVec⟩ : U8)) e))
   rw [post,value]; rfl
 
-/-- Full caller sequence. Raw context strings need a separate observation
-    of `context_key`. Keyed mode needs just the supplied 32 bytes. -/
-theorem configured (ready : Ready host) (native : C1out hot) {m : Mode} {k : KeyWords} {f : UInt32}
-    (mode : DomainOf host m k f) (own : Bool) (x : S U8) (h : x.val.length ≤ 64) :
-    (do
-      let s ← TreeHasher.new m
-      let s ← if own then TreeHasher.impl.on_this_core s else ok s
-      let v ← s.hash x
-      let out ← Hash.as_bytes v
-      ok (out.val.map byte)) = ok (Blake3.blake3 k f (bytes x.val) 32).data.toList := by
+/-- Actual methods from construction to the digest byte accessor. -/
+noncomputable def call (m : Mode) (own : Bool) (x : S U8) : Result (List UInt8) := do
+  let s ← TreeHasher.new m
+  let s ← if own then TreeHasher.impl.on_this_core s else ok s
+  let v ← s.hash x
+  let out ← Hash.as_bytes v
+  ok (out.val.map byte)
+
+variable {m : Mode} {k : KeyWords} {f : UInt32}
+
+/-- Set up and observe the call without assuming that hashing succeeds. -/
+theorem receiver (mode : DomainOf host m k f) (own : Bool) (x : S U8) :
+    ∃ s : TreeHasher, s.on_this_core = own ∧ words s.domain.key = k ∧ s.domain.flags.val.toUInt32 = f ∧
+      call m own x = Std.bind (s.hash x) (fun out => ok (out.val.map byte)) := by
   obtain ⟨d,init,keys,flags⟩ := setup mode
   have core : (if own then TreeHasher.impl.on_this_core ⟨d,false⟩ else ok ⟨d,false⟩) = ok ⟨d,own⟩ := by
     cases own <;> rfl
-  obtain ⟨v,run,post⟩ := hash ready native ⟨d,own⟩ x h
-  simp only [init,core,bind_ok,run,Hash.as_bytes,post,keys,flags]
+  refine ⟨⟨d,own⟩,rfl,keys,flags,?_⟩
+  simp only [call,init,core,bind_ok,Hash.as_bytes]
+
+/-- Raw context strings need a separate observation of `context_key`.
+    Keyed mode needs just the supplied 32 bytes. -/
+theorem configured (ready : Ready host) (native : C1out hot)
+    (mode : DomainOf host m k f) (own : Bool) (x : S U8) (h : x.val.length ≤ 64) :
+    call m own x = ok (Blake3.blake3 k f (bytes x.val) 32).data.toList := by
+  obtain ⟨s,_,keys,flags,use⟩ := receiver mode own x
+  obtain ⟨v,run,post⟩ := hash ready native s x h
+  rw [use,run,bind_ok,post,keys,flags]
 
 end Hot

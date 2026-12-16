@@ -1,8 +1,9 @@
 import Root.Parent
+import ChunkKernel
 
-/-! The concrete library adapter. Of seven kernel obligations, prove two
-    here. The other five remain hypotheses, not axioms or replacements for
-    the walk. This is not TreeHasher::hash, which has additional fast paths. -/
+/-! Three methods of the concrete library adapter: degree, parent root
+    and the single-chunk root. The four remaining batch methods are
+    hypotheses, not axioms or replacements for the generic walk. -/
 open Aeneas Aeneas.Std Result actual_api OneBlock Walk
 namespace Backend
 open tree.PlatformKernels.Insts
@@ -42,38 +43,48 @@ theorem parent (native : C1 host) (k : K) (x y : Words) :
       bind_ok,Top.encode,compressed,words_rust,Top.blockWords,Top.flags]
   rfl
 
-variable [pending : Pending]
+variable [pending : Pending] [hot : RootCalls]
 
-/-- Only the rows remain abstract. The actual Rust serial adapter builds
-    PlatformKernels and its emitted trait dictionary invokes the walk. -/
+omit host pending in
+/-- The domain reaches the ordinary helper unchanged, whether or not
+    the kernel meets its contract. -/
+theorem chunkArgs (k : K) (x : Input) :
+    Blake3_servil_coreTreeKernels.chunk_root k x = hash_one_chunk_root x k.key k.flags := by
+  simp only [Blake3_servil_coreTreeKernels.chunk_root]
+
+omit host pending in
+/-- The third actual method. Not supplied by the `Pending` parameter. -/
+theorem chunk (native : ChunkKernel.Calls hot false) (k : K) (x : Input) (short : x.val.length ≤ 1024) :
+    Blake3_servil_coreTreeKernels.chunk_root k x = ok (digest (Walk.chunk (domain k) x 0 0)) := by
+  rw [chunkArgs]; exact ChunkKernel.ordinary native x _ _ short
+
+/-- Only the four batch operations remain abstract. The actual Rust serial
+    adapter builds PlatformKernels and its emitted trait dictionary invokes the walk. -/
 theorem serial (native : C1 host) (x : Input) (key : CV) (flags : U8) (p : platform.Platform)
-    (rows : Rows Blake3_servil_coreTreeKernels ⟨key,flags,p⟩ (width p)
+    (root : x.val.length ≤ 1024 → ChunkKernel.Calls hot false)
+    (batch : Batches Blake3_servil_coreTreeKernels ⟨key,flags,p⟩ (width p)
       ⟨words key,flags.val.toUInt32⟩ x.val.length) :
     ∃ out, hash_serial_on x key flags p = ok out ∧ out.val.map byte =
       (Blake3.blake3 (words key) flags.val.toUInt32 (bytes x.val) 32).data.toList := by
   let k : K := ⟨key,flags,p⟩
   have laws : Laws Blake3_servil_coreTreeKernels k (width p) (domain k) x.val.length :=
-    ⟨rows,(degree k).1,(degree k).2,parent native k⟩
+    ⟨⟨batch,fun y size short => chunk (root (size ▸ short)) k y short⟩,
+      (degree k).1,(degree k).2,parent native k⟩
   obtain ⟨out,run,post⟩ := Walk.hash x laws
   refine ⟨out,?_,post⟩
   unfold k at run
   rw [hash_serial_on,run,bind_ok]
 end
 
--- Exercise consistency: the reference instance supplies only the five open
--- services. There is no slot for the two methods checked just above.
-private abbrev exampleRows : Pending where
+-- The reference instance supplies only the four open batch operations.
+abbrev exampleRows : Pending where
   chunks k := (exampleOps (domain k) (width k.platform)).chunks ()
   parents k := (exampleOps (domain k) (width k.platform)).parents ()
   subtree k := (exampleOps (domain k) (width k.platform)).subtree ()
   children k := (exampleOps (domain k) (width k.platform)).children ()
-  chunk_root k := (exampleOps (domain k) (width k.platform)).chunk_root ()
 
-theorem witness (p : platform.Platform) : ∃ (r : Runtime) (b : Pending), r.detect = ok p ∧ C1 r ∧
-    ∀ (k : K) (stop : Nat), Rows (@Blake3_servil_coreTreeKernels r b) k
-      (width k.platform) (domain k) stop := by
-  refine ⟨exampleHost p, exampleRows, rfl,(consistent p).1,?_⟩
-  intro k stop
+theorem witness (r : Runtime) (hot : RootCalls) (k : K) (stop : Nat) :
+    Batches (@Blake3_servil_coreTreeKernels r exampleRows hot) k (width k.platform) (domain k) stop := by
   have h := realized (domain k) _ stop (degree k).2
-  exact ⟨h.chunks,h.parents,h.subtree,h.children,h.chunk_root⟩
+  exact ⟨h.chunks,h.parents,h.subtree,h.children⟩
 end Backend

@@ -3,7 +3,7 @@ streaming `ChunkState`, `Output`, and seekable XOF `OutputReader` APIs on x86-64
 
     python3 -I -B tools/verify/api/stream_check.py NEW_DIRECTORY [TARGET]
 
-Proves 24 source statements across `dev` and `release` against C2SP `Blake3.lean`,
+Proves 35 source statements across `dev` and `release` against C2SP `Blake3.lean`,
 including arbitrary-split `ChunkState::update` invariance (`0..=1024` B),
 `OutputReader::fill` arbitrary seek/split XOF equivalence (`0..2^64-1` B),
 cache coherence, and exact `BLAKE3#423` past-end wraparound refusal.
@@ -83,7 +83,7 @@ STREAM_OWN = {'Api/Block', 'Api/FunsExternal', 'Kernel', 'Chunk', 'Xof', 'Extra'
 X86_SHARED = {'ScalarCompress'}
 MODULES = (
     'Api/TypesExternal Api/Types Api/Block Api/FunsExternal Api/Funs Signatures '
-    'Blake3 Theorems Checked Split Walk/Cut Walk/Chunks Walk/Codec Window Bytes ScalarCompress Kernel Chunk Xof Extra Claims'
+    'Blake3 Theorems Checked Split Walk/Cut Walk/Chunks Walk/Codec Window Bytes Chaining ScalarCompress Kernel Chunk Xof Extra Claims'
 ).split()
 
 NATIVE = 'not run here; run prove_x86.py, prove_output.py, prove_output8.py separately'
@@ -332,6 +332,8 @@ def check(work, profile, target):
     assert not run('export', [lean / 'leanexport', 'Claims', '--', *CLAIMS], work, proof)
     replayed = replay(proof, digest(proof), list(CLAIMS), REQUIRED + interface['functions'])
     assert replayed['lean'] == {'version': '4.36.0', 'githash': LEAN}
+    assert inputs(root) == original == inputs(ROOT)
+    assert digest(root / 'Cargo.lock') == original['tools/release/Cargo.lock']
     meta = dict(target=target, profile=profile, compiler=rust, inputs=original,
                 extraction=interface, assumptions=CLAIMS, native_evidence=NATIVE,
                 sources=sources, proof=replayed, elapsed_seconds=round(time.monotonic() - start, 3))

@@ -43,6 +43,27 @@ class ApiRunnerTests(unittest.TestCase):
         for s in ("x86-macos", "stream-x86-macos"):
             self.assertEqual(api_run.SUITES[s][1], "x86_64-apple-darwin")
 
+    def test_bootstrap_installs_all_missing_proof_targets_on_each_host(self):
+        # Neither an Apple Silicon host nor a Linux/aarch64 host gets
+        # x86_64-unknown-linux-gnu from a host-only toolchain install.
+        wanted = {"aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu"}
+        version = "commit-hash: " + api_run.RUST_COMMIT
+        components = "\n".join(api_run.RUST_COMPONENTS)
+        for installed in ({"aarch64-apple-darwin"}, {"aarch64-unknown-linux-gnu"},
+                          {"x86_64-unknown-linux-gnu"}, wanted):
+            responses = [components, "\n".join(sorted(installed)), version]
+            with self.subTest(installed=installed), patch.object(api_run.shutil, "which", return_value="rustup"), \
+                    patch.object(subprocess, "check_output", side_effect=responses), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, version)) as invoke:
+                api_run.ensure_rust_toolchain()
+                calls = [call.args[0] for call in invoke.call_args_list if call.args[0][0] == "rustup"]
+                if installed == wanted:
+                    self.assertEqual(calls, [])
+                else:
+                    self.assertEqual(len(calls), 1)
+                    self.assertEqual(calls[0][:5], ["rustup", "target", "add", "--toolchain", api_run.RUST_TOOLCHAIN])
+                    self.assertCountEqual(calls[0][5:], wanted - installed)
+
     def test_every_control_is_scheduled_once_in_its_own_directory(self):
         expected = []
         for p in API.glob("*controls.py"):
@@ -76,8 +97,15 @@ class ApiRunnerTests(unittest.TestCase):
 
     def test_reported_totals_match_the_manifests(self):
         quality = (REPO / "QUALITY.md").read_text()
-        claims = sum(len(import_module(p.stem).CLAIMS) for p in API.glob("*check.py"))
-        controls = sum(len(import_module(p.stem).CASES) for p in API.glob("*controls.py"))
+        manual = (API / "README.md").read_text()
+        claims = controls = 0
+        for driver in API.glob("*check.py"):
+            count = len(import_module(driver.stem).CLAIMS)
+            faults = len(import_module(driver.stem.removesuffix("check") + "controls").CASES)
+            claims += count
+            controls += faults
+            self.assertRegex(manual, rf"\({count} statements(?: each)?, {faults} fault controls\):\n"
+                                     rf"python3 -I -B tools/verify/api/{re.escape(driver.name)} ")
         self.assertIn(f"{claims} statements", quality)
         self.assertIn(f"{controls} planted Rust faults", quality)
 

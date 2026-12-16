@@ -36,7 +36,6 @@ API = ROOT / "tools" / "verify" / "api"
 RUST_TOOLCHAIN = "nightly-2026-11-25"
 RUST_COMMIT = "739adecd444342128b4ef32cbbd8352856cb1651"
 RUST_COMPONENTS = ("rustc-dev", "rust-src", "llvm-tools")
-RUST_TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 
 LEAN_VERSION = "4.36.0"
 LEAN_COMMIT = "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9"
@@ -89,6 +88,9 @@ SUITES: dict[str, tuple[str, ...]] = {
     "batch": ("batch_check.py",),
     "stdio": ("stdio_check.py",),
 }
+# A suite with no explicit target uses AArch64 Darwin. Don't assume a
+# Linux x86-64 host: two default suites cross-compile to that target too.
+RUST_TARGETS = sorted({"aarch64-apple-darwin"} | {spec[1] for spec in SUITES.values() if len(spec) > 1})
 
 ENV_STRIP_EXACT = frozenset({
     "RUSTFLAGS",
