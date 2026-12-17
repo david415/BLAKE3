@@ -63,11 +63,11 @@ theorem arguments (x : S U8) (cv : CV) (f : U8) (h : x.val.length ≤ 64) :
       (word x.len.val) cv 0#u64 f 1#u8 10#u8 (Std.Array.repeat 32#usize 0#u8) := by
   have hx : x.len ≤ BLOCK_LEN := by simp [UScalar.le_equiv,BLOCK_LEN,h]
   have n := narrow x.len (by simpa using h)
-  simp only [hash_one_block_root,hx,massert,↓reduceIte,bind_ok,Std.lift,ptr,n,core.result.Result.expect,
+  simp only [hash_one_block_root,one_block_root,hx,massert,↓reduceIte,bind_ok,Std.lift,ptr,n,core.result.Result.expect,
     show CHUNK_START = ok 1#u8 by rw [CHUNK_START]; rfl,
     show CHUNK_END = ok 2#u8 by rw [CHUNK_END]; rfl,
     show ROOT = ok 8#u8 by rw [ROOT]; rfl,show 2#u8 ||| 8#u8 = 10#u8 by decide,
-    neon_hybrid.hash_chunk_unrolled,neon_hybrid.hash_chunk_with,Std.bind_pure]
+    neon_hybrid.hash_chunk_with,Std.bind_pure]
   by_cases eq : x.len = 64#usize
   · rw [full x h eq,bind_ok]
   · obtain ⟨s,back,view,cp,pad⟩ := buffer x h

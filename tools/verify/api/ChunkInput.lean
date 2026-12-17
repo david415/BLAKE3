@@ -73,6 +73,33 @@ private theorem layout (x : S U8) (short : x.val.length ≤ 1024) :
 
 variable [hot : RootCalls]
 
+/-- The one reader behind both wrappers: the count, input, padding and
+    length, for either kernel and any counter and final flags. -/
+private theorem slice (u : Bool) (x : S U8) (cv : CV) (t : U64) (f finish : U8) (out : Key)
+    (short : x.val.length ≤ 1024) :
+    neon_hybrid.hash_chunk_slice u x cv t f finish out = hot.chunk u ⟨x⟩ (word (length x)) (last x) (used x)
+      cv t f 1#u8 finish out := by
+  have hx : x.len ≤ CHUNK_LEN := by simp [UScalar.le_equiv,CHUNK_LEN,short]
+  obtain ⟨q,i,k,divide,choose,sub,mul,view⟩ := layout x short
+  have okLast := (cover x).2.1
+  have n := narrow (suffix x).len (by simpa using okLast)
+  -- Dev checks the subtraction and the multiplication; release lifts the wrapping ones.
+  have sub : (word (length x) : Usize) - 1#usize = ok i ∧
+      Std.lift (Usize.wrapping_sub (word (length x)) 1#usize) = ok i := ⟨sub.1,by rw [sub.2]; rfl⟩
+  have mul : i * BLOCK_LEN = ok k ∧ Std.lift (Usize.wrapping_mul i BLOCK_LEN) = ok k :=
+    ⟨mul.1,by rw [mul.2]; rfl⟩
+  simp only [neon_hybrid.hash_chunk_slice,neon_hybrid.hash_chunk_tail,hx,massert,↓reduceIte,
+    bind_ok,divide,choose,sub,mul,view,core.slice.Slice.as_ptr,n,core.result.Result.expect,
+    show CHUNK_START = ok 1#u8 by rw [CHUNK_START]; rfl,neon_hybrid.hash_chunk_with,used]
+  by_cases eq : (suffix x).len = 64#usize
+  · simp only [Hot.full _ okLast eq,bind_ok,last]
+  · obtain ⟨s,back,borrow,cp,pad⟩ := buffer (suffix x) okLast
+    have saved : back (suffix x) = last x := by
+      apply Std.Array.ext; rw [last,Hot.padded,Std.Array.from_val,pad]
+    unfold emptyBlock at borrow
+    simp only [core.array.TryFromSharedArraySlice.try_from,eq,↓reduceDIte,borrow,bind_ok,
+      uncurry_apply_pair,cp,saved]
+
 /-- Both wrappers must agree on the count, input, padding and length.
     The ordinary root chooses counter zero, CHUNK_END | ROOT and a new
     output; the unrolled path forwards its caller's parameters. -/
@@ -82,31 +109,25 @@ theorem arguments (x : S U8) (cv : CV) (t : U64) (f finish : U8) (out : Key)
       cv 0#u64 f 1#u8 10#u8 (Std.Array.repeat 32#usize 0#u8) ∧
     neon_hybrid.hash_chunk_slice_unrolled x cv t f finish out = hot.chunk true ⟨x⟩ (word (length x))
       (last x) (used x) cv t f 1#u8 finish out := by
-  have hx : x.len ≤ CHUNK_LEN := by simp [UScalar.le_equiv,CHUNK_LEN,short]
-  obtain ⟨q,i,k,divide,choose,sub,mul,view⟩ := layout x short
-  have okLast := (cover x).2.1
-  have n := narrow (suffix x).len (by simpa using okLast)
-  simp only [hash_one_chunk_root,neon_hybrid.hash_chunk_slice_unrolled,hx,massert,↓reduceIte,
-    bind_ok,divide,choose,Std.lift,sub,mul,view,core.slice.Slice.as_ptr,n,core.result.Result.expect,
-    show CHUNK_START = ok 1#u8 by rw [CHUNK_START]; rfl,
-    show CHUNK_END = ok 2#u8 by rw [CHUNK_END]; rfl,
-    show ROOT = ok 8#u8 by rw [ROOT]; rfl,show 2#u8 ||| 8#u8 = 10#u8 by decide,
-    neon_hybrid.hash_chunk,neon_hybrid.hash_chunk_unrolled,neon_hybrid.hash_chunk_with,Std.bind_pure,used]
-  by_cases eq : (suffix x).len = 64#usize
-  · simp only [Hot.full _ okLast eq,bind_ok,last,and_self]
-  · obtain ⟨s,back,borrow,cp,pad⟩ := buffer (suffix x) okLast
-    have saved : back (suffix x) = last x := by
-      apply Std.Array.ext; rw [last,Hot.padded,Std.Array.from_val,pad]
-    unfold emptyBlock at borrow
-    simp only [core.array.TryFromSharedArraySlice.try_from,eq,↓reduceDIte,borrow,bind_ok,
-      uncurry_apply_pair,cp,saved,and_self]
+  constructor
+  · simp only [hash_one_chunk_root,bind_ok,Std.lift,slice _ _ _ _ _ _ _ short,Std.bind_pure,
+      show CHUNK_END = ok 2#u8 by rw [CHUNK_END]; rfl,
+      show ROOT = ok 8#u8 by rw [ROOT]; rfl,show 2#u8 ||| 8#u8 = 10#u8 by decide]
+  · simp only [neon_hybrid.hash_chunk_slice_unrolled,slice _ _ _ _ _ _ _ short]
+
+private theorem oversized (u : Bool) (x : S U8) (cv : CV) (t : U64) (f finish : U8) (out : Key)
+    (oversize : 1024 < x.val.length) :
+    neon_hybrid.hash_chunk_slice u x cv t f finish out = fail .assertionFailure := by
+  have no : ¬ x.len ≤ CHUNK_LEN := by simp [UScalar.le_equiv,CHUNK_LEN,oversize]
+  simp only [neon_hybrid.hash_chunk_slice,massert,no,↓reduceIte,bind_fail]
 
 /-- Both helpers refuse oversized inputs without requiring a kernel. -/
 theorem refused (x : S U8) (cv : CV) (t : U64) (f finish : U8) (out : Key)
     (oversize : 1024 < x.val.length) :
     hash_one_chunk_root x cv f = fail .assertionFailure ∧
     neon_hybrid.hash_chunk_slice_unrolled x cv t f finish out = fail .assertionFailure := by
-  have no : ¬ x.len ≤ CHUNK_LEN := by simp [UScalar.le_equiv,CHUNK_LEN,oversize]
-  simp only [hash_one_chunk_root,neon_hybrid.hash_chunk_slice_unrolled,massert,no,↓reduceIte,bind_fail,and_self]
+  simp only [hash_one_chunk_root,neon_hybrid.hash_chunk_slice_unrolled,oversized _ _ _ _ _ _ _ oversize,
+    bind_fail,bind_ok,Std.lift,and_self,
+    show CHUNK_END = ok 2#u8 by rw [CHUNK_END]; rfl,show ROOT = ok 8#u8 by rw [ROOT]; rfl]
 
 end ChunkInput

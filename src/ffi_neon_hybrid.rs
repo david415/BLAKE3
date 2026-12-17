@@ -52,7 +52,7 @@
 //! 396-399), a cost Zooko accepted for top speed where most work runs.
 //! One quad was 14% slower on the VM.
 //!
-//! The scalar kernel also serves every single-chunk job: `hash_chunk` runs
+//! The scalar kernel also serves every single-chunk job: `hash_chunk_with` runs
 //! a whole input of one chunk or less, root compression included, in one
 //! call; `compress_blocks` is `ChunkState::update`'s inner loop; and
 //! `compress_in_place` is one compression of any block length, which the
@@ -808,42 +808,10 @@ fn call_in_place<const UNROLLED: bool>(cv: &mut CVWords, block: &[u8; BLOCK_LEN]
 ///
 /// Unsafe because `input` must hold `(blocks - 1) * 64` readable bytes and
 /// `blocks` must be in 1..=16.
-pub unsafe fn hash_chunk(
-    input: *const u8,
-    blocks: usize,
-    last: &[u8; BLOCK_LEN],
-    last_len: u8,
-    key: &CVWords,
-    counter: u64,
-    flags: u8,
-    flags_start: u8,
-    flags_end: u8,
-    out: &mut [u8; OUT_LEN],
-) {
-    // Sound: forwarded directly to `hash_chunk_with::<false>` with identical preconditions.
-    unsafe { hash_chunk_with::<false>(input, blocks, last, last_len, key, counter, flags, flags_start, flags_end, out) }
-}
-
-/// Unrolled `c1u` variant of [`hash_chunk`] for hot call-after-call `TreeHasher`
-/// paths. Unsafe with the exact same preconditions as [`hash_chunk`].
-pub unsafe fn hash_chunk_unrolled(
-    input: *const u8,
-    blocks: usize,
-    last: &[u8; BLOCK_LEN],
-    last_len: u8,
-    key: &CVWords,
-    counter: u64,
-    flags: u8,
-    flags_start: u8,
-    flags_end: u8,
-    out: &mut [u8; OUT_LEN],
-) {
-    // Sound: forwarded directly to `hash_chunk_with::<true>` with identical preconditions.
-    unsafe { hash_chunk_with::<true>(input, blocks, last, last_len, key, counter, flags, flags_start, flags_end, out) }
-}
-
+/// `UNROLLED` selects the unrolled `c1u` (hot call-after-call `TreeHasher`
+/// paths) or the rolled `c1`.
 #[inline(always)]
-unsafe fn hash_chunk_with<const UNROLLED: bool>(
+pub unsafe fn hash_chunk_with<const UNROLLED: bool>(
     input: *const u8,
     blocks: usize,
     last: &[u8; BLOCK_LEN],
@@ -868,36 +836,53 @@ unsafe fn hash_chunk_with<const UNROLLED: bool>(
     }
 }
 
-/// Safe single-chunk (`0..=1024 B`) hash on unrolled `c1u` for `TreeHasher`.
-pub fn hash_chunk_slice_unrolled(input: &[u8], key: &CVWords, counter: u64, flags: u8, end_flags: u8, out: &mut [u8; OUT_LEN]) {
+/// Safe single-chunk (`0..=1024 B`) hash, in one kernel call: the whole
+/// blocks are read in place, the final one too when it is full; a short
+/// final block (and the empty block of the empty input) is copied into a
+/// zero-padded stack block on the short arm only, so exact
+/// 64/128/.../1024-byte inputs skip the zero-fill stores. `UNROLLED` selects
+/// `c1u` (hot call-after-call paths) or the rolled `c1`.
+#[inline(always)]
+pub fn hash_chunk_slice<const UNROLLED: bool>(input: &[u8], key: &CVWords, counter: u64, flags: u8, end_flags: u8, out: &mut [u8; OUT_LEN]) {
     assert!(input.len() <= CHUNK_LEN, "one chunk or less");
     let blocks = core::cmp::max(1, input.len().div_ceil(BLOCK_LEN));
     let whole = (blocks - 1) * BLOCK_LEN;
     let tail = &input[whole..];
-    let mut padded;
-    let last: &[u8; BLOCK_LEN] = match tail.try_into() {
-        Ok(full) => full,
+    match tail.try_into() {
+        Ok(last) => hash_chunk_tail::<UNROLLED>(input, blocks, last, tail.len(), key, counter, flags, end_flags, out),
         Err(_) => {
-            padded = [0u8; BLOCK_LEN];
+            let mut padded = [0u8; BLOCK_LEN];
             padded[..tail.len()].copy_from_slice(tail);
-            &padded
+            hash_chunk_tail::<UNROLLED>(input, blocks, &padded, tail.len(), key, counter, flags, end_flags, out)
         }
-    };
-    // Sound: `blocks` is in 1..=16, `last` holds 64 initialized bytes, and `input` holds `(blocks - 1) * 64` bytes before `tail`.
-    unsafe {
-        hash_chunk_unrolled(
-            input.as_ptr(),
-            blocks,
-            last,
-            u8::try_from(tail.len()).expect("tail block <= 64"),
-            key,
-            counter,
-            flags,
-            crate::CHUNK_START,
-            end_flags,
-            out,
-        );
     }
+}
+
+// [`hash_chunk_slice`]'s kernel call, with the final block `last` in hand:
+// `input`'s tail itself, or its zero-padded copy.
+#[inline(always)]
+fn hash_chunk_tail<const UNROLLED: bool>(
+    input: &[u8],
+    blocks: usize,
+    last: &[u8; BLOCK_LEN],
+    tail_len: usize,
+    key: &CVWords,
+    counter: u64,
+    flags: u8,
+    end_flags: u8,
+    out: &mut [u8; OUT_LEN],
+) {
+    let last_len = u8::try_from(tail_len).expect("tail block <= 64");
+    // Sound: `blocks` is in 1..=16, `last` holds 64 initialized bytes, and
+    // `input` holds `(blocks - 1) * 64` bytes before its tail; when
+    // `blocks == 1` the kernel selects `last` before loading and never reads
+    // `input.as_ptr()`.
+    unsafe { hash_chunk_with::<UNROLLED>(input.as_ptr(), blocks, last, last_len, key, counter, flags, crate::CHUNK_START, end_flags, out) }
+}
+
+/// [`hash_chunk_slice`] on unrolled `c1u` for `TreeHasher`.
+pub fn hash_chunk_slice_unrolled(input: &[u8], key: &CVWords, counter: u64, flags: u8, end_flags: u8, out: &mut [u8; OUT_LEN]) {
+    hash_chunk_slice::<true>(input, key, counter, flags, end_flags, out);
 }
 
 /// Safe two-chunk (`1025..=2048 B`) child-CV pair on unrolled `c1u` (+ `k2`
@@ -933,7 +918,18 @@ pub fn hash_two_chunks_unrolled(input: &[u8], key: &CVWords, counter: u64, flags
         let last_whole: &[u8; BLOCK_LEN] = c0[CHUNK_LEN - BLOCK_LEN..].try_into().unwrap();
         // Sound: `rest_blocks` is in 1..=15 and `c0` holds `rest_blocks * 64` bytes ending at `last_whole`.
         unsafe {
-            hash_chunk_unrolled(rest_ptr, rest_blocks, last_whole, u8::try_from(BLOCK_LEN).unwrap(), &cv0, counter, flags, 0, crate::CHUNK_END, &mut out[0]);
+            hash_chunk_with::<true>(
+                rest_ptr,
+                rest_blocks,
+                last_whole,
+                u8::try_from(BLOCK_LEN).unwrap(),
+                &cv0,
+                counter,
+                flags,
+                0,
+                crate::CHUNK_END,
+                &mut out[0],
+            );
         }
         let cv1 = crate::platform::words_from_le_bytes_32(halfway[OUT_LEN..].try_into().unwrap());
         let last_slice = &rest[paired * BLOCK_LEN..];
@@ -948,7 +944,7 @@ pub fn hash_two_chunks_unrolled(input: &[u8], key: &CVWords, counter: u64, flags
         };
         // Sound: `blocks == 1` and `last_block` holds 64 initialized bytes.
         unsafe {
-            hash_chunk_unrolled(
+            hash_chunk_with::<true>(
                 last_block.as_ptr(),
                 1,
                 last_block,

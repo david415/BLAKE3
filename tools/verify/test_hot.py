@@ -1,8 +1,5 @@
 """Regression tests for the AArch64 block, chunk and hash paths."""
-from copy import deepcopy
 from hashlib import sha256
-from itertools import product
-import json
 from pathlib import Path
 import sys
 import tempfile
@@ -14,93 +11,9 @@ sys.path.insert(0, str(API))
 import block
 import check
 import controls
-import hot
-
-
-def statement(i, op):
-    return {'id': i, 'kind': op, 'comments_before': []}
-
-
-def example():
-    # Same operand and different cleanup; same opcode and different
-    # operands. All of them must be distinguished by the interner.
-    head = [statement(0, {'StorageLive': 9})]
-    body = [statement(3, {'Call': {'x': 1, 'unwind': ['panic']}}),
-            statement(4, {'Assign': [7, 9]})]
-    other = [statement(3, {'Call': {'x': 1, 'unwind': ['dead']}}),
-             statement(4, {'Assign': [7, 8]})]
-    data = dict(scrutinee={'Discriminant': {'place': 8}}, fallback=None,
-                branches=[[{'Untagged': {'kind': {'Discriminant': ['result', i]}}}, i] for i in (0, 1)])
-    arms = [{'statements': body}, {'statements': other}]
-    switch = statement(2, {'Switch': {'data': data, 'branches': arms}})
-
-    def reader(name, operand):
-        tail = [statement(5, {'Call': {'x': operand, 'unwind': ['dead']}}), statement(6, 'Return')]
-        return {'item_meta': {'name': deepcopy(name), 'is_local': True, 'has_errors': False},
-                'body': {'Structured': {'body': {'statements': deepcopy(head + [switch]) + tail}}}}
-
-    decls = [reader(name, i) for i, name in enumerate(hot.READERS.values(), 2)]
-    return {'translated': {'fun_decls': [*decls, None], 'runtime_checks': {'overflow_checks': True}}}
 
 
 class HotPaths(unittest.TestCase):
-    def setUp(self):
-        sandbox = tempfile.TemporaryDirectory()
-        self.addCleanup(sandbox.cleanup)
-        self.before, self.after, self.proof = [Path(sandbox.name) / name for name in
-                                             ('charon.llbc', 'api.llbc', 'FlowCheck.lean')]
-        self.source = example()
-        self.before.write_text(json.dumps(self.source))
-
-    def test_complete_statements_and_both_ordered_paths(self):
-        hot.distribute(self.before, self.after)
-        self.assertEqual(json.loads(self.before.read_bytes()), self.source)
-        paths = hot.validate(self.before, self.after, self.proof)
-        self.assertEqual(paths['plans'], {name: dict(prefix=1, arms=[2, 2], shared=2, paths=[4, 4])
-                                          for name in ('Block', 'Chunk', 'Unrolled')})
-        self.assertEqual(len(set(paths['atoms'])), 10)
-        text = self.proof.read_text()
-        for tag, tail in (('', 5), ('Chunk', 8), ('Unrolled', 9)):
-            self.assertIn(f'original{tag} : Plan := ⟨[0], 7, [1, 2], [3, 4], [{tail}, 6]⟩', text)
-            self.assertIn(f'separated{tag} : Plan := ⟨[0], 7, [1, 2, {tail}, 6], [3, 4, {tail}, 6], []⟩', text)
-            self.assertIn(f'distribute e original{tag} separated{tag} rfl rfl rfl rfl s', text)
-        with self.assertRaises(FileExistsError):
-            hot.distribute(self.before, self.after)
-
-    def test_other_edits_fail_even_if_both_copies_agree(self):
-        hot.distribute(self.before, self.after)
-        valid = json.loads(self.after.read_bytes())
-        faults = ('prefix', 'operand', 'cleanup', 'order', 'both', 'tag', 'outside', 'lost', 'same-tail')
-        for label, fault in product(hot.READERS, faults):
-            with self.subTest(label=label, fault=fault):
-                altered = deepcopy(valid)
-                steps, i, a, b = hot._match(altered, hot.READERS[label])
-                if fault == 'prefix':
-                    steps[0]['id'] = 1
-                elif fault == 'operand':
-                    b[1]['kind']['Assign'][1] = 9
-                elif fault == 'cleanup':
-                    a[0]['kind']['Call']['unwind'] = ['dead']
-                elif fault == 'order':
-                    a[0], a[1] = a[1], a[0]
-                elif fault == 'both':
-                    for arm in (a, b):
-                        arm[2]['kind']['Call']['x'] += 1
-                elif fault == 'tag':
-                    steps[i]['kind']['Switch']['data']['scrutinee']['Discriminant']['place'] = 9
-                elif fault == 'outside':
-                    altered['translated']['runtime_checks']['overflow_checks'] = False
-                elif fault == 'lost':
-                    b.pop()
-                else:
-                    # Even a path-equivalent but incomplete separation is rejected.
-                    steps.append(a.pop())
-                    b.pop()
-                self.after.write_text(json.dumps(altered))
-                with self.assertRaises(AssertionError):
-                    hot.validate(self.before, self.after, self.proof)
-                self.assertFalse(self.proof.exists())
-
     def test_charon_input_bytes_match_the_checkout(self):
         common = ('lib', 'throughput', 'ffi_packed', 'platform', 'tree', 'hasher', 'trace', 'convenience')
         for arm, native in ((True, ('ffi_neon_hybrid', 'self_test')), (False, ('ffi_chunk_root', 'ffi_avx512', 'ffi_sse41'))):
@@ -115,8 +28,8 @@ class HotPaths(unittest.TestCase):
 
     def test_checked_paths_and_claims_are_wired(self):
         self.assertIn('throughput::TreeHasher::hash', check.ROOTS)
-        for name in ('hash_one_block_root', 'hash_one_chunk_root', 'neon_hybrid::hash_chunk',
-                     'neon_hybrid::hash_chunk_unrolled', 'neon_hybrid::hash_chunk_slice_unrolled',
+        for name in ('hash_one_block_root', 'one_block_root', 'hash_one_chunk_root', 'neon_hybrid::hash_chunk_slice',
+                     'neon_hybrid::hash_chunk_tail', 'neon_hybrid::hash_chunk_slice_unrolled',
                      'throughput::_::hash_long', 'tree::_::chunk_root', 'platform::_::platform'):
             self.assertNotIn(name, block.CUTS)
         self.assertEqual(set(block.PENDING), {'tree::_::' + name for name in ('chunks', 'parents', 'children', 'subtree')})
@@ -129,16 +42,17 @@ class HotPaths(unittest.TestCase):
             self.assertEqual(check.CLAIMS[entry], ['Ready', 'ChunkKernel.Calls false'])
         self.assertEqual(block.CUTS['platform::_::drop'], block.DROP)
         claims = (API / 'Claims.lean').read_text().splitlines()
-        for mod in ('FlowCheck', 'Hot', 'Entry', 'Short'):
+        for mod in ('Hot', 'Entry', 'Short'):
             self.assertIn('import ' + mod, claims)
             self.assertIn(mod, check.MODULES)
-        for mod in ('Flow', 'Chaining', 'ChunkInput', 'ChunkKernel', 'Backend', 'HashRoute', 'HashAll'):
+        # The extraction is translated as Charon gives it: no rewriter, and no module that accounts for one.
+        self.assertFalse(any((API / name).exists() for name in ('hot.py', 'Flow.lean')))
+        self.assertFalse({'Flow', 'FlowCheck'} & set(check.MODULES))
+        self.assertFalse([name for name in (*check.CLAIMS, *check.REQUIRED) if name.startswith('HotFlow.')])
+        self.assertNotIn('hot', vars(check))
+        for mod in ('Chaining', 'ChunkInput', 'ChunkKernel', 'Backend', 'HashRoute', 'HashAll'):
             self.assertIn(mod, check.MODULES)
         self.assertEqual([s.removeprefix('#print axioms ') for s in claims if s.startswith('#print')], list(check.CLAIMS))
-        for suffix in ('', 'Chunk', 'Unrolled'):
-            self.assertEqual(check.CLAIMS['HotFlow.checked' + suffix], [])
-            for kind in ('original', 'separated'):
-                self.assertIn('HotFlow.' + kind + suffix, check.REQUIRED)
         for name in ('Hot.arguments', 'Hot.route', 'ChunkInput.arguments', 'ChunkInput.refused', 'HashRoute.medium',
                      'Backend.chunkArgs', 'HashAll.realized'):
             self.assertEqual(check.CLAIMS[name], [])
@@ -152,20 +66,14 @@ class HotPaths(unittest.TestCase):
             self.assertEqual(check.CLAIMS['HashAll.' + name], ['HashAll.Inputs'])
         self.assertEqual(check.CLAIMS['HashAll.derive'], ['HashAll.Inputs', 'context_key'])
 
-    def test_only_two_prefix_parameters_change_and_all_six_calls_remain(self):
-        param = b'(input : ConstRawPtr Std.U8) (blocks : Std.Usize)'
+    def test_the_two_leaves_take_the_prefix_pointer_and_no_declaration_is_rewritten(self):
         use = b'core.slice.Slice.as_ptr input'
-        headers = [b'def neon_hybrid.' + name + b'\n  ' + param for name in (b'hash_chunk', b'hash_chunk_unrolled')]
-        reads = [b'def ' + name + b'\n  ' + use + b'\n  ' + use for name in
-                 (b'hash_one_block_root', b'hash_one_chunk_root', b'neon_hybrid.hash_chunk_slice_unrolled')]
-        raw = b'\n\n'.join([*headers, *reads])
-        transformed = block.bind_prefix(raw)
-        self.assertEqual(transformed, raw.replace(b'ConstRawPtr', b'PrefixPtr'))
-        self.assertEqual(transformed.replace(b'PrefixPtr', b'ConstRawPtr'), raw)
-        for bad in (raw + param, raw + b'PrefixPtr', raw.replace(param, b'', 1) + param,
-                    raw.replace(b'U8)', b'U32)', 1), raw.replace(headers[1], headers[0]),
-                    raw.replace(use, b'', 1), raw + use, raw.replace(use, b'', 1) + b'\n\n' + use,
-                    raw.replace(reads[2], reads[1])):
+        reads = [b'def ' + name + b'\n  ' + use for name in (b'one_block_root', b'neon_hybrid.hash_chunk_tail')]
+        raw = b'\n\n'.join(reads)
+        self.assertEqual(block.bind_prefix(raw), raw)
+        for bad in (raw + b' ConstRawPtr', raw + b' PrefixPtr', raw.replace(use, b'', 1), raw + use,
+                    raw.replace(use, b'', 1) + b'\n\n' + use, raw.replace(reads[1], reads[0]),
+                    raw.replace(b'def one_block_root', b'def hash_one_block_root')):
             with self.subTest(bad=bad), self.assertRaises(AssertionError):
                 block.bind_prefix(bad)
 
@@ -240,7 +148,9 @@ class HotPaths(unittest.TestCase):
                 block.signatures(bad, b'', models)
 
     def test_reviewed_boundaries_reject_a_changed_pair_service_or_cleanup(self):
-        src = self.before.parent / 'src'
+        sandbox = tempfile.TemporaryDirectory()
+        self.addCleanup(sandbox.cleanup)
+        src = Path(sandbox.name) / 'src'
         src.mkdir()
         for name in ('platform.rs', 'ffi_neon_hybrid.rs', 'trace.rs', 'lib.rs', 'self_test.rs'):
             (src / name).write_bytes((API.parents[2] / 'src' / name).read_bytes())
@@ -322,30 +232,6 @@ class HotPaths(unittest.TestCase):
                 run.return_value = error, bad
                 with self.assertRaises(AssertionError):
                     controls.reject(None, *case)
-
-    def test_refuse_a_different_control_flow_shape(self):
-        faults = ('loop', 'fallback', 'swapped', 'not-final', 'ambiguous', 'renamed')
-        for (index, name), fault in product(enumerate(hot.READERS.values()), faults):
-            with self.subTest(index=index, fault=fault):
-                altered = deepcopy(self.source)
-                steps, i, a, _ = hot._match(altered, name)
-                switch = steps[i]['kind']['Switch']
-                if fault == 'loop':
-                    a.append(statement(14, {'Loop': {}}))
-                elif fault == 'fallback':
-                    switch['data']['fallback'] = 0
-                elif fault == 'swapped':
-                    switch['data']['branches'][0][1] = 1
-                elif fault == 'not-final':
-                    steps[-1]['kind'] = {'StorageDead': 3}
-                elif fault == 'ambiguous':
-                    steps.insert(0, deepcopy(steps[i]))
-                else:
-                    altered['translated']['fun_decls'][index]['item_meta']['name'] = 'other'
-                self.before.write_text(json.dumps(altered))
-                with self.assertRaises((AssertionError, ValueError)):
-                    hot.distribute(self.before, self.after)
-                self.assertFalse(self.after.exists())
 
 
 if __name__ == '__main__':

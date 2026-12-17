@@ -3,7 +3,6 @@ import BlockClaims
 import Tweak
 import Dispatch
 import Root.Join
-import FlowCheck
 import Hot
 import Entry
 import Short
@@ -52,9 +51,6 @@ import Initialize
 #print axioms Top.join
 #print axioms Top.rebuild
 #print axioms Top.configured
-#print axioms HotFlow.checked
-#print axioms HotFlow.checkedChunk
-#print axioms HotFlow.checkedUnrolled
 #print axioms Hot.realized
 #print axioms Hot.arguments
 #print axioms Hot.too_long

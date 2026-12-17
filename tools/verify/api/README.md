@@ -167,22 +167,16 @@ separate `tree` suite.
   `python3 tools/verify/prove_hybrid.py c1 c1u` (68 symbolic cases including
   other block counts). These are distinct proofs, not a binary linkage claim.
 
-**Extraction boundary.** The pinned Aeneas cannot join the borrowed input
-and borrowed scratch block after `try_into()` (`InterpReduceCollapse`).
-This affects three helpers: `hash_one_block_root`, `hash_one_chunk_root`
-and `hash_chunk_slice_unrolled`. We do not replace the Rust or assume a
-successful conversion. The driver checks Charon's local source bytes against
-the original snapshot. [hot.py](hot.py) retains `raw/charon.llbc` and puts
-an identical copy of each match's trailing sequence through `return` in
-both arms in `raw/api.llbc`. Only one arm runs. It compares the rest of the
-crate, each selector and both statement paths, including operands, source
-locations and cleanup edges. It interns whole JSON nodes, **not** digests.
-[Flow.lean](Flow.lean) and generated `gen/FlowCheck.lean` prove three
-pairs of plans equivalent for arbitrary state-dependent steps, branch
-choices and early stops. These are order proofs; the JSON reader, atom
-identification, sequential interpretation of structured LLBC and Rust/borrow
-translation are still trusted. No invalid or partial Aeneas output is a
-proof input.
+**Extraction boundary.** None for these helpers. `hash_one_block_root` and
+`neon_hybrid::hash_chunk_slice` (which `hash_one_chunk_root` and
+`hash_chunk_slice_unrolled` both call) hand the final block to the kernel
+call inside each arm of their `try_into()` match: the block itself when it
+is full, a zero-padded copy otherwise. No value borrowed from two places
+leaves the match, so the pinned Aeneas translates Charon's output as it
+is. The driver checks Charon's local source bytes against the original
+snapshot. Earlier versions of this suite rewrote the LLBC of three helpers
+before translation and proved the rewrite order-preserving; that program
+and its Lean modules are gone, and with them the trust in its JSON reader.
 
 ## Whole messages on AArch64
 
@@ -673,7 +667,7 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (125 statements, 64 fault controls):
+# AArch64 (122 statements, 64 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
 # x86-64 Linux & Intel macOS, controls on the Linux extraction (91 statements each, 28 fault controls):

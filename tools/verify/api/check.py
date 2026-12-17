@@ -22,7 +22,6 @@ API = Path('tools/verify/api')
 sys.path[:0] = [str(ROOT/API), str(ROOT/API.parent)]
 import block
 import c1
-import hot
 from certificate import replay
 SPEC = Path('c2sp/BLAKE3')
 REFERENCE = 'ef233d0586e1ba85ea3634be9fefb6721937504579ec50d73b47f300d092fd65'
@@ -40,7 +39,7 @@ MODULES = ('Api/TypesExternal Api/Types Api/Block Api/Scratch Api/FunsExternal A
            'Checked Dispatch Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
            'Walk/Hash Walk/Model Window Bytes Chaining Key Initial Publication Kernel Encode Packed Public BlockClaims '
            'Root/Place Root/Last Root/Parent Root/Join Hot ChunkInput ChunkProgram ChunkSteps ChunkKernel '
-           'Backend HashRoute HashAll Tweak Route Entry Short Initialize Flow FlowCheck Claims').split()
+           'Backend HashRoute HashAll Tweak Route Entry Short Initialize Claims').split()
 # External correctness hypotheses, not ordinary domain conditions on inputs.
 CLAIMS = {'Split.left_len': [], 'Split.walk': [], 'Split.refused': []}
 NATIVE = ('not run here: prove_hybrid.py c1 c1u for scalar kernels, prove_packed_aarch64.py for selected '
@@ -57,10 +56,8 @@ CLAIMS.update({'Dispatch.realized': [], 'Dispatch.coverage': ['Dispatch.Laws']})
 CLAIMS.update({'Top.place': [], 'Top.invalid': [], 'Top.last': [], 'Top.check': [], 'Top.unset': [],
                'Top.compatible': [], 'Top.parent': ['C1u'], 'Top.join': ['Ready','C1u'],
                'Top.rebuild': ['Ready','C1u'], 'Top.configured': ['Ready','C1u','DomainOf']})
-PATH_CHECKS = tuple('HotFlow.checked'+label for label in hot.READERS)
 FEWER_AXIOMS = {'ChunkProgram.checked': 'propext', 'Dispatch.realized': 'propext, Quot.sound',
                 'ChunkInput.range': 'propext, Quot.sound', 'Launch.owner_value': 'propext, Quot.sound'}
-CLAIMS.update({name: [] for name in PATH_CHECKS})
 CLAIMS.update({'Hot.realized': [], 'Hot.arguments': [], 'Hot.too_long': [], 'Hot.route': [],
                'Hot.single': ['C1out'], 'Hot.hash': ['Ready','C1out'], 'Hot.same': ['Ready','C1out','C1'],
                'Hot.receiver': ['DomainOf'], 'Hot.configured': ['Ready','C1out','DomainOf']})
@@ -89,14 +86,13 @@ CLAIMS.update(block.entry_claims(arm=True))
 REQUIRED = ['Blake3.'+n for n in ('BLAKE3_COMPRESS', 'blake3', 'keyed_hash', 'hash', 'derive_key', 'leftCount', 'tree.go')]
 REQUIRED += block.ENTRY_DEFS + ['Launch.invoke', 'Launch.expected', 'Launch.cold', 'Launch.warm',
                                 'actual_api.initialize', 'actual_api.platform.Platform.detect']
-REQUIRED += ['HotFlow.'+n+label for label in hot.READERS for n in ('original','separated')]
-REQUIRED += ['HotFlow.execute', 'HotFlow.run', 'Hot.C1out', 'Hot.padded', 'Hot.token', 'Hot.call',
+REQUIRED += ['Hot.C1out', 'Hot.padded', 'Hot.token', 'Hot.call',
              'actual_api.PrefixPtr.source', 'Blake3.chunkNode', 'Stream.Chunk.chainBlocks',
              'ChunkInput.length', 'ChunkInput.whole', 'ChunkInput.suffix', 'ChunkInput.last', 'ChunkInput.used',
              'ChunkProgram.programs', 'ChunkProgram.step', 'ChunkProgram.run', 'ChunkKernel.target',
              'ChunkKernel.compress', 'ChunkKernel.Calls', 'ChunkKernel.finish', 'HashAll.Pairs', 'HashAll.Available']
 LOWERINGS = Counter({'U64.sub': 2, 'U32.sub': 3, 'U64.shl': 7, 'U64.mul': 2, 'U64.shr': 2, 'U16.add': 1,
-                     'Usize.mul': 8, 'Usize.add': 5, 'Usize.sub': 5, 'U64.add': 4, 'U32.add': 1})
+                     'Usize.mul': 7, 'Usize.add': 5, 'Usize.sub': 4, 'U64.add': 4, 'U32.add': 1})
 
 
 def digest(path):
@@ -163,7 +159,6 @@ def bind(raw, gen, diagnostics, profile, original):
     assert target['key'] == TARGET and target['value']['is_little_endian'] and target['value']['target_pointer_size'] == 8
     dev = profile == 'dev'
     assert crate['runtime_checks'] == dict(ub_checks=dev, overflow_checks=dev, contract_checks=False)
-    flow = hot.validate(raw/'charon.llbc', raw/'api.llbc', gen/'FlowCheck.lean')
     warnings = block.bind(raw, gen, tr, crate, diagnostics, MODELS)
     # No implicit destruction. All other symbols must reach the export.
     drops = [d for d in tr['functions'] if d['lean_name'] in block.DROPS]
@@ -171,7 +166,7 @@ def bind(raw, gen, diagnostics, profile, original):
     assert all(d['is_local'] and d['is_opaque'] and d['lean_file'] == 'FunsExternal_Template.lean' for d in drops)
     functions = [('actual_api.' if d['is_opaque'] else '') + d['lean_name'].replace('«initialize»','initialize')
                  for d in tr['functions'] if d['lean_name'] not in block.DROPS]
-    return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS, flow=flow, unused=sorted(block.DROPS),
+    return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS, unused=sorted(block.DROPS),
                 captured=block.source_files(crate, original, arm=True),
                 cuts=sorted(block.CUTS.values()), functions=functions, warnings=warnings,
                 raw={p.name:digest(p) for p in raw.iterdir() if p.is_file()})
@@ -268,7 +263,7 @@ def check(work, profile):
     assert AENEAS in run('version', ['aeneas','-version'])
     llbc = raw/'api.llbc'
     cmd = ['charon', 'cargo', '--sysroot', 'default', '--preset=aeneas', '--no-dedup-serialized-ast',
-           '--dest-file', raw/'charon.llbc']
+           '--dest-file', llbc]
     for flag, items in (('--start-from', ROOTS), ('--opaque', block.CUTS)):
         for item in items:
             cmd += [flag, 'crate::'+item]
@@ -276,7 +271,6 @@ def check(work, profile):
     sysroot = Path(run('sysroot', ['rustc','--print','sysroot']).strip())
     trace = run('charon', cmd+['--', '--lib', *opts, '--locked', '--target', TARGET, '-v'])
     rust = compiler(trace, sysroot, work)
-    hot.distribute(raw/'charon.llbc', llbc)
     diagnostics = run('aeneas', ['aeneas', '-backend', 'lean', '-dest', raw, '-namespace', 'actual_api',
         '-split-files', '-no-progress-bar', '-emit-json', '-max-heartbeats', '8000000', '-max-recdepth',
         '16000', '-print-error-emitters', '-filter-trait-methods', llbc])
@@ -285,7 +279,7 @@ def check(work, profile):
     sources = {}
     for name in MODULES:
         cwd = (root/SPEC if name in ('Blake3','Theorems') else gen
-               if name in ('Api/Types','Api/Funs','Signatures','FlowCheck','ChunkSteps') else root/API)
+               if name in ('Api/Types','Api/Funs','Signatures','ChunkSteps') else root/API)
         output = obj/(name+'.olean')
         output.parent.mkdir(exist_ok=True)
         sources[name] = digest(cwd/(name+'.lean'))
@@ -295,9 +289,6 @@ def check(work, profile):
             print(msg, end='')
             expected = []
             for n in CLAIMS:
-                if n in PATH_CHECKS:
-                    expected.append(f"'{n}' does not depend on any axioms")
-                    continue
                 axioms = FEWER_AXIOMS.get(n, 'propext, Classical.choice, Quot.sound')
                 expected.append(f"'{n}' depends on axioms: [{axioms}]")
             assert msg.splitlines() == expected
@@ -330,15 +321,7 @@ def both(output):
     assert a['inputs'] == b['inputs']
     assert a['extraction']['captured'] == b['extraction']['captured']
     assert a['extraction']['functions'] == b['extraction']['functions'] and a['fixtures'] == b['fixtures']
-    # The original and separated plans account for release's smaller
-    # arithmetic prefixes and continuations; validate each independently.
-    assert all(b['sources'][n] == h for n,h in a['sources'].items() if n not in ('Api/Funs','FlowCheck'))
-    for info, prefix, tail in ((a,57,72),(b,53,70)):
-        plans = info['extraction']['flow']['plans']
-        assert (plans['Block']['prefix'], plans['Block']['shared']) == (18,66)
-        assert (plans['Chunk']['prefix'], plans['Chunk']['shared']) == (prefix,tail)
-        assert (plans['Unrolled']['prefix'], plans['Unrolled']['shared']) == (prefix,tail-4)
-        assert all(p['arms'] == [4,29] for p in plans.values())
+    assert all(b['sources'][n] == h for n,h in a['sources'].items() if n != 'Api/Funs')
     profile_delta(*[(output/p/'raw/Funs.lean').read_text() for p in ('dev','release')])
     assert a['proof']['definitions'] == b['proof']['definitions']
     exports = {d['profile']:{k:d['proof'][k] for k in ('sha256','size')} for d in (a,b)}
@@ -346,7 +329,7 @@ def both(output):
                   exports=exports, axioms=a['proof']['axioms'], native_evidence=NATIVE)
     (output/'passed.json').write_text(json.dumps(policy, indent=2)+'\n')
     labels = sorted({s for assumptions in CLAIMS.values() for s in assumptions})
-    print(f'Both profiles: {len(CLAIMS)} statements including three LLBC path checks. No binary claim.')
+    print(f'Both profiles: {len(CLAIMS)} statements. No binary claim.')
     print('External hypotheses:', labels, '| Native evidence:', NATIVE)
 
 

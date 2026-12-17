@@ -968,45 +968,50 @@ pub(crate) fn compress_subtree_to_parent_node(input: &[u8], ahead: usize, key: &
 #[inline]
 pub(crate) fn hash_one_block_root(input: &[u8], key: &CVWords, flags: u8) -> Hash {
     assert!(input.len() <= BLOCK_LEN, "one block or less");
-    let mut padded;
-    let last: &[u8; BLOCK_LEN] = match input.try_into() {
-        Ok(full) => full,
+    match input.try_into() {
+        Ok(last) => one_block_root(last, input.len(), key, flags),
         Err(_) => {
-            padded = [0u8; BLOCK_LEN];
+            let mut padded = [0u8; BLOCK_LEN];
             padded[..input.len()].copy_from_slice(input);
-            &padded
+            one_block_root(&padded, input.len(), key, flags)
         }
-    };
+    }
+}
+
+// The root hash of the one block `last`, zero-padded past `len`.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn one_block_root(last: &[u8; BLOCK_LEN], len: usize, key: &CVWords, flags: u8) -> Hash {
+    let last_len = u8::try_from(len).expect("block <= 64");
     let mut out = [0u8; OUT_LEN];
     // Sound: `blocks == 1`, so `c1u` selects `last` before loading and reads
     // only the 64-byte `last` block and `key`, writing 32 bytes to `out`.
     unsafe {
-        neon_hybrid::hash_chunk_unrolled(
-            last.as_ptr(),
-            1,
-            last,
-            u8::try_from(input.len()).expect("block <= 64"),
-            key,
-            0,
-            flags,
-            CHUNK_START,
-            CHUNK_END | ROOT,
-            &mut out,
-        );
+        neon_hybrid::hash_chunk_with::<true>(last.as_ptr(), 1, last, last_len, key, 0, flags, CHUNK_START, CHUNK_END | ROOT, &mut out);
     }
     Hash(out)
 }
 
-// The root hash of an input of one chunk or less, in one kernel call. The
-// whole blocks are read in place, the final one too when it is full; a
-// short final block (and the empty block for the empty input) is copied
-// into a zero-padded stack buffer only on the short-tail arm (so exact
-// 64/128/.../1024-byte dynamic slices avoid unnecessary zero-fill stores).
-// Kept out of line so general cold callers (`convenience::hash` and
+// The root hash of an input of one chunk or less, in one kernel call
+// (`neon_hybrid::hash_chunk_slice`, on the rolled `c1`). Kept out of line so
+// general cold callers (`convenience::hash` and
 // `throughput::hash_multithreaded`) keep their small frames and I-cache
 // footprint. The scalar kernel runs on every AArch64 core, so this path
 // needs no platform check (#589).
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(target_arch = "aarch64")]
+#[inline(never)]
+fn hash_one_chunk_root(input: &[u8], key: &CVWords, flags: u8) -> Hash {
+    let mut out = [0u8; OUT_LEN];
+    neon_hybrid::hash_chunk_slice::<false>(input, key, 0, flags, CHUNK_END | ROOT, &mut out);
+    Hash(out)
+}
+
+// The root hash of an input of one chunk or less. The whole blocks are read
+// in place, the final one too when it is full; a short final block (and the
+// empty block for the empty input) is copied into a zero-padded stack
+// buffer only on the short-tail arm (so exact 64/128/.../1024-byte dynamic
+// slices avoid unnecessary zero-fill stores). Kept out of line as on AArch64.
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 #[inline(never)]
 fn hash_one_chunk_root(input: &[u8], key: &CVWords, flags: u8) -> Hash {
     assert!(input.len() <= CHUNK_LEN, "one chunk or less");
@@ -1022,40 +1027,14 @@ fn hash_one_chunk_root(input: &[u8], key: &CVWords, flags: u8) -> Hash {
             &padded
         }
     };
-    #[cfg(not(target_arch = "aarch64"))]
-    {
-        let platform = crate::platform::Platform::detect_unchecked();
-        let mut cv = *key;
-        if blocks > 1 {
-            platform.compress_blocks(&mut cv, &input[..whole], blocks - 1, 0, flags, CHUNK_START);
-        }
-        let last_flags = flags | if blocks == 1 { CHUNK_START } else { 0 } | CHUNK_END | ROOT;
-        platform.compress_in_place(&mut cv, last, u8::try_from(tail.len()).expect("tail block <= 64"), 0, last_flags);
-        return Hash(crate::hasher::le_bytes(&cv));
+    let platform = crate::platform::Platform::detect_unchecked();
+    let mut cv = *key;
+    if blocks > 1 {
+        platform.compress_blocks(&mut cv, &input[..whole], blocks - 1, 0, flags, CHUNK_START);
     }
-    #[cfg(target_arch = "aarch64")]
-    {
-        let mut out = [0u8; OUT_LEN];
-        // Sound: `blocks` is in 1..=16 and `last` is 64 readable bytes; when
-        // `blocks == 1`, `c1` selects `last` before loading and never reads
-        // `input.as_ptr()`; when `blocks >= 2`, `input` holds `(blocks - 1) * BLOCK_LEN`
-        // readable bytes before `tail`.
-        unsafe {
-            neon_hybrid::hash_chunk(
-                input.as_ptr(),
-                blocks,
-                last,
-                u8::try_from(tail.len()).expect("tail block <= 64"),
-                key,
-                0,
-                flags,
-                CHUNK_START,
-                CHUNK_END | ROOT,
-                &mut out,
-            );
-        }
-        Hash(out)
-    }
+    let last_flags = flags | if blocks == 1 { CHUNK_START } else { 0 } | CHUNK_END | ROOT;
+    platform.compress_in_place(&mut cv, last, u8::try_from(tail.len()).expect("tail block <= 64"), 0, last_flags);
+    Hash(crate::hasher::le_bytes(&cv))
 }
 
 /// Run the startup self-test and detect the CPU: every program calls this

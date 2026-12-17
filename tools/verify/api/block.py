@@ -1,4 +1,4 @@
-"""Block and tree translation bindings. See hot.py for AArch64 branch separation."""
+"""Block and tree translation bindings."""
 from hashlib import sha256
 import re
 
@@ -134,7 +134,7 @@ def reviewed(root, inputs, *, arm=True):
     boundary(startup, 'impl Drop for Failed {', '4072bd7d8ef838cd4f0eaffe0a0e8ebb43826896d45c69e71915a701580f7956')
     src = (root/'src/ffi_neon_hybrid.rs').read_text()
     boundary(src, 'unsafe fn hash_chunk_with<', '9d6fc7a05e158e9c6be6ff211130cafac6b7bf0939f0b1d437d4564ec6ef21b9')
-    boundary(src, 'pub fn hash_two_chunks_unrolled(', 'f4627cd67d413f9d4168dcf836648d82e346819b176434efbdf9f7c407d0c625')
+    boundary(src, 'pub fn hash_two_chunks_unrolled(', '96b20bb2ccfb0e26c4e58b20be5028de53ccb024a04d413f8b18a8ca1c6291c7')
     boundary(src, 'fn call_in_place<', '9c277a5d2d453ad070503aaa5ed9c276a0fd56654f2506b0aa85501f452cbfc2')
     # Include the extern block's ABI, attributes and signatures of c1 and c1u.
     start, stop = 'mod asm {', '        pub fn blake3_servil_hybrid_k1('
@@ -176,22 +176,17 @@ def bind_dispatch(funs):
 
 
 def bind_prefix(funs):
-    """Keep the slice backing both prefix pointers. Only the two
-    forwarding declarations take the raw-pointer type; no call edits.
+    """Keep the slice backing both prefix pointers. The two chunk readers
+    take the pointer from their slice and pass it to the opaque kernel
+    call themselves; no declaration here names the raw-pointer type.
     """
-    source, model = b'ConstRawPtr', b'PrefixPtr'
-    assert funs.count(source) == 2 and model not in funs
+    assert b'ConstRawPtr' not in funs and b'PrefixPtr' not in funs
     call = b'core.slice.Slice.as_ptr '
-    assert funs.count(call) == 6
-    for reader in (b'hash_one_block_root', b'hash_one_chunk_root', b'neon_hybrid.hash_chunk_slice_unrolled'):
+    assert funs.count(call) == 2
+    for reader in (b'one_block_root', b'neon_hybrid.hash_chunk_tail'):
         header = b'def ' + reader + b'\n'
-        assert funs.count(header) == 1 and funs.partition(header)[2].partition(b'\n\n')[0].count(call) == 2
-    for fn in (b'hash_chunk', b'hash_chunk_unrolled'):
-        header = b'def neon_hybrid.' + fn + b'\n  (input : ConstRawPtr Std.U8) (blocks : Std.Usize)'
-        assert funs.count(header) == 1
-    bound = funs.replace(source, model)
-    assert bound.replace(model, source) == funs
-    return bound
+        assert funs.count(header) == 1 and funs.partition(header)[2].partition(b'\n\n')[0].count(call) == 1
+    return funs
 
 
 def source_files(crate, original, arm):
