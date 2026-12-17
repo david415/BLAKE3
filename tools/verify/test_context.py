@@ -42,7 +42,9 @@ class ContextTests(unittest.TestCase):
                                          'chunk_root::call': 'chunk_root.call'})
         self.assertTrue({'core.slice.Slice.split_last', 'core.option.Option.filter',
                          block.SLOT + '.Insts.CoreCloneClone.clone'} <= x86_check.MODELS)
-        self.assertEqual(set(x86_check.PENDING), {'tree::_::chunks', 'tree::_::parents'})
+        self.assertEqual(set(x86_check.PENDING), {'tree::_::chunks', 'hash_many_rounded'})
+        self.assertEqual(x86_check.LOCAL_MODELS, {'stack_vec::_::as_slice': 'stack_vec.StackVec.as_slice'})
+        self.assertEqual(x86_check.OPAQUE, x86_check.CUTS | x86_check.LOCAL_MODELS)
         self.assertIn('prefetch_cold', block.CUTS)
 
     def test_entry_proofs_are_exported_in_both_suites(self):
@@ -435,7 +437,7 @@ class ContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             d = Path(folder) / 'src'
             d.mkdir()
-            for name in ('lib.rs', 'platform.rs', 'ffi_chunk_root.rs', 'trace.rs', 'ffi_sse41.rs', 'ffi_avx512.rs'):
+            for name in ('lib.rs', 'platform.rs', 'ffi_chunk_root.rs', 'trace.rs', 'ffi_sse41.rs', 'ffi_avx512.rs', 'stack_vec.rs'):
                 (d / name).write_bytes((API.parents[2] / 'src' / name).read_bytes())
             file = 'ffi_chunk_root.rs'
             for arm in (True, False):
@@ -444,7 +446,8 @@ class ContextTests(unittest.TestCase):
                     (file, 'fn pad_block'), (file, 'fn load_under_16('), (file, 'fn call('),
                     (file, 'unsafe extern "sysv64"'), ('trace.rs', 'pub(crate) fn ran_kernel('),
                     *((f'ffi_{isa}.rs', start) for isa in ('sse41', 'avx512') for start in (
-                        'pub unsafe fn compress_in_place(', f'pub fn blake3_servil_compress_in_place_{isa}(cv: *mut u32'))]
+                        'pub unsafe fn compress_in_place(', f'pub fn blake3_servil_compress_in_place_{isa}(cv: *mut u32')),
+                    ('stack_vec.rs', 'buf: [MaybeUninit<T>; N],'), ('stack_vec.rs', 'unsafe { slice::from_raw_parts(')]
                 for name, start in [*entries, ('platform.rs', 'impl Drop for Sme2Turn {')]:
                     path = d / name
                     original = path.read_text()

@@ -67,7 +67,10 @@ PREMISES = {
     'HashAll.Flag': (STD, '`AtomicBool::load` returns some value and `AtomicBool::store` returns'),
     'Walk.Batches': (ASSUMED, 'a premise of the theorem; read it there'),
     'Walk.Laws': (ASSUMED, 'a premise of the theorem; read it there'),
-    'Backend.OpenRows': (ASSUMED, 'the two x86-64 batch operations and the single-chunk services return their rows'),
+    'Backend.OpenRows': (ASSUMED, 'the x86-64 chunk batch operation, the batch worker on whole parent blocks and the '
+                                  'single-chunk services return their rows'),
+    'Rows.Blocks': (ASSUMED, 'the x86-64 batch worker on whole 64-byte inputs, one counter and no start or end '
+                             'flags, writes one compression each'),
     'Wide': (ASSUMED, 'a premise of the theorem; read it there'),
     'Serial.Prefetch': (ASSUMED, 'the prefetch call returns'),
     'Tweak.Groups': (ASSUMED, 'the grouped tweak kernel returns a bounded prefix of its row'),
@@ -113,7 +116,7 @@ ONLY = {**dict.fromkeys(('ChunkKernel.Calls false', 'ChunkKernel.Calls true', 'C
                          'Dispatch.Laws'), 'aarch64'),
         **dict.fromkeys(('X86Chunk.Kernel', 'X86Chunk.Laws', 'X86Chunk.Padding', 'detected platform', 'C1_x86',
                          'C1_x86 kernels', 'wide_avx512 returns',
-                         'Backend.OpenRows', 'Wide'), 'x86')}
+                         'Backend.OpenRows', 'Rows.Blocks', 'Wide'), 'x86')}
 
 
 class Export:

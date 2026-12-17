@@ -36,10 +36,10 @@ structure Wide (d : Domain) (a : Forest) (i n bytes w : Nat) (vs : List Words) :
     owes the *unrooted* reference split, never the final hash. -/
 structure Batches {K : Type} (ops : tree.Kernels K) (k : K) (w : Usize) (d : Domain) (stop : Nat) : Prop where
   chunks : ∀ (x : Input) (t : U64) (out : Row), 0 < x.val.length → count x ≤ w.val →
-    t.val + count x ≤ 2^64 → count x ≤ out.val.length →
+    t.val + count x ≤ 2^64 → count x ≤ out.val.length → Flat out →
     ∃ n buf, ops.chunks k x t out = ok (n,buf) ∧ n.val = count x ∧ Filled out buf (singles d x t.val)
   parents : ∀ (xs : List Words) (src out : Row), src.val = xs.map pack →
-    2 ≤ xs.length → xs.length ≤ 2*w.val → (xs.length+1)/2 ≤ out.val.length →
+    2 ≤ xs.length → xs.length ≤ 2*w.val → (xs.length+1)/2 ≤ out.val.length → Flat out →
     ∃ n buf, ops.parents k src out = ok (n,buf) ∧ n.val = (xs.length+1)/2 ∧ Filled out buf (layer d xs)
   subtree : ∀ (x : Input) (ahead : Usize) (t : U64) (out : Row) (a : Forest) (i : Nat),
     View d a i x t → Room x ahead t i stop → w.val < count x → w.val ≤ out.val.length →

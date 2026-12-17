@@ -128,6 +128,11 @@ def review_calls(root, arm):
             boundary(shim, 'pub unsafe fn compress_in_place(', digest)
             assert shim.count(f'        pub fn blake3_servil_compress_in_place_{isa}(cv: *mut u32, block: *const u8, '
                               'block_len: u8, counter: u64, flags: u8);\n') == 1, f'review native boundary: {isa} compress'
+        # `StackVec::as_slice` has a definition in x86/Api/FunsExternal.lean (the written prefix), not a
+        # service: pin the storage it describes and its two unsafe views.
+        stack = (src/'stack_vec.rs').read_text()
+        boundary(stack, 'pub(crate) struct StackVec<', 'e5454d000b333a8a7934875f6cd2486ab9e1328cf1ab91a6be818ab3d26cc34a')
+        boundary(stack, 'pub(crate) fn as_slice(&self) -> &[T] {', '098d6f47fc4b58d9278d86458dfd38a8d9dbf249f2551b0a30abc52896a1d7fb')
 
 
 def reviewed(root, inputs, *, arm=True):

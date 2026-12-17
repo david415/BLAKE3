@@ -7,11 +7,13 @@ variable {K : Type} {ops : tree.Kernels K} {k : K} {w : Usize} {d : Domain} {sto
 
 private theorem tier (laws : Laws ops k w d stop) (x : Input) (ahead : Usize) (t : U64)
     (a : Forest) (i : Nat) (view : View d a i x t) (room : Room x ahead t i stop) (h : 2 ≤ count x)
-    (n m : Usize) (fits : min w.val (count x) ≤ n.val) (half : n.val = 2*m.val) :
+    (n m : Usize) (fits : min w.val (count x) ≤ n.val) (half : n.val = 2*m.val) (bound : n.val ≤ 256) :
     tree.root_children_with n m ops k x ahead t = ok (answer d a i (count x)) := by
   obtain ⟨buf,row,run⟩ := children laws x ahead t (zeroes n).to_slice (zeroes m).to_slice
     a i view room h (by rw [Std.Array.val_to_slice,(zeroes n).property]; exact fits)
     (by rw [Std.Array.val_to_slice,(zeroes m).property]; omega)
+    (Flat.small (by rw [Std.Array.val_to_slice,(zeroes n).property]; exact bound))
+    (Flat.small (by rw [Std.Array.val_to_slice,(zeroes m).property]; omega))
   unfold zeroes at run
   simp only [tree.root_children_with,Std.lift,Std.Array.to_slice_mut,bind_ok,uncurry_apply_pair,run]
 
@@ -36,14 +38,14 @@ theorem root_children (laws : Laws ops k w d stop) (x : Input) (ahead : Usize) (
     split
     · rename_i c
       have := (UScalar.le_equiv ..).mp c
-      apply tier laws x ahead t a i view room h _ _ _ (by rfl)
+      apply tier laws x ahead t a i view room h _ _ _ (by rfl) (by rw [lit]; decide)
       rw [lit]; unfold count; omega
     · split
       · rename_i c
         have := (UScalar.le_equiv ..).mp c
-        apply tier laws x ahead t a i view room h _ _ _ (by rfl)
+        apply tier laws x ahead t a i view room h _ _ _ (by rfl) (by rw [lit]; decide)
         rw [lit]; unfold count; omega
-      · apply tier laws x ahead t a i view room h _ _ _ (by rfl)
+      · apply tier laws x ahead t a i view room h _ _ _ (by rfl) (by have := maxDegree_le; scalar_tac)
         exact Nat.le_trans (Nat.min_le_left _ _) laws.valid.hi
   · simp only [tree.root_children,fast,bind_ok]
 

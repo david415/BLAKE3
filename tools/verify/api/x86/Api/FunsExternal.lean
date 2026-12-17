@@ -26,6 +26,21 @@ def core.slice.SliceArray.as_flattened {T : Type u} {N : Usize} (s : Slice (Std.
   let flat := s.val.flatMap Std.Array.val
   if h : flat.length ≤ Usize.max then ok (.from flat h) else fail .panic
 
+/-- The same elements, seen flat for writing. The writeback regroups a
+    slice of the same length; any other reply leaves the rows unchanged. -/
+def core.slice.SliceArray.as_flattened_mut {T : Type u} {N : Usize} (s : Slice (Std.Array T N)) :
+    Result (Slice T × (Slice T → Slice (Std.Array T N))) := do
+  let flat ← core.slice.SliceArray.as_flattened s
+  ok (flat, fun t => if t.val.length = flat.val.length ∧ 0 < N.val then Chunks.full N t else s)
+
+/-- `StackVec::as_slice`: the first `len` slots, each one written. A slot
+    that was never written is refused; no unwritten storage is read. -/
+def stack_vec.StackVec.as_slice {T : Type u} {N : Usize} (_ : core.marker.Copy T)
+    (v : stack_vec.StackVec T N) : Result (Slice T) :=
+  let xs := (v.buf.val.take v.len.val).filterMap id
+  if h : xs.length = v.len.val then ok (.from xs (by rw [h]; exact v.len.hBounds |> fun _ => by scalar_tac))
+  else fail .panic
+
 def core.mem.maybe_uninit.MaybeUninit.Insts.CoreCloneClone.clone {T : Type u}
     (_ : core.marker.Copy T) (x : Option T) : Result (Option T) := ok x
 
@@ -72,14 +87,17 @@ class RootCalls where
 abbrev chunk_root.pad_block [hot : RootCalls] := hot.pad
 abbrev chunk_root.call [hot : RootCalls] := hot.kernel
 
-/-- The two remaining batch methods. -/
+/-- The remaining batch services: the chunk method as a whole, and the
+    worker both batch methods hand their whole inputs to. -/
 class Pending where
   chunks : tree.PlatformKernels → Slice U8 → U64 → Slice Key → Result (Usize × Slice Key)
-  parents : tree.PlatformKernels → Slice Key → Slice Key → Result (Usize × Slice Key)
+  many : {N : Usize} → platform.Platform → Slice (Std.Array U8 N) → CV → U64 → IncrementCounter →
+    U8 → U8 → U8 → Slice U8 → Result (Slice U8)
+
+abbrev hash_many_rounded [pending : Pending] {N : Usize} := @pending.many N
 
 namespace tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels
 variable [pending : Pending]
 abbrev chunks := pending.chunks
-abbrev parents := pending.parents
 end tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels
 end actual_api

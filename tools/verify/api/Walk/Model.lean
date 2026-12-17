@@ -95,10 +95,10 @@ def exampleOps (d : Domain) (w : Usize) : tree.Kernels Unit where
 theorem realized (d : Domain) (w : Usize) (stop : Nat) (h : Degree w.val) :
     Laws (exampleOps d w) () w d stop := by
   refine ⟨⟨⟨?_,?_,?_,?_⟩,by intros; rfl⟩,rfl,h,?_⟩
-  · intro x t out _ _ _ cap
+  · intro x t out _ _ _ cap _
     simpa only [exampleOps,singles_size] using
       stored out (singles d x t.val) (by rw [singles_size]; exact cap)
-  · intro xs src out sv _ _ cap
+  · intro xs src out sv _ _ cap _
     have eq : src.val.map unpack = xs := by simp [sv,Function.comp_def]
     simp only [exampleOps,eq]
     simpa only [layer_size] using stored out (layer d xs) (by rw [layer_size]; exact cap)

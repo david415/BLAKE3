@@ -47,6 +47,17 @@ structure Filled (old buf : Row) (vs : List Words) : Prop where
   fits : vs.length ≤ buf.val.length
   values : buf.val.take vs.length = vs.map pack
 
+/-- The row's bytes fit in the address space. True of every Rust slice of
+    32-byte values; the translated slice type bounds only the row count.
+    The batch methods view their output row as bytes, which needs it. -/
+def Flat (r : Row) : Prop := 32 * r.val.length ≤ Usize.max
+
+theorem Flat.small {r : Row} (h : r.val.length ≤ 256) : Flat r := by
+  unfold Flat; scalar_tac
+
+theorem Flat.same {r s : Row} (h : Flat r) (e : s.val.length = r.val.length) : Flat s := by
+  unfold Flat at *; rw [e]; exact h
+
 def pairBytes (x y : Words) : Pair := .make 2#usize [pack x,pack y]
 
 def answer (d : Domain) (a : Forest) (i n : Nat) :=

@@ -53,17 +53,22 @@ RUNTIME_CUTS = {
     'sse41::compress_in_place': 'sse41.compress_in_place',
     'avx512::compress_in_place': 'avx512.compress_in_place',
 }
+# `parents` is translated down to `hash_many_rounded`; `chunks` is still a whole-method contract.
 PENDING = {
-    f'tree::_::{n}': f'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.{n}'
-    for n in ('chunks', 'parents')
+    'tree::_::chunks': 'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.chunks',
+    'hash_many_rounded': 'hash_many_rounded',
 }
+# A local function given a definition in Api/FunsExternal.lean instead of a service: the two-line
+# unsafe view of `StackVec`'s initialized prefix (pinned in block.review_calls).
+LOCAL_MODELS = {'stack_vec::_::as_slice': 'stack_vec.StackVec.as_slice'}
 HOT = {'chunk_root::pad_block': 'chunk_root.pad_block', 'chunk_root::call': 'chunk_root.call'}
 CUTS = RUNTIME_CUTS | PENDING | HOT | {'platform::_::drop': block.DROP, 'self_test::_::drop': block.GUARD}
+OPAQUE = CUTS | LOCAL_MODELS
 CHUNKS = block.CHUNKS
 MODELS = block.ENTRY_MODELS | {
     'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut',
     'core.slice.Slice.split_last', 'core.option.Option.filter', block.SLOT + '.Insts.CoreCloneClone.clone',
-    'core.slice.SliceArray.as_flattened', 'core.num.U64.trailing_zeros',
+    'core.slice.SliceArray.as_flattened', 'core.slice.SliceArray.as_flattened_mut', 'core.num.U64.trailing_zeros',
     CHUNKS + '.Insts.CoreIterTraitsIteratorIteratorMutASlice.next',
     'U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from',
     'Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from',
@@ -73,12 +78,12 @@ MODELS = block.ENTRY_MODELS | {
 
 # Modules resolved in order from: SPEC, gen (Aeneas output), X86 (x86-specific), or API (shared).
 X86_OWN = {'Api/Block', 'Api/FunsExternal', 'ScalarCompress', 'Kernel', 'Packed', 'Public',
-           'Root/Parent', 'Blocks', 'Single', 'Backend', 'Route', 'Short', 'Started', 'Features', 'Helpers', 'Claims'}
+           'Root/Parent', 'Blocks', 'Single', 'Rows', 'Backend', 'Route', 'Short', 'Started', 'Features', 'Helpers', 'Claims'}
 MODULES = (
     'Api/TypesExternal Api/Types Api/Block Api/Scratch Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
     'Checked Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
     'Walk/Hash Walk/Model Window Bytes Chaining Key Initial Publication ScalarCompress Kernel Encode Packed Public BlockClaims '
-    'Root/Place Root/Last Root/Parent Root/Join Blocks ChunkProgram ChunkSteps Single Backend Route Entry Short Initialize Started '
+    'Root/Place Root/Last Root/Parent Root/Join Blocks ChunkProgram ChunkSteps Single Rows Backend Route Entry Short Initialize Started '
     'Features Helpers Claims'
 ).split()
 
@@ -105,7 +110,8 @@ CLAIMS = {
     'Top.compatible': [], 'Top.parent': ['C1_x86'], 'Top.join': ['Ready', 'C1_x86'],
     'Top.rebuild': ['Ready', 'C1_x86'], 'Top.configured': ['Ready', 'C1_x86', 'DomainOf'],
     'Backend.degree': [], 'Backend.subtree_none': [], 'Backend.children_none': [],
-    'Backend.parent': ['C1_x86'], 'Backend.serial': ['C1_x86', 'Backend.OpenRows'], 'Backend.witness': [],
+    'Backend.parent': ['C1_x86'], 'Backend.parents': ['Rows.Blocks'],
+    'Backend.serial': ['C1_x86', 'Backend.OpenRows'], 'Backend.witness': [],
     'X86Features.os_saves_avx_spec': [], 'X86Features.cpuid_has_leaf_spec': [],
     'X86Features.wide_cpu_spec': [], 'X86Features.family_spec': [],
     'X86Features.features_of_spec': [], 'X86Features.features_of_lattice_sound': [],
@@ -138,9 +144,10 @@ REQUIRED += block.ENTRY_DEFS + [
     'actual_api.initialize', 'actual_api.platform.Platform.detect',
 ]
 LOWERINGS = Counter({
-    'U64.sub': 2, 'U32.sub': 5, 'U64.shl': 6, 'U64.mul': 2, 'Usize.mul': 3,
-    'Usize.add': 2, 'U64.add': 4, 'U32.shl': 8, 'U32.shr': 2, 'U32.add': 2,
+    'U64.sub': 2, 'U32.sub': 5, 'U64.shl': 6, 'U64.mul': 2, 'Usize.mul': 4,
+    'Usize.add': 4, 'U64.add': 4, 'U32.shl': 8, 'U32.shr': 2, 'U32.add': 2,
     'U64.shr': 2, 'Usize.sub': 1, 'Usize.shl': 1, 'U16.add': 1,  # startup: the PID tag shift and the published byte
+    # `compress_parents_parallel`: the odd child's output offset and count; `StackVec::push`: the length.
 })
 
 
@@ -194,6 +201,20 @@ def compiler(trace, sysroot, work, target):
                 args=[a.replace(str(work), '$BUILD') for a in args])
 
 
+def degree_name(funs, dev):
+    """`compress_parents_parallel`'s parameter `platform` shadows the module of the constant it
+    reads. Qualify that constant; change nothing else."""
+    header = b'def compress_parents_parallel\n'
+    assert funs.count(header) == 1
+    before, _, rest = funs.partition(header)
+    body, sep, after = rest.partition(b'\n\n')
+    name = b' platform.MAX_SIMD_DEGREE'
+    assert body.count(name) == (2 if dev else 1), body.count(name)
+    bound = before + header + body.replace(name, b' actual_api.platform.MAX_SIMD_DEGREE') + sep + after
+    assert bound.replace(b' actual_api.platform.MAX_SIMD_DEGREE', name) == funs
+    return bound
+
+
 def bind(raw, gen, diagnostics, profile, target, original):
     llbc = json.loads((raw / 'api.llbc').read_bytes())
     tr = json.loads((raw / 'translation.json').read_bytes())
@@ -207,14 +228,14 @@ def bind(raw, gen, diagnostics, profile, target, original):
     assert crate['runtime_checks'] == dict(ub_checks=dev, overflow_checks=dev, contract_checks=False)
 
     opaque = {d['def_id']: d['lean_name'] for d in tr['functions'] if d['is_opaque'] and d['is_local']}
-    names = set(CUTS.values()) | block.EXTERNS.keys()
+    names = set(OPAQUE.values()) | block.EXTERNS.keys()
     assert set(opaque.values()) == names and len(opaque) == len(names), (set(opaque.values()), names)
     local = [d for d in crate['fun_decls'] if d and d['item_meta']['is_local']]
     # The two libc calls of the startup wait are unlinked externs, as on Arm64.
     assert {d['def_id']: d['body'] for d in local if 'Structured' not in d['body']} == {
         i: {'Extern': {'symbol': block.EXTERNS[name], 'definition': 'Unlinked'}} if name in block.EXTERNS else 'Opaque'
         for i, name in opaque.items()}
-    assert {d['lean_name'] for d in tr['functions'] if d['is_opaque']} == MODELS | set(CUTS.values())
+    assert {d['lean_name'] for d in tr['functions'] if d['is_opaque']} == MODELS | set(OPAQUE.values())
     assert {p.name for p in raw.glob('*.lean')} == {
         'Funs.lean', 'Types.lean', 'FunsExternal_Template.lean', 'TypesExternal_Template.lean'}
     block.storage(raw, tr)
@@ -226,12 +247,13 @@ def bind(raw, gen, diagnostics, profile, target, original):
     assert funs.count(b'Iterator.zip.trait_default') == 3
     assert funs.count(b'Zip.Insts.CoreIterTraitsIteratorIteratorPair.next') == 3
     bound = block.bind_shift(block.services(funs, arm=False), not crate['runtime_checks']['overflow_checks'])
+    bound = degree_name(bound, dev)
     (gen / 'Api').mkdir()
     (gen / 'Api/Types.lean').write_bytes((raw / 'Types.lean').read_bytes())
     (gen / 'Api/Funs.lean').write_bytes(bound)
 
     template = (raw / 'FunsExternal_Template.lean').read_text()
-    (gen / 'Signatures.lean').write_text(block.signatures(template, funs, MODELS, CUTS, PENDING, HOT))
+    (gen / 'Signatures.lean').write_text(block.signatures(template, funs, MODELS | set(LOCAL_MODELS.values()), CUTS, PENDING, HOT))
     # No implicit destruction. All other symbols must reach the export.
     drops = [d for d in tr['functions'] if d['lean_name'] in block.DROPS]
     assert sorted(d['lean_name'] for d in drops) == sorted(block.DROPS)
@@ -251,16 +273,23 @@ def profile_delta(checked, release):
         out = []
         for line in text.splitlines():
             s = line.strip()
-            if s.startswith('then let '):
+            if out and out[-1].endswith(' ←'):
+                # A binding the printer wrapped in one profile only.
+                out[-1] += ' ' + s
+            elif s.startswith('then let '):
                 out.append('then')
                 out.append(s.removeprefix('then '))
             else:
                 out.append(s)
         return out
     dev_all = norm(checked)
-    dev_lines = [s for s in dev_all if s != 'massert (self.counter = 0#u64)']
+    # `2 * MAX_SIMD_DEGREE` in `compress_parents_parallel` is a constant product. `dev` keeps its overflow
+    # check as a discarded checked product beside the wrapping one that both profiles use.
+    constant = 'let _ ← 2#usize * platform.MAX_SIMD_DEGREE'
+    dev_lines = [s for s in dev_all if s not in ('massert (self.counter = 0#u64)', constant)]
     rel_lines = norm(release)
-    assert len(dev_all) - len(dev_lines) == 1, 'expected exactly one debug_assert in Output::root_hash'
+    assert dev_all.count('massert (self.counter = 0#u64)') == 1, 'expected exactly one debug_assert in Output::root_hash'
+    assert dev_all.count(constant) == 1 and constant not in rel_lines, 'expected exactly one checked constant product'
     seen = Counter()
     for before, after in zip(dev_lines, rel_lines, strict=True):
         if before == after:
@@ -332,7 +361,7 @@ def check(work, profile, target):
     assert AENEAS in run('version', ['aeneas', '-version'])
     llbc = raw / 'api.llbc'
     cmd = ['charon', 'cargo', '--sysroot', 'default', '--preset=aeneas', '--dest-file', llbc]
-    for flag, items in (('--start-from', ROOTS), ('--opaque', CUTS)):
+    for flag, items in (('--start-from', ROOTS), ('--opaque', OPAQUE)):
         for item in items:
             cmd += [flag, 'crate::' + item]
     opts = ['--release'] if profile == 'release' else []

@@ -65,6 +65,15 @@ CASES = [
      '0, self.flags | crate::PARENT | crate::ROOT);',
      '0, self.flags | crate::PARENT);', 'dev', 'Backend'),
     ('release_split', 'throughput.rs', SPLIT, '    #[cfg(debug_assertions)]\n' + SPLIT, 'release', 'Split'),
+    ('parents_flag', 'lib.rs', '    let parents_so_far = parent_blocks.len();\n    let flags = flags | PARENT;',
+     '    let parents_so_far = parent_blocks.len();\n    let flags = flags;', 'dev', 'Rows'),
+    ('parents_counter', 'lib.rs', '0, // Parents always use counter 0.', '1, // Parents always use counter 0.', 'dev', 'Rows'),
+    ('parents_odd', 'lib.rs', 'out[parents_so_far * OUT_LEN..][..OUT_LEN].copy_from_slice(remainder);',
+     'out[..OUT_LEN].copy_from_slice(remainder);', 'dev', 'Rows'),
+    ('parents_count', 'lib.rs', 'copy_from_slice(remainder);\n        parents_so_far + 1',
+     'copy_from_slice(remainder);\n        parents_so_far', 'dev', 'Rows'),
+    ('stack_push', 'stack_vec.rs', 'self.buf[self.len].write(value);\n        self.len += 1;',
+     'self.buf[self.len].write(value);\n        self.len += 2;', 'dev', 'Rows'),
 ] + entry_faults.cases(arm=False) + [
     ('x86-chunk-' + name, 'ffi_chunk_root.rs', old, new, profile, 'Blocks') for name, old, new, profile in CHUNK
 ]

@@ -24,13 +24,13 @@ variable {K : Type} {ops : tree.Kernels K} {k : K} {w : Usize} {d : Domain} {sto
 private theorem advanceLayer (laws : Laws ops k w d stop) (cvs next : Row) (n : Usize) (vs : List Words)
     (more : 2 < n.val) (lim : n.val ≤ w.val) (nv : n.val = vs.length)
     (fits : n.val ≤ cvs.val.length) (values : cvs.val.take n.val = vs.map pack)
-    (cap : (n.val+1)/2 ≤ next.val.length) :
+    (cap : (n.val+1)/2 ≤ next.val.length) (flat : Flat next) :
     ∃ m buf row, tree.children_loop.body ops k cvs next n = ok (cont (buf,row,m)) ∧
       m.val = (n.val+1)/2 ∧ buf.val.length = cvs.val.length ∧ row.val.length = next.val.length ∧
       buf.val.take m.val = (layer d vs).map pack := by
   have test : n > 2#usize := (UScalar.lt_equiv ..).mpr (by rw [lit]; exact more)
   obtain ⟨src,read,sv,_⟩ := takeRow cvs n fits
-  obtain ⟨m,row,run,mv,post⟩ := laws.parents vs src next (sv.trans values) (by omega) (by omega) (by omega)
+  obtain ⟨m,row,run,mv,post⟩ := laws.parents vs src next (sv.trans values) (by omega) (by omega) (by omega) flat
   have eq : m.val = (layer d vs).length := mv.trans (layer_size d vs).symm
   obtain ⟨dst,back,borrow,len,write⟩ := overwrite cvs m (by omega)
   obtain ⟨s,get,ls,ss⟩ := takeRow row m (eq ▸ post.fits)
@@ -46,13 +46,13 @@ theorem finish (laws : Laws ops k w d stop) (a : Forest) (i size : Nat)
     (cvs next : Row) (n : Usize) (vs : List Words) (cut : Cut d a i size vs)
     (two : 2 ≤ n.val) (lim : n.val ≤ w.val) (nv : n.val = vs.length)
     (fits : n.val ≤ cvs.val.length) (values : cvs.val.take n.val = vs.map pack)
-    (cap : (n.val+1)/2 ≤ next.val.length) :
+    (cap : (n.val+1)/2 ≤ next.val.length) (flat : Flat next) :
     ∃ buf row, tree.children_loop ops k cvs next n = ok (buf,row) ∧
       buf.val.take 2 = (pair d a i size).map pack := by
   by_cases more : 2 < n.val
-  · obtain ⟨m,buf,row,step,mv,l,r,pref⟩ := advanceLayer laws cvs next n vs more lim nv fits values cap
+  · obtain ⟨m,buf,row,step,mv,l,r,pref⟩ := advanceLayer laws cvs next n vs more lim nv fits values cap flat
     obtain ⟨result,final,run,post⟩ := finish laws a i size buf row m (layer d vs) cut.reduce
-      (by omega) (by omega) (by rw [layer_size]; omega) (by omega) pref (by omega)
+      (by omega) (by omega) (by rw [layer_size]; omega) (by omega) pref (by omega) (flat.same (by omega))
     refine ⟨result,final,?_,post⟩
     unfold tree.children_loop
     rw [loop.eq_1]; simp only [step,bind_ok]; exact run
@@ -83,15 +83,15 @@ private theorem readResult {x : Input} {ahead : Usize} {t : U64} {cvs next cvs1 
 theorem children (laws : Laws ops k w d stop) (x : Input) (ahead : Usize) (t : U64) (cvs next : Row)
     (a : Forest) (i : Nat) (view : View d a i x t) (room : Room x ahead t i stop)
     (h : 2 ≤ count x) (cap : min w.val (count x) ≤ cvs.val.length)
-    (half : (min w.val (count x)+1)/2 ≤ next.val.length) :
+    (half : (min w.val (count x)+1)/2 ≤ next.val.length) (flatCvs : Flat cvs) (flatNext : Flat next) :
     ∃ buf row, tree.children ops k x ahead t cvs next = ok (answer d a i (count x),buf,row) := by
   have pos : 0 < x.val.length := by unfold count at h; omega
-  obtain ⟨n,cvs1,vs,walk,len,fill,cut⟩ := wide laws x ahead t cvs a i view room pos cap
+  obtain ⟨n,cvs1,vs,walk,len,fill,cut⟩ := wide laws x ahead t cvs a i view room pos cap flatCvs
   have bounds := cut.cut.sizes
   have lim := cut.bound
   obtain ⟨buf,row,condense,post⟩ := finish laws a i (count x) cvs1 next n vs cut.cut
     (by rw [len]; exact cut.proper h) (by omega) len (by rw [len]; exact fill.fits)
-    (by rw [len]; exact fill.values) (by omega)
+    (by rw [len]; exact fill.values) (by omega) flatNext
   unfold pair at post
   rw [List.map_cons,List.map_cons,List.map_nil] at post
   exact ⟨buf,row,readResult walk condense post⟩
