@@ -615,6 +615,7 @@ static const uint8_t B3_IV_BYTES[32] = {
 
 HASH_TREE_TAIL = r"""
 static void b3_reduce_cvs(uint8_t *cvs, size_t n_cvs, uint8_t pair_out[64]) {
+    if (n_cvs > ISA_MAX_CVS) return;
     uint8_t next[ISA_MAX_CVS * B3_OUT_LEN];
     const uint8_t *ptrs[ISA_MAX_CVS / 2u];
     while (n_cvs > 2u) {
@@ -825,7 +826,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
         return;
     }
     uint8_t cvs[ISA_MAX_CVS * B3_OUT_LEN];
-    size_t n_cvs = full + (rem > 0u ? 1u : 0u);
+    size_t n_cvs = full + (rem > 0u && full < ISA_MAX_CVS ? 1u : 0u);
     if (rem > 0u && ((full == 2u && rem > 4u * B3_BLOCK_LEN) || full == 3u)) {
         avx512_partial4(in, full, rem, counter, cvs);
     } else if (rem > 0u && ((full >= 5u && full <= 7u) || (full == 4u && rem > 13u * B3_BLOCK_LEN))) {
@@ -836,7 +837,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
         const uint8_t *ptrs[ISA_MAX_CVS] = {0};
         for (size_t i = 0; i < full; i++) ptrs[i] = in + i * B3_CHUNK_LEN;
         blake3_servil_hash_many_avx512(ptrs, full, 16u, B3_IV, counter, 1, 0u, (uint8_t)B3_CHUNK_START, (uint8_t)B3_CHUNK_END, cvs);
-        if (rem > 0u) {
+        if (rem > 0u && full < ISA_MAX_CVS) {
             isa_chunk_cv(in + full * B3_CHUNK_LEN, rem, counter + (uint64_t)full, cvs + full * B3_OUT_LEN);
         }
     }
@@ -880,7 +881,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
         return;
     }
     uint8_t cvs[ISA_MAX_CVS * B3_OUT_LEN];
-    size_t n_cvs = full + (rem > 0u ? 1u : 0u);
+    size_t n_cvs = full + (rem > 0u && full < ISA_MAX_CVS ? 1u : 0u);
     if (rem > 0u && full == 3u) {
         avx2_partial4(in, full, rem, counter, cvs);
     } else if (rem > 0u && (full == 6u || full == 7u || (full == 5u && rem > 5u * B3_BLOCK_LEN))) {
@@ -889,7 +890,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
         const uint8_t *ptrs[ISA_MAX_CVS] = {0};
         for (size_t i = 0; i < full; i++) ptrs[i] = in + i * B3_CHUNK_LEN;
         blake3_servil_hash_many_avx2(ptrs, full, 16u, B3_IV, counter, 1, 0u, (uint8_t)B3_CHUNK_START, (uint8_t)B3_CHUNK_END, cvs);
-        if (rem > 0u) {
+        if (rem > 0u && full < ISA_MAX_CVS) {
             isa_chunk_cv(in + full * B3_CHUNK_LEN, rem, counter + (uint64_t)full, cvs + full * B3_OUT_LEN);
         }
     }
@@ -926,14 +927,14 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
     size_t full = len / B3_CHUNK_LEN;
     size_t rem = len % B3_CHUNK_LEN;
     uint8_t cvs[ISA_MAX_CVS * B3_OUT_LEN];
-    size_t n_cvs = full + (rem > 0u ? 1u : 0u);
+    size_t n_cvs = full + (rem > 0u && full < ISA_MAX_CVS ? 1u : 0u);
     if (rem > 0u && (full == 3u || (full == 1u && rem > 4u * B3_BLOCK_LEN) || (full == 2u && rem > 2u * B3_BLOCK_LEN))) {
         sse41_partial4(in, full, rem, counter, cvs);
     } else {
         const uint8_t *ptrs[ISA_MAX_CVS] = {0};
         for (size_t i = 0; i < full; i++) ptrs[i] = in + i * B3_CHUNK_LEN;
         blake3_servil_hash_many_sse41(ptrs, full, 16u, B3_IV, counter, 1, 0u, (uint8_t)B3_CHUNK_START, (uint8_t)B3_CHUNK_END, cvs);
-        if (rem > 0u) {
+        if (rem > 0u && full < ISA_MAX_CVS) {
             isa_chunk_cv(in + full * B3_CHUNK_LEN, rem, counter + (uint64_t)full, cvs + full * B3_OUT_LEN);
         }
     }
@@ -1061,7 +1062,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
     uint64_t packed = ((uint64_t)B3_CHUNK_START << 8) | ((uint64_t)B3_CHUNK_END << 16) | ((uint64_t)B3_BLOCK_LEN << 24);
     neon_run_plan(ptrs, full, 16u, counter, 1, packed, cvs, ck);
     size_t n_cvs = full;
-    if (rem > 0u) {
+    if (rem > 0u && full < ISA_MAX_CVS) {
         isa_chunk_cv(in + full * B3_CHUNK_LEN, rem, counter + (uint64_t)full, cvs + full * B3_OUT_LEN);
         n_cvs++;
     }
@@ -1120,7 +1121,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
         return;
     }
     uint8_t cvs[ISA_MAX_CVS * B3_OUT_LEN];
-    size_t n_cvs = full + (rem > 0u ? 1u : 0u);
+    size_t n_cvs = full + (rem > 0u && full < ISA_MAX_CVS ? 1u : 0u);
     if (rem > 0u && full == 2u) {
         aarch64_run_q(blake3_servil_hybrid_q2, in, 2u, rem, counter, cvs);
     } else {
@@ -1140,7 +1141,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
             ck[k](ptrs + done, 16u, B3_IV, counter + done, packed, cvs + done * B3_OUT_LEN);
             done += k;
         }
-        if (rem > 0u) {
+        if (rem > 0u && full < ISA_MAX_CVS) {
             isa_chunk_cv(in + full * B3_CHUNK_LEN, rem, counter + (uint64_t)full, cvs + full * B3_OUT_LEN);
         }
     }
@@ -1206,7 +1207,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
         return;
     }
     uint8_t cvs[ISA_MAX_CVS * B3_OUT_LEN];
-    size_t n_cvs = full + (rem > 0u ? 1u : 0u);
+    size_t n_cvs = full + (rem > 0u && full < ISA_MAX_CVS ? 1u : 0u);
     if (rem > 0u && full >= 2u && full <= 7u) {
         static const b3_hyb_qfn qk[8] = {
             0, 0, blake3_servil_hybrid_q2, blake3_servil_hybrid_q3, blake3_servil_hybrid_q4,
@@ -1223,7 +1224,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
         for (size_t i = 0; i < full; i++) ptrs[i] = in + i * B3_CHUNK_LEN;
         uint64_t packed = ((uint64_t)B3_CHUNK_START << 8) | ((uint64_t)B3_CHUNK_END << 16) | ((uint64_t)B3_BLOCK_LEN << 24);
         ck[full](ptrs, 16u, B3_IV, counter, packed, cvs);
-        if (rem > 0u) {
+        if (rem > 0u && full < ISA_MAX_CVS) {
             isa_chunk_cv(in + full * B3_CHUNK_LEN, rem, counter + (uint64_t)full, cvs + full * B3_OUT_LEN);
         }
     }
@@ -1295,7 +1296,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
     uint8_t cvs[ISA_MAX_CVS * B3_OUT_LEN];
     for (size_t i = 0; i < full; i++) isa_chunk_cv(in + i * B3_CHUNK_LEN, B3_CHUNK_LEN, counter + (uint64_t)i, cvs + i * B3_OUT_LEN);
     size_t n_cvs = full;
-    if (rem > 0u) {
+    if (rem > 0u && full < ISA_MAX_CVS) {
         isa_chunk_cv(in + full * B3_CHUNK_LEN, rem, counter + (uint64_t)full, cvs + full * B3_OUT_LEN);
         n_cvs++;
     }
@@ -1341,7 +1342,7 @@ static void isa_leaf_pair(const uint8_t *in, size_t len, uint64_t counter, uint8
     uint8_t cvs[ISA_MAX_CVS * B3_OUT_LEN];
     for (size_t i = 0; i < full; i++) isa_chunk_cv(in + i * B3_CHUNK_LEN, B3_CHUNK_LEN, counter + (uint64_t)i, cvs + i * B3_OUT_LEN);
     size_t n_cvs = full;
-    if (rem > 0u) {
+    if (rem > 0u && full < ISA_MAX_CVS) {
         isa_chunk_cv(in + full * B3_CHUNK_LEN, rem, counter + (uint64_t)full, cvs + full * B3_OUT_LEN);
         n_cvs++;
     }

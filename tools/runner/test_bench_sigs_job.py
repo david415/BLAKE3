@@ -1,4 +1,4 @@
-"""Tests for runner.bench_sigs (`devonjonte/bench-sigs`, ops #51)."""
+"""Tests for runner.bench_sigs (`servil-software-factory/bench-sigs`)."""
 import sys
 import tempfile
 import unittest
@@ -36,7 +36,6 @@ class BenchSigsJobTests(unittest.TestCase):
             out.mkdir()
             job = {
                 "type": "bench-sigs",
-                "repo": "https://github.com/devonjonte/bench-sigs",
                 "commit": "a" * 40,
                 "rounds": 2,
                 "time_limit_seconds": 1800,
@@ -45,8 +44,20 @@ class BenchSigsJobTests(unittest.TestCase):
                 verdict = runner.bench_sigs(job, run, root / "work", out)
             self.assertEqual(verdict, "ok")
             self.assertEqual(len(run.synced), 1)
-            self.assertEqual(run.synced[0][0], runner.BENCH_SIGS_URL)
+            self.assertEqual(run.synced[0][0], "https://github.com/servil-software-factory/bench-sigs.git")
             self.assertEqual(run.synced[0][2], "a" * 40)
+
+            fork_run = FakeRun()
+            fork_out = root / "out_fork"
+            fork_out.mkdir()
+            with patch.object(runner, "CHECKOUTS", root / "checkouts"):
+                runner.bench_sigs(
+                    {"type": "bench-sigs", "repo": "https://github.com/devonjonte/bench-sigs", "commit": "b" * 40, "rounds": 1},
+                    fork_run,
+                    root / "work",
+                    fork_out,
+                )
+            self.assertEqual(fork_run.synced[0][0], "https://github.com/devonjonte/bench-sigs.git")
 
             build_cmd, _, build_env = next(x for x in run.commands if x[0][:2] == ["cargo", "build"])
             self.assertEqual(build_cmd, ["cargo", "build", "--release"])

@@ -41,24 +41,29 @@ Every exported implementation has:
 
 ## Building and verifying
 
-1. Regenerate the deterministic tarball pinned to a release commit whose `c/*.S` matches `HEAD`:
-   ```sh
-   sh supercop/make-tarball.sh FULL_RELEASE_COMMIT
-   ```
-2. Run local binary-hygiene + `SECCOMP_MODE_STRICT` + KAT checks (`gcc` and `clang`):
+Generated `.tar.gz` bundles are not committed to git (so they cannot drift from
+`c/*.S`); CI verifies `tools/supercop_export.py --verify` on every pull request
+across Linux x86-64, Linux AArch64, and macOS Arm64.
+
+1. Run local binary-hygiene + `SECCOMP_MODE_STRICT` + KAT checks (`gcc` and `clang`):
    ```sh
    python3 tools/supercop_export.py --verify
    python3 -W default -m unittest -v tools/test_supercop_export.py
    ```
-3. Run end-to-end verification inside a fresh SUPERCOP tree (`do-part init`,
-   `crypto_core blake3subtree{8,16,32}`, and `crypto_hash blake3`):
+2. Run end-to-end verification from `HEAD` inside a SHA-256-pinned fresh SUPERCOP tree
+   (`do-part init`, `crypto_core blake3subtree{8,16,32}`, and `crypto_hash blake3`):
    ```sh
    sh supercop/check.sh 20261018
    ```
+3. Build a deterministic release tarball on demand for eBACS submission (verified
+   against a release commit whose `c/*.S` matches `HEAD`):
+   ```sh
+   sh supercop/make-tarball.sh FULL_RELEASE_COMMIT
+   ```
 
-## SUPERCOP `20261018` measurements (BLAKE3-Servil `b0c41a0a`)
+## SUPERCOP `20261018` measurements (BLAKE3-Servil `b0c41a0a` snapshot)
 
-Tarball: `supercop/blake3-servil-supercop-b0c41a0.tar.gz`
+Measured tarball (reproducible via `sh supercop/make-tarball.sh b0c41a0a` on `b0c41a0a`):
 - SHA-256: `5e2b010b1cf97f1b5adbe91e231e40d7a19d872df5e82a07b092359953e23cc2`
 - BLAKE3: `5df1b5067b38488001b1cc2f0659292d374592dd0a194e8356c6df6918057003`
 

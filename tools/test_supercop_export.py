@@ -128,6 +128,17 @@ class TestSupercopExport(unittest.TestCase):
                 self.assertNotIn("blake3_servil_hybrid_c1(", txt)
                 self.assertNotIn("b3_pad_block_64(", txt)
 
+    def test_check_sh_rejects_unpinned_supercop_version(self):
+        env = {k: v for k, v in __import__("os").environ.items() if k != "SUPERCOP_SHA256"}
+        res = subprocess.run(
+            ["sh", str(ROOT / "supercop" / "check.sh"), "19990101"],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("no pinned SHA-256", res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

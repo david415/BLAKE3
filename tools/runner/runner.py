@@ -150,8 +150,13 @@ from exchange import Exchange, utc
 FORK_URL = "https://github.com/servil-software-factory/BLAKE3.git"
 B3SUM_URL = "https://github.com/servil-software-factory/b3sum.git"
 BENCH_URL = "https://github.com/servil-software-factory/bench-hashes.git"
-BENCH_SIGS_URL = "https://github.com/devonjonte/bench-sigs.git"
-BENCH_SIGS_REPOS = {BENCH_SIGS_URL, BENCH_SIGS_URL.removesuffix(".git")}
+BENCH_SIGS_URL = "https://github.com/servil-software-factory/bench-sigs.git"
+BENCH_SIGS_REPOS = {
+    BENCH_SIGS_URL,
+    BENCH_SIGS_URL.removesuffix(".git"),
+    "https://github.com/devonjonte/bench-sigs.git",
+    "https://github.com/devonjonte/bench-sigs",
+}
 BENCH_SIGS_CONTENDERS = ("signet", "slh_dsa_sha2_128s", "mldsa44", "mldsa44_vg", "faest_em_128s")
 HOME = Path.home()
 CHECKOUTS = HOME / "checkouts"
@@ -1021,11 +1026,13 @@ def crowd(job, run, work, out):
 
 
 def bench_sigs(job, run, work, out):
-    """Single-core signature benchmark (`devonjonte/bench-sigs`, ops #51).
+    """Single-core signature benchmark (`servil-software-factory/bench-sigs`).
     Writes `results.tsv` in `out` with BEGIN_RUN/END_RUN markers for
     `tools/build_map.py`."""
+    repo_url = BENCH_SIGS_URL
     if "repo" in job:
         assert job["repo"] in BENCH_SIGS_REPOS, f"repo must be one of {sorted(BENCH_SIGS_REPOS)}"
+        repo_url = job["repo"] if job["repo"].endswith(".git") else f"{job['repo']}.git"
     commit = hex_commit(job, "commit")
     rounds = job.get("rounds", 4)
     assert isinstance(rounds, int) and not isinstance(rounds, bool) and 1 <= rounds <= 16, "rounds must be 1-16"
@@ -1042,7 +1049,7 @@ def bench_sigs(job, run, work, out):
     CHECKOUTS.mkdir(exist_ok=True)
     repo = CHECKOUTS / "bench-sigs"
     deps = CHECKOUTS / "bench-sigs-deps"
-    run.sync(BENCH_SIGS_URL, repo, commit)
+    run.sync(repo_url, repo, commit)
     run.run(["git", "clean", "-ffd", "--quiet"], cwd=repo)
 
     # Prepend the runner's Python bin dir so build.rs's `python3` finds Python 3.14

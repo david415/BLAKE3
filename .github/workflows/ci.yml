@@ -774,6 +774,28 @@ jobs:
         PYTHONPATH="$RUNNER_TEMP/z3" ${{ matrix.python }} -W default -m unittest discover -s tools/verify -t tools/verify -p 'test_*.py' -v
         ${{ matrix.python }} -W default tools/unsafe_reasons.py
 
+  # Zero-Rust C99 + Z3-proved ASM SUPERCOP export hygiene: deterministic bundle
+  # layout, KATs, overlap safety, zero IFUNC/constructors/namespace leaks, and
+  # Linux SECCOMP_MODE_STRICT zero-syscall enforcement.
+  supercop_export:
+    name: SUPERCOP C99+ASM export hygiene (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+    - name: Verify SUPERCOP export scripts, KATs, binary hygiene, and SECCOMP_MODE_STRICT
+      run: |
+        set -eu
+        sh -n supercop/check.sh supercop/make-tarball.sh
+        python3 tools/supercop_export.py --verify --out "$RUNNER_TEMP/supercop-cc"
+        if [ "$(uname -s)" = "Linux" ] && command -v clang >/dev/null 2>&1; then
+          python3 tools/supercop_export.py --verify --cc clang --out "$RUNNER_TEMP/supercop-clang"
+        fi
+
   # threads_isa covers both core changes and threads-only changes. Replay both
   # profiles with the user runner; exercise all planted Rust faults weekly.
   api_proofs:

@@ -3,3 +3,4 @@ target
 __pycache__/
 /dist
 /tools/verify/bob/.lake
+/supercop/blake3-servil-*.tar.gz

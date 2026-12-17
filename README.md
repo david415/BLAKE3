@@ -25,6 +25,13 @@ an [AMD EPYC 7443](https://servil-software-factory.github.io/bench-hashes/benchm
 and an [Intel Xeon Gold 6330](https://servil-software-factory.github.io/bench-hashes/benchmark-results/IntelRXeonRGold6330CPU200GHz.linux70043generic/bench-hashes.map.html);
 [an overview](https://servil-software-factory.github.io/bench-hashes/) sets every machine side by side.
 
+For independent third-party benchmarking in djb's eBACS / SUPERCOP harness,
+`tools/supercop_export.py` generates a deterministic zero-Rust C99 + assembly
+bundle from our proved kernels (verified in CI for KATs, zero IFUNC/constructors,
+namespace hygiene, and Linux `SECCOMP_MODE_STRICT`); see
+[supercop/README.md](supercop/README.md) for quiet native SUPERCOP comparisons
+against upstream `crypto_hash/blake3`.
+
 We measure and tune on one memory node. On Linux, the library keeps its
 workers on one node, within the CPUs the initializing thread is allowed:
 that thread's node or, where another node holds at least twice as many

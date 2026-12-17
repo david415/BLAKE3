@@ -1,22 +1,61 @@
 #!/bin/sh
-# Usage: sh supercop/check.sh [SUPERCOP_VERSION]
-# Extracts supercop/blake3-servil-supercop-*.tar.gz into a fresh SUPERCOP tree
-# and runs ./do-part init, crypto_core blake3subtree{8,16,32}, and
-# crypto_hash blake3, verifying checksums, zero servil_* compiler/namespace
-# warnings, and reporting SUPERCOP's chosen implementation for each primitive.
-set -e
+# Usage: sh supercop/check.sh [SUPERCOP_VERSION] [TARBALL]
+# Exports a fresh deterministic zero-Rust SUPERCOP tarball from HEAD (or uses
+# TARBALL if passed), extracts it into a SHA-256-verified SUPERCOP tree, and
+# runs ./do-part init, crypto_core blake3subtree{8,16,32}, and crypto_hash
+# blake3, verifying checksums, zero servil_* compiler/namespace warnings, and
+# reporting SUPERCOP's chosen implementation for each primitive.
+#
+# Supply-chain pinning: known SUPERCOP versions are verified against their
+# pinned SHA-256 digest before extraction. To test another version, pass
+# SUPERCOP_SHA256=<64-hex> in the environment.
+set -eu
 v=${1:-20261018}
+tarball=${2:-}
 here=$(cd "$(dirname "$0")" && pwd)
-set -- "$here"/blake3-servil-supercop-*.tar.gz
-[ "$#" -eq 1 ] && [ -f "$1" ] || {
-  echo "expected exactly one $here/blake3-servil-supercop-*.tar.gz (run supercop/make-tarball.sh)" >&2
+root=$(cd "$here/.." && pwd)
+
+case "$v" in
+  20261018)
+    expected_sha256=${SUPERCOP_SHA256:-9a44c3e619632d140cbad436f5cebbea5f2b8d6efe752946c3e367c4c2ac8288}
+    ;;
+  *)
+    expected_sha256=${SUPERCOP_SHA256:-}
+    ;;
+esac
+
+if [ -z "$expected_sha256" ]; then
+  echo "error: no pinned SHA-256 for supercop-$v.tar.xz (set SUPERCOP_SHA256=<64-hex> to opt in)" >&2
   exit 1
-}
-tarball=$1
+fi
+
+orig_pwd=$(pwd)
 mkdir -p "${TMPDIR:-/tmp}"
 w=$(mktemp -d "${TMPDIR:-/tmp}/supercop-check.XXXXXX")
 cd "$w"
-curl -sSfL "https://bench.cr.yp.to/supercop/supercop-$v.tar.xz" | tar -xJ
+
+if [ -n "$tarball" ]; then
+  case "$tarball" in
+    /*) ;;
+    *) tarball="$orig_pwd/$tarball" ;;
+  esac
+  [ -f "$tarball" ] || {
+    echo "error: tarball not found: $tarball" >&2
+    exit 1
+  }
+else
+  tarball="$w/blake3-servil-supercop-head.tar.gz"
+  python3 "$root/tools/supercop_export.py" --out "$w/export" --tarball "$tarball"
+fi
+
+archive="$w/supercop-$v.tar.xz"
+curl -sSfL -o "$archive" "https://bench.cr.yp.to/supercop/supercop-$v.tar.xz"
+if command -v sha256sum >/dev/null 2>&1; then
+  printf '%s  %s\n' "$expected_sha256" "$archive" | sha256sum -c -
+else
+  printf '%s  %s\n' "$expected_sha256" "$archive" | shasum -a 256 -c -
+fi
+tar -xJf "$archive"
 cd "supercop-$v"
 tar -xzf "$tarball"
 [ -f crypto_hash/blake3/servil_ref/hash.c ] && [ -f crypto_core/blake3subtree32/servil_ref/core.c ] || {
