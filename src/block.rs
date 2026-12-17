@@ -256,7 +256,7 @@ impl<'a> Part<'a> {
     /// or tightly packed 16/32-byte slots).
     #[inline]
     pub(crate) unsafe fn from_checked_slots(bytes: &'a [u8], message_len: usize, slot: usize) -> Self {
-        let valid_layout = (slot == blocks_per(message_len) * BLOCK_LEN) || (slot == message_len && matches!(message_len, 16 | 32));
+        let valid_layout = (blocks_per(message_len).checked_mul(BLOCK_LEN) == Some(slot)) || (slot == message_len && matches!(message_len, 16 | 32));
         assert!(slot > 0 && valid_layout && bytes.len() % slot == 0, "checked part must hold whole valid slots");
         Part { bytes, message_len, slot }
     }
@@ -442,6 +442,26 @@ mod test {
         for i in 0..count {
             let want = *crate::convenience::hash(&chunks[i]).as_bytes();
             assert_eq!(out[i], want);
+        }
+    }
+
+    #[test]
+    fn part_from_checked_slots_refuses_overflow_near_usize_max() {
+        for message_len in [usize::MAX, usize::MAX - 62, usize::MAX - 63] {
+            for slot in [0usize, 16, 32, 64] {
+                let Err(err) = std::panic::catch_unwind(|| {
+                    // Sound: testing the refusal panic on overflowing `message_len`; empty slice has no elements.
+                    unsafe { Part::from_checked_slots(&[], message_len, slot) }
+                }) else {
+                    panic!("Part::from_checked_slots must refuse message_len={message_len}, slot={slot}");
+                };
+                let msg =
+                    err.downcast_ref::<&str>().copied().or_else(|| err.downcast_ref::<std::string::String>().map(std::string::String::as_str)).unwrap_or("");
+                assert!(
+                    msg.contains("checked part must hold whole valid slots"),
+                    "expected layout assertion for message_len={message_len}, slot={slot}, got: {msg:?}"
+                );
+            }
         }
     }
 }

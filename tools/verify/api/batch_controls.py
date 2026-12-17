@@ -49,8 +49,16 @@ CASES: tuple[tuple[str, str, str, str, str, str], ...] = (
     (
         'part_from_checked_slots_allow_48',
         'src/block.rs',
+        '        let valid_layout = (blocks_per(message_len).checked_mul(BLOCK_LEN) == Some(slot)) || (slot == message_len && matches!(message_len, 16 | 32));',
+        '        let valid_layout = (blocks_per(message_len).checked_mul(BLOCK_LEN) == Some(slot)) || (slot == message_len && matches!(message_len, 16 | 32 | 48));',
+        'BlockSlots',
+        'dev',
+    ),
+    (
+        'part_from_checked_slots_unchecked_mul',
+        'src/block.rs',
+        '        let valid_layout = (blocks_per(message_len).checked_mul(BLOCK_LEN) == Some(slot)) || (slot == message_len && matches!(message_len, 16 | 32));',
         '        let valid_layout = (slot == blocks_per(message_len) * BLOCK_LEN) || (slot == message_len && matches!(message_len, 16 | 32));',
-        '        let valid_layout = (slot == blocks_per(message_len) * BLOCK_LEN) || (slot == message_len && matches!(message_len, 16 | 32 | 48));',
         'BlockSlots',
         'dev',
     ),

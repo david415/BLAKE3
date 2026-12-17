@@ -339,11 +339,12 @@ theorem finalize_xof_c2sp [rt : IncRuntime] (hc : IncContract rt)
   simp only [incremental.Hasher.finalize_xof, incremental.Hasher.assert_not_poisoned, hok,
              hro, OutputReader.new, hc.output_reader_new_exact, bind_ok]
 
-/-- **Theorem (`IncVerify.update_c2sp`):** Public `Hasher::update` appends
-    `input` to `hasherBytes h` (whether `count = 0` with or without `prefetch_cold`,
-    or `count > 0`) while preserving `HasherWF`, `domain`, `platform`, and `state`. -/
+/-- **Theorem (`IncVerify.update_c2sp`):** For any non-poisoned `Hasher`,
+    public `Hasher::update` appends `input` to `hasherBytes h` (whether
+    `count = 0` with or without `prefetch_cold`, or `count > 0`) while
+    preserving `HasherWF`, `domain`, `platform`, and `state`. -/
 theorem update_c2sp [rt : IncRuntime] (hc : IncContract rt)
-    (h : incremental.Hasher) (inp : S U8) (hwf : HasherWF h)
+    (h : incremental.Hasher) (inp : S U8) (hwf : HasherWF h) (hnp : h.state ≠ 255#u8)
     (hroom : (hasherBytes h).length + inp.val.length < 2 ^ 64) :
     ∃ h', incremental.Hasher.update h inp = ok (h', fun x => x) ∧
       HasherWF h' ∧ h'.core.domain = h.core.domain ∧
@@ -361,8 +362,13 @@ theorem update_c2sp [rt : IncRuntime] (hc : IncContract rt)
   have hcount : incremental.Hasher.count h = ok tot := by
     simp only [incremental.Hasher.count, hccnt_ok, incremental.stage.Stage.len, hsl_ok,
                Std.lift, And.intro ht_ok ht_w, bind_ok]
-  obtain ⟨rem, h', hgp_ok, hwf', hdom', hplat', hst', hbytes'⟩ :=
-    hc.gather_part_exact h inp none false hwf hroom
+  obtain ⟨rem, h', consumed, hgp_ok, hsplit, hrem_empty, hwf', hdom', hplat', hst', hbytes'⟩ :=
+    hc.gather_part_exact h inp none false hwf hnp hroom
+  have hcons : consumed = inp.val := by
+    have hr := hrem_empty rfl
+    rw [hr, List.append_nil] at hsplit
+    exact hsplit.symm
+  rw [hcons] at hbytes'
   have hgather : incremental.Hasher.gather h inp none = ok (h', fun x => x) := by
     simp only [incremental.Hasher.gather, incremental.Hasher.gather_part, hgp_ok, bind_ok]; rfl
   refine ⟨h', ?_, hwf', hdom', hplat', hst', hbytes'⟩
@@ -468,8 +474,8 @@ theorem update_split_c2sp [rt : IncRuntime] (hc : IncContract rt)
       incremental.Hasher.update h1 b = ok (h2, fun x => x) ∧
       incremental.Hasher.finalize h2 = ok d ∧
       d.val.map byte = c2spHash h.core.domain.key h.core.domain.flags (hasherBytes h ++ a.val ++ b.val) := by
-  obtain ⟨h1, hu1, hwf1, hdom1, _, hst1, hb1⟩ := update_c2sp hc h a hwf (by omega)
-  obtain ⟨h2, hu2, hwf2, hdom2, _, hst2, hb2⟩ := update_c2sp hc h1 b hwf1
+  obtain ⟨h1, hu1, hwf1, hdom1, _, hst1, hb1⟩ := update_c2sp hc h a hwf hnp (by omega)
+  obtain ⟨h2, hu2, hwf2, hdom2, _, hst2, hb2⟩ := update_c2sp hc h1 b hwf1 (by rw [hst1]; exact hnp)
     (by rw [hb1, List.length_append]; omega)
   obtain ⟨d, hfin, hd⟩ := finalize_c2sp hc h2 hwf2 (by rw [hst2, hst1]; exact hnp)
   refine ⟨h1, h2, d, hu1, hu2, hfin, ?_⟩

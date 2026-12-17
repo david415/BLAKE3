@@ -17,6 +17,9 @@ CASES = [
     ('shortcut', 'tree.rs', '        if input.len().is_power_of_two() {\n'
      '            assert_eq!(n, degree, "a whole subtree cut fills degree values");\n        }\n',
      '', 'dev', 'Walk-Steps'),
+    ('shortcut-min', 'tree.rs', 'assert!((2..=degree).contains(&n), "a multi-chunk subtree cut returns 2 to degree values");',
+     'assert!((1..=degree).contains(&n), "a multi-chunk subtree cut returns 2 to degree values");',
+     'dev', 'Walk-Steps'),
     ('distance', 'tree.rs', 'wide(k, a, b.len() + ahead, counter, lo)',
      'wide(k, a, ahead, counter, lo)', 'dev', 'Walk-Wide'),
     ('root', 'lib.rs', 'const ROOT: u8 = 1 << 3;', 'const ROOT: u8 = 1 << 2;', 'dev', 'Packed'),

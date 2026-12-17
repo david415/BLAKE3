@@ -46,19 +46,19 @@ theorem advance (t : U64) (l : Usize) (n : Nat) (hl : l.val = 1024*n) (h : t.val
 
 private theorem contains (w n : Usize) :
     core.ops.range.RangeInclusive.contains core.cmp.PartialOrdUsize core.cmp.PartialOrdUsize
-      core.cmp.PartialOrdUsize ⟨1#usize,w,false⟩ n = ok (decide (1 ≤ n.val ∧ n.val ≤ w.val)) := by
-  by_cases pos : 1 ≤ n.val <;>
+      core.cmp.PartialOrdUsize ⟨2#usize,w,false⟩ n = ok (decide (2 ≤ n.val ∧ n.val ≤ w.val)) := by
+  by_cases pos : 2 ≤ n.val <;>
     simp [core.ops.range.RangeInclusive.contains,liftFun2,core.cmp.impls.PartialOrdUsize.le,pos]
 
-/-- The checks the Rust code actually makes, independently of Laws. On a
-    non-power-of-two input even a one-slot shortcut passes these checks.
-    A correct callback must do more for the walk to return two children. -/
+/-- The checks the Rust code actually makes, independently of Laws: any
+    multi-chunk shortcut must return at least 2 and at most `degree` slots,
+    and on power-of-two inputs must fill all `degree` slots. -/
 theorem shortcut {K : Type} {ops : tree.Kernels K} {k : K} {w m : Usize}
     {x : Input} {ahead : Usize} {t : U64} {out buf : Row}
     (degree : ops.degree k = ok w) (valid : Degree w.val) (long : w.val < count x)
     (run : ops.subtree k x ahead t out = ok (some m,buf)) :
     tree.wide ops k x ahead t out =
-      if 1 ≤ m.val ∧ m.val ≤ w.val then
+      if 2 ≤ m.val ∧ m.val ≤ w.val then
         if x.val.length.isPowerOfTwo ∧ m ≠ w then fail .panic else ok (m,buf)
       else fail .assertionFailure := by
   have lo := valid.lo

@@ -1,6 +1,6 @@
 import ManySlots
 
-/-! Top-level claims manifest for `tools/verify/api/batch/` (26 zero-runtime-axiom
+/-! Top-level claims manifest for `tools/verify/api/batch/` (27 zero-runtime-axiom
     statements across 15 unmodified `blake3-servil-core` `block.rs` & `many.rs`
     roots, zero `src/` edits). -/
 open BatchVerify
@@ -14,6 +14,7 @@ open BatchVerify
 #print axioms BatchVerify.batch_accessors_exact
 #print axioms BatchVerify.part_from_checked_slots_valid
 #print axioms BatchVerify.part_from_checked_slots_refuses
+#print axioms BatchVerify.part_from_checked_slots_refuses_overflow
 #print axioms BatchVerify.prepared_part_exact
 #print axioms BatchVerify.prepared_part_refuses_inverted
 #print axioms BatchVerify.prepared_part_refuses_oob

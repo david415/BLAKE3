@@ -25,7 +25,7 @@ pub trait Kernels {
     /// caller's input follow `input`.
     ///
     /// Called only when `input.len() > self.degree() * CHUNK_LEN`. When it
-    /// returns `Some(n)`, `n` must be in `1..=self.degree()`, and for a whole
+    /// returns `Some(n)`, `n` must be in `2..=self.degree()`, and for a whole
     /// power-of-two subtree (`input.len().is_power_of_two()`) `n` must equal
     /// `self.degree()` so `wide` can join the right subtree directly at
     /// `cvs[self.degree()..]`.
@@ -41,7 +41,7 @@ pub trait Kernels {
 }
 
 /// The largest power of two strictly below `n` (`n >= 2`), in chunks/leaves:
-/// the single source of truth shared by `tree::left_len` and `each::subtree`.
+/// shared with `each::subtree` (`tree::left_len` delegates to `throughput::left_len`).
 #[inline]
 pub(crate) const fn left_chunks(n: usize) -> usize {
     assert!(n >= 2, "left_chunks requires at least 2 leaves");
@@ -68,7 +68,7 @@ pub fn wide<K: Kernels>(k: &K, input: &[u8], ahead: usize, counter: u64, out: &m
         return k.chunks(input, counter, out);
     }
     if let Some(n) = k.subtree(input, ahead, counter, out) {
-        assert!((1..=degree).contains(&n), "a subtree cut returns 1 to degree values");
+        assert!((2..=degree).contains(&n), "a multi-chunk subtree cut returns 2 to degree values");
         if input.len().is_power_of_two() {
             assert_eq!(n, degree, "a whole subtree cut fills degree values");
         }
@@ -318,6 +318,39 @@ mod test {
         let input = [0u8; 8 * CHUNK_LEN];
         let mut out = [[0u8; OUT_LEN]; 4];
         wide(&ShortCut, &input, 0, 0, &mut out);
+    }
+
+    #[test]
+    #[should_panic(expected = "a multi-chunk subtree cut returns 2 to degree values")]
+    fn wide_rejects_a_one_slot_non_power_of_two_subtree_cut() {
+        struct OneSlotCut;
+        impl Kernels for OneSlotCut {
+            fn degree(&self) -> usize {
+                4
+            }
+            fn chunks(&self, input: &[u8], _: u64, _: &mut [Cv]) -> usize {
+                input.len().div_ceil(CHUNK_LEN)
+            }
+            fn parents(&self, children: &[Cv], _: &mut [Cv]) -> usize {
+                children.len().div_ceil(2)
+            }
+            fn subtree(&self, _: &[u8], _: usize, _: u64, _: &mut [Cv]) -> Option<usize> {
+                Some(1)
+            }
+            fn children(&self, _: &[u8], _: usize, _: u64) -> Option<[Cv; 2]> {
+                None
+            }
+            fn chunk_root(&self, _: &[u8]) -> Cv {
+                [0; OUT_LEN]
+            }
+            fn parent_root(&self, _: &[Cv; 2]) -> Cv {
+                [0; OUT_LEN]
+            }
+        }
+        // 5 chunks (non-power-of-two, > degree 4): returning 1 slot violates the 2..=degree cut invariant.
+        let input = [0u8; 5 * CHUNK_LEN];
+        let mut out = [[0u8; OUT_LEN]; 4];
+        wide(&OneSlotCut, &input, 0, 0, &mut out);
     }
 
     #[test]

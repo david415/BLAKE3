@@ -1,5 +1,5 @@
 """Extract unmodified blake3-servil-core batch/slot/Prepared/SME2-sizing APIs
-(src/block.rs and src/many.rs) with Charon + Aeneas, prove 26 zero-runtime-axiom
+(src/block.rs and src/many.rs) with Charon + Aeneas, prove 27 zero-runtime-axiom
 Lean claims, and replay the exported proof certificate with leanchecker in both
 dev and release profiles.
 
@@ -65,6 +65,7 @@ CLAIMS = (
     'BatchVerify.batch_accessors_exact',
     'BatchVerify.part_from_checked_slots_valid',
     'BatchVerify.part_from_checked_slots_refuses',
+    'BatchVerify.part_from_checked_slots_refuses_overflow',
     'BatchVerify.prepared_part_exact',
     'BatchVerify.prepared_part_refuses_inverted',
     'BatchVerify.prepared_part_refuses_oob',
@@ -113,6 +114,10 @@ open Aeneas Aeneas.Std Result batch_api BatchVerify
       (slot.val = slotLenNat message_len.val ∨ packedProp message_len.val slot.val) →
       bytes.val.length % slot.val = 0 →
       block.Part.from_checked_slots bytes message_len slot = ok { bytes, message_len, slot })
+#check (part_from_checked_slots_refuses_overflow :
+    ∀ (bytes : Slice U8) (message_len slot : Usize),
+      UScalar.max .Usize - 63 < message_len.val →
+      block.Part.from_checked_slots bytes message_len slot = fail .assertionFailure)
 #check (assert_slots_valid :
     ∀ (input : Slice U8) (len slot count : Usize),
       len.val ≤ UScalar.max .Usize - 63 →
@@ -189,7 +194,7 @@ def check_profile_delta(dev_dir: Path, rel_dir: Path) -> dict:
     ops = ('wrapping_add', 'wrapping_sub', 'wrapping_mul', 'wrapping_shl', 'wrapping_shr')
     dw = sum(df.count(w) for w in ops)
     rw = sum(rf.count(w) for w in ops)
-    assert dw == 2 and rw == 5, (dw, rw)
+    assert dw == 2 and rw == 4, (dw, rw)
     return {
         'types_identical': True,
         'dev_massert': dm,

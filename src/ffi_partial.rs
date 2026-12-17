@@ -54,6 +54,10 @@ fn rotation<const W: usize>(r: u32) -> [u32; W] {
 /// `W - 1` whole chunks. Kept safe (using a non-generic function pointer `run`
 /// so only `W` in `{4, 8, 16}` is monomorphized while `cargo-mutants` covers
 /// all parameter/flag/output logic).
+///
+/// Precondition: the live chunk counters `counter..=counter + whole.len()`
+/// fit in `u64` (checked in debug builds); unused lanes past `whole.len()`
+/// wrap harmlessly and their outputs are discarded.
 fn hash_chunks_with_partial<const W: usize>(
     run: fn(&mut Params<W>),
     whole: &[&[u8; CHUNK_LEN]],
@@ -65,6 +69,8 @@ fn hash_chunks_with_partial<const W: usize>(
 ) {
     let n = whole.len();
     assert!((1..W).contains(&n) && (1..CHUNK_LEN).contains(&partial.len()) && out.len() >= (n + 1) * OUT_LEN);
+    // Debug-only: callers keep live chunk counters below 2^54 (BLAKE3's message limit); release pays nothing to re-check.
+    debug_assert!(counter.checked_add(n as u64).is_some(), "live chunk counters must fit in u64");
     // The partial chunk zero-padded to a whole one, so its lane reads
     // within bounds after its last block; the lanes past it read it too.
     let mut padded = [0u8; CHUNK_LEN];
@@ -79,8 +85,8 @@ fn hash_chunks_with_partial<const W: usize>(
         rot16: rotation(2),
         rot8: rotation(1),
         ctr: [
-            core::array::from_fn(|j| u32::from_le_bytes((counter + j as u64).to_le_bytes()[..4].try_into().unwrap())),
-            core::array::from_fn(|j| u32::from_le_bytes((counter + j as u64).to_le_bytes()[4..].try_into().unwrap())),
+            core::array::from_fn(|j| u32::from_le_bytes(counter.wrapping_add(j as u64).to_le_bytes()[..4].try_into().unwrap())),
+            core::array::from_fn(|j| u32::from_le_bytes(counter.wrapping_add(j as u64).to_le_bytes()[4..].try_into().unwrap())),
         ],
         lens: [[64; W]; 16],
         flags: [[flags; W]; 16],
@@ -386,6 +392,39 @@ mod test {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// Unused physical lanes past `whole + 1` must never overflow when all
+    /// live chunk counters fit in `u64` (`counter + whole <= u64::MAX`).
+    #[test]
+    fn test_partial_kernels_near_u64_max_no_dummy_lane_overflow() {
+        let mut input = [0u8; 16 * CHUNK_LEN];
+        crate::test::paint_test_input(&mut input);
+        let kernels: &[(usize, unsafe fn(&[&[u8; CHUNK_LEN]], &[u8], &CVWords, u64, u8, &mut [u8]), bool)] = &[
+            (4, hash_chunks_with_partial_sse41, crate::platform::sse41_detected()),
+            (8, hash_chunks_with_partial_avx2, crate::platform::avx2_detected()),
+            (4, hash_chunks_with_partial_avx512_4, crate::platform::avx512_detected()),
+            (8, hash_chunks_with_partial_avx512_8, crate::platform::avx512_detected()),
+            (16, hash_chunks_with_partial_avx512_16, crate::platform::avx512_detected()),
+        ];
+        for &(w, kernel, present) in kernels {
+            if !present {
+                continue;
+            }
+            for whole in [1usize, w - 2].into_iter().filter(|&n| (1..w).contains(&n)) {
+                let counter = u64::MAX - (whole as u64);
+                let chunks: std::vec::Vec<&[u8; CHUNK_LEN]> = input.chunks_exact(CHUNK_LEN).take(whole).map(|c| c.try_into().unwrap()).collect();
+                let rest = &input[whole * CHUNK_LEN..][..257];
+                let mut out = [0u8; 16 * OUT_LEN];
+                // Sound: the CPU has the kernel's instructions.
+                unsafe { kernel(&chunks, rest, crate::IV, counter, crate::KEYED_HASH, &mut out) };
+                for (i, chunk) in input[..whole * CHUNK_LEN + 257].chunks(CHUNK_LEN).enumerate() {
+                    let mut state = crate::ChunkState::new(crate::IV, counter + i as u64, crate::KEYED_HASH, crate::platform::Platform::SSE41);
+                    state.update(chunk);
+                    assert_eq!(&out[i * OUT_LEN..][..OUT_LEN], &state.output().chaining_value(), "w={w}, whole={whole}, chunk={i}");
                 }
             }
         }

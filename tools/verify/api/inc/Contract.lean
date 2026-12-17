@@ -191,12 +191,14 @@ structure IncContract (rt : IncRuntime) : Prop where
       c'.chunk_state.platform = c.chunk_state.platform ∧
       coreBytes c' = coreBytes c ++ inp.val
   gather_part_exact : ∀ h inp pl hold,
-    HasherWF h → (hasherBytes h).length + inp.val.length < 2 ^ 64 →
-    ∃ rem h', rt.gather_part h inp pl hold = ok (rem, h') ∧
+    HasherWF h → h.state ≠ 255#u8 → (hasherBytes h).length + inp.val.length < 2 ^ 64 →
+    ∃ rem h' consumed, rt.gather_part h inp pl hold = ok (rem, h') ∧
+      inp.val = consumed ++ rem.val ∧
+      (hold = false → rem.val = []) ∧
       HasherWF h' ∧ h'.core.domain = h.core.domain ∧
       h'.core.chunk_state.platform = h.core.chunk_state.platform ∧
       h'.state = h.state ∧
-      hasherBytes h' = hasherBytes h ++ inp.val
+      hasherBytes h' = hasherBytes h ++ consumed
   output_root_hash_exact : ∀ o,
     ∃ h : inc_api.Hash, rt.output_root_hash o = ok h ∧
       h.val.map byte = c2spHash o.key o.flags o.msg
@@ -334,7 +336,7 @@ theorem runtime_consistent : ∃ rt : IncRuntime, IncContract rt := by
     · rw [List.length_take, UScalar.ofNatCore_val_eq]; omega
     · rw [UScalar.ofNatCore_val_eq, List.length_drop]; omega
     · unfold coreBytes; exact List.take_append_drop _ _
-  · intro h inp _ _ hwf hlt
+  · intro h inp _ _ hwf _ hlt
     set all := hasherBytes h ++ inp.val
     have hall_lt : all.length < 2 ^ 64 := by simp [all]; exact hlt
     have hch_lt : all.length / 1024 < 2 ^ 64 := by omega
@@ -344,14 +346,15 @@ theorem runtime_consistent : ∃ rt : IncRuntime, IncContract rt := by
           UScalar.ofNatCore (all.length / 1024) (by rw [UScalarTy.U64_numBits_eq]; exact hch_lt),
           h.core.domain.flags, h.core.chunk_state.platform, all.drop (1024 * (all.length / 1024))⟩,
         cv_stack := ⟨h.core.cv_stack.entries, all.take (1024 * (all.length / 1024))⟩ }
-    refine ⟨Slice.from [] (Nat.zero_le _), { h with core := c', stage := ⟨[]⟩ },
+    refine ⟨Slice.from [] (Nat.zero_le _), { h with core := c', stage := ⟨[]⟩ }, inp.val,
             by change (if h : _ then _ else _) = _; rw [dite_eq_left hch_lt],
+            by simp [Slice.from_val], fun _ => by simp [Slice.from_val],
             ⟨⟨rfl, rfl, ?_, ?_, ?_⟩, by simp, ?_⟩, rfl, rfl, rfl, ?_⟩
     · rw [List.length_drop]; omega
     · rw [List.length_take, UScalar.ofNatCore_val_eq]; omega
     · rw [UScalar.ofNatCore_val_eq, List.length_drop]; omega
     · unfold coreBytes; rw [List.take_append_drop]; simp; exact hall_lt
-    · unfold hasherBytes coreBytes; rw [List.take_append_drop]; simp [all]
+    · unfold hasherBytes coreBytes; rw [List.take_append_drop]; simp [all, hasherBytes, coreBytes, List.append_assoc]
   · intro o; refine ⟨_, rfl, ?_⟩; rw [Std.Array.from_val]; exact map_byte_u8of _
   · intro _ inp key flags _; refine ⟨_, rfl, ?_⟩; rw [Std.Array.from_val]; exact map_byte_u8of _
 

@@ -235,6 +235,10 @@ theorem part_from_checked_slots_valid (bytes : Slice U8) (message_len slot : Usi
   obtain ⟨sb, hsb, hsbv⟩ := mul_usize_both bp 64#usize hmul_le
   have hsb_eq : sb.val = slotLenNat message_len.val := by
     rw [hsbv, hbpv]; unfold slotLenNat; change blocksPerNat message_len.val * 64 = 64 * _; omega
+  have hcm : Usize.checked_mul bp 64#usize = some sb := by
+    unfold Usize.checked_mul core.num.checked_mul_UScalar
+    change Option.ofResult (bp * 64#usize) = some sb
+    rw [hsb.1]; rfl
   have hslot_pos : 0 < slot.val := by
     rcases hlayout with h | ⟨h16 | h32, hs⟩
     · rw [h]; unfold slotLenNat blocksPerNat; omega
@@ -245,22 +249,32 @@ theorem part_from_checked_slots_valid (bytes : Slice U8) (message_len slot : Usi
     (UScalar.rem_spec (x := Slice.len bytes) (y := slot) (by omega))
   have hrem0 : rem = 0#usize := UScalar.eq_of_val_eq (by rw [hremv]; exact hdiv)
   unfold block.Part.from_checked_slots
-  simp only [hbp, bind_ok, block_len_eq, hsb]
+  simp only [hbp, bind_ok, block_len_eq, hcm, Std.lift]
   rcases hlayout with hwhole | ⟨h16 | h32, hs⟩
-  · have hseq : slot = sb := UScalar.eq_of_val_eq (by rw [hwhole, hsb_eq])
-    rw [ite_eq_left hseq]
-    simp only [bind_ok, massert, hgt0, ↓reduceIte, hrem, hrem0]
-  · have hne : slot ≠ sb := fun e => by
+  · have hseq : sb = slot := UScalar.eq_of_val_eq (by rw [hwhole, hsb_eq])
+    have heq : core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqUsize
+        (some sb) (some slot) = ok true := by
+      simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq, hseq]
+    simp only [heq, bind_ok, ↓reduceIte, massert, hgt0, hrem, hrem0]
+  · have hne : sb ≠ slot := fun e => by
       have hv := congrArg UScalar.val e
       rw [hs, hsb_eq, h16] at hv; unfold slotLenNat blocksPerNat at hv; omega
+    have heq : core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqUsize
+        (some sb) (some slot) = ok false := by
+      simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq, hne]
     have hsm : slot = message_len := UScalar.eq_of_val_eq hs
-    rw [ite_eq_right hne, ite_eq_left hsm, h16]
+    rw [heq]; simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]
+    rw [ite_eq_left hsm, h16]
     simp only [bind_ok, massert, hgt0, ↓reduceIte, hrem, hrem0]
-  · have hne : slot ≠ sb := fun e => by
+  · have hne : sb ≠ slot := fun e => by
       have hv := congrArg UScalar.val e
       rw [hs, hsb_eq, h32] at hv; unfold slotLenNat blocksPerNat at hv; omega
+    have heq : core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqUsize
+        (some sb) (some slot) = ok false := by
+      simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq, hne]
     have hsm : slot = message_len := UScalar.eq_of_val_eq hs
-    rw [ite_eq_right hne, ite_eq_left hsm, h32]
+    rw [heq]; simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]
+    rw [ite_eq_left hsm, h32]
     simp only [bind_ok, massert, hgt0, ↓reduceIte, hrem, hrem0]
 
 /-- **Theorem (`BatchVerify.part_from_checked_slots_refuses`):** (`BLAKE3 #458`)
@@ -279,15 +293,22 @@ theorem part_from_checked_slots_refuses (bytes : Slice U8) (message_len slot : U
   obtain ⟨sb, hsb, hsbv⟩ := mul_usize_both bp 64#usize hmul_le
   have hsb_eq : sb.val = slotLenNat message_len.val := by
     rw [hsbv, hbpv]; unfold slotLenNat; change blocksPerNat message_len.val * 64 = 64 * _; omega
+  have hcm : Usize.checked_mul bp 64#usize = some sb := by
+    unfold Usize.checked_mul core.num.checked_mul_UScalar
+    change Option.ofResult (bp * 64#usize) = some sb
+    rw [hsb.1]; rfl
   unfold block.Part.from_checked_slots
-  simp only [hbp, bind_ok, block_len_eq, hsb]
+  simp only [hbp, bind_ok, block_len_eq, hcm, Std.lift]
   by_cases hs0 : slot.val = 0
   · have hngt : ¬ (slot > 0#usize) := by
       intro h; have := (UScalar.lt_equiv ..).mp h; change 0 < slot.val at this; omega
-    have hne : slot ≠ sb := fun e => by
+    have hne : sb ≠ slot := fun e => by
       have hv := congrArg UScalar.val e
       rw [hs0, hsb_eq] at hv; unfold slotLenNat blocksPerNat at hv; omega
-    rw [ite_eq_right hne]
+    have heq : core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqUsize
+        (some sb) (some slot) = ok false := by
+      simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq, hne]
+    simp only [heq, bind_ok, Bool.false_eq_true, ↓reduceIte]
     by_cases hsm : slot = message_len
     · have hm0 : message_len.val = 0 := by rw [← hsm, hs0]
       rw [ite_eq_left hsm, hm0]
@@ -307,23 +328,36 @@ theorem part_from_checked_slots_refuses (bytes : Slice U8) (message_len slot : U
         have hv := congrArg UScalar.val e
         rw [hremv] at hv; exact hmod_nz hv
       rcases hlay with hwhole | ⟨h16 | h32, hs⟩
-      · have hseq : slot = sb := UScalar.eq_of_val_eq (by rw [hwhole, hsb_eq])
-        rw [ite_eq_left hseq]
-        simp only [bind_ok, massert, hgt0, ↓reduceIte, hrem, hrem_ne, bind_fail]
-      · have hne : slot ≠ sb := fun e => by
+      · have hseq : sb = slot := UScalar.eq_of_val_eq (by rw [hwhole, hsb_eq])
+        have heq : core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqUsize
+            (some sb) (some slot) = ok true := by
+          simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq, hseq]
+        simp only [heq, bind_ok, ↓reduceIte, massert, hgt0, hrem, hrem_ne, bind_fail]
+      · have hne : sb ≠ slot := fun e => by
           have hv := congrArg UScalar.val e
           rw [hs, hsb_eq, h16] at hv; unfold slotLenNat blocksPerNat at hv; omega
+        have heq : core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqUsize
+            (some sb) (some slot) = ok false := by
+          simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq, hne]
         have hsm : slot = message_len := UScalar.eq_of_val_eq hs
-        rw [ite_eq_right hne, ite_eq_left hsm, h16]
+        rw [heq]; simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]
+        rw [ite_eq_left hsm, h16]
         simp only [bind_ok, massert, hgt0, ↓reduceIte, hrem, hrem_ne, bind_fail]
-      · have hne : slot ≠ sb := fun e => by
+      · have hne : sb ≠ slot := fun e => by
           have hv := congrArg UScalar.val e
           rw [hs, hsb_eq, h32] at hv; unfold slotLenNat blocksPerNat at hv; omega
+        have heq : core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqUsize
+            (some sb) (some slot) = ok false := by
+          simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq, hne]
         have hsm : slot = message_len := UScalar.eq_of_val_eq hs
-        rw [ite_eq_right hne, ite_eq_left hsm, h32]
+        rw [heq]; simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]
+        rw [ite_eq_left hsm, h32]
         simp only [bind_ok, massert, hgt0, ↓reduceIte, hrem, hrem_ne, bind_fail]
-    · have hne : slot ≠ sb := fun e => hlay (Or.inl (by rw [e, hsb_eq]))
-      rw [ite_eq_right hne]
+    · have hne : sb ≠ slot := fun e => hlay (Or.inl (by rw [← e, hsb_eq]))
+      have heq : core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqUsize
+          (some sb) (some slot) = ok false := by
+        simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq, hne]
+      simp only [heq, bind_ok, Bool.false_eq_true, ↓reduceIte]
       by_cases hsm : slot = message_len
       · have hnot16 : message_len.val ≠ 16 := fun h => hlay (Or.inr ⟨Or.inl h, congrArg UScalar.val hsm⟩)
         have hnot32 : message_len.val ≠ 32 := fun h => hlay (Or.inr ⟨Or.inr h, congrArg UScalar.val hsm⟩)
@@ -334,6 +368,40 @@ theorem part_from_checked_slots_refuses (bytes : Slice U8) (message_len slot : U
         · simp only [bind_ok, massert, hgt0, ↓reduceIte, Bool.false_eq_true, bind_fail]
       · rw [ite_eq_right hsm]
         simp only [bind_ok, massert, hgt0, ↓reduceIte, Bool.false_eq_true, bind_fail]
+
+/-- **Theorem (`BatchVerify.part_from_checked_slots_refuses_overflow`):** When
+    `message_len > Usize.max - 63`, `blocks_per(message_len).checked_mul(64)`
+    returns `none` and `Part::from_checked_slots` refuses every `slot` with
+    `assertionFailure` in both `dev` and `release` (never wrapping). -/
+theorem part_from_checked_slots_refuses_overflow (bytes : Slice U8) (message_len slot : Usize)
+    (hover : UScalar.max .Usize - 63 < message_len.val) :
+    block.Part.from_checked_slots bytes message_len slot = fail .assertionFailure := by
+  obtain ⟨bp, hbp, hbpv⟩ := blocks_per_exact message_len
+  have hmax_mod : (UScalar.max .Usize + 1) % 64 = 0 := by
+    rw [UScalar.max]
+    rcases System.Platform.numBits_eq with e | e <;> (rw [UScalarTy.Usize_numBits_eq, e]; decide)
+  have hcm : Usize.checked_mul bp 64#usize = none := by
+    have hspec := Usize.checked_mul_bv_spec bp 64#usize
+    cases h : Usize.checked_mul bp 64#usize with
+    | none => rfl
+    | some z =>
+      rw [h] at hspec
+      have hz : z.val < 2 ^ UScalarTy.Usize.numBits := z.hBounds
+      have hzv : z.val = bp.val * 64 := hspec.2.1
+      have hbp_eq : bp.val = max 1 ((message_len.val + 63) / 64) := hbpv
+      rw [UScalar.max] at hover hmax_mod
+      omega
+  have heq : core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqUsize
+      none (some slot) = ok false := rfl
+  have hge := usize_max_ge_2_32
+  have hnot16 : message_len.val ≠ 16 := by omega
+  have hnot32 : message_len.val ≠ 32 := by omega
+  unfold block.Part.from_checked_slots
+  simp only [hbp, bind_ok, block_len_eq, hcm, Std.lift, heq, Bool.false_eq_true, ↓reduceIte,
+             ite_self]
+  by_cases hs0 : slot > 0#usize
+  · simp only [massert, hs0, ↓reduceIte, bind_ok, bind_fail]
+  · simp only [massert, hs0, ↓reduceIte, bind_fail]
 
 /-- **Theorem (`BatchVerify.prepared_part_exact`):** For any `Prepared` batch
     with `slot > 0` and `start ≤ end_ ≤ bytes.len / slot`, `Prepared::part`
