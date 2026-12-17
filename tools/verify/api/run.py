@@ -322,6 +322,23 @@ def ensure_lean(toolchain_dir: Path, url: str, expected_sha256: str) -> Path:
     return lean_bin
 
 
+def _run_lake_bootstrap(cmd: list[str], cwd: Path, env: dict[str, str], *, check: bool) -> subprocess.CompletedProcess[str]:
+    res = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if res.stdout:
+        print(res.stdout, end="", flush=True)
+    if res.returncode != 0:
+        out = res.stdout or ""
+        if "git-bolt" in out and ("partial" in out or "promisor" in out):
+            raise RuntimeError(
+                "lake failed to fetch pinned Mathlib because git-bolt's global hook rejects partial/promisor clones.\n"
+                "Run bootstrap once without global git config to populate the third-party toolchain cache, then retry:\n"
+                "  GIT_CONFIG_GLOBAL=/dev/null python3 -I -B tools/verify/api/run.py --bootstrap-only"
+            )
+        if check:
+            raise subprocess.CalledProcessError(res.returncode, cmd, output=res.stdout)
+    return res
+
+
 def ensure_aeneas(toolchain_dir: Path, lean_bin: Path, url: str, expected_sha256: str) -> Path:
     aeneas_root = toolchain_dir / f"aeneas-{AENEAS_TAG}"
     lean_backend = aeneas_root / "backends" / "lean"
@@ -356,8 +373,8 @@ def ensure_aeneas(toolchain_dir: Path, lean_bin: Path, url: str, expected_sha256
         env.pop(k, None)
     env["PATH"] = f"{lean_bin}{os.pathsep}{env.get('PATH', '')}"
     print("[bootstrap] fetching pinned Mathlib cache & building Aeneas Lean prelude...", flush=True)
-    subprocess.run([lake, "exe", "cache", "get"], cwd=lean_backend, env=env, check=False)
-    subprocess.run([lake, "build", "Aeneas"], cwd=lean_backend, env=env, check=True)
+    _run_lake_bootstrap([lake, "exe", "cache", "get"], lean_backend, env, check=False)
+    _run_lake_bootstrap([lake, "build", "Aeneas"], lean_backend, env, check=True)
     marker.write_text(json.dumps({"sha256": expected_sha256, "lean_commit": LEAN_COMMIT}) + "\n")
     return aeneas_root
 

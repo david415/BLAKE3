@@ -766,6 +766,29 @@ python3 tools/verify/api/run.py --suite stdio       # only owning batches and I/
 python3 tools/verify/api/run.py --controls          # also run every fault control (weekly CI)
 ```
 
+#### Local verify → compile → run on a fresh checkout
+
+To verify all twelve suites, prove the shipped release archive kernels,
+compile and run [`chunk_client.rs`](chunk_client.rs) directly against the
+retained `libblake3_servil_core.rlib` (no Cargo rebuild), and print the
+[`--guarantee`](#what-does-a-run-guarantee-a-caller) report on your own
+machine:
+
+```sh
+python3 -m venv ~/b3-verify && ~/b3-verify/bin/pip install z3-solver==5.4.1.0
+~/b3-verify/bin/python -I -B tools/verify/api/run.py \
+  --suite all-targets --arm-chunk --x86-chunk --guarantee --out-dir ~/tmp/b3-proof
+```
+
+If your account has `git-bolt`'s global hooks enabled, `lake` fetches pinned
+Mathlib as a partial/promisor clone which the `reference-transaction` hook
+refuses. Populate the third-party toolchain cache once without global git
+config, then run the command above normally:
+
+```sh
+GIT_CONFIG_GLOBAL=/dev/null ~/b3-verify/bin/python -I -B tools/verify/api/run.py --bootstrap-only
+```
+
 ### Manual driver invocation (bring your own toolchain)
 
 Supported host configurations: macOS (`otool`, `DYLD_LIBRARY_PATH`) and Linux (`ldd`, `LD_LIBRARY_PATH`), with CPython 3.11+, GNU `timeout` with `-k`, Rustup `nightly-2026-11-25` (rustc `739adecd4`, `rustc-dev`, `rust-src`, `llvm-tools`, plus the target's `rust-std`), Cargo cache populated for `tools/release/Cargo.lock`. No Cargo profile, flags, config or compiler overrides. If needed, use a separate populated `CARGO_HOME` with no config files and run in a directory with no parent Cargo config. Use Aeneas `nightly-2026.12.12-b89ab1e` and bundled Charon 0.1.341, including the built `backends/lean` and `.lake/packages` at its manifest revisions. Use the Lean 4.36.0 release (`611c117bf`) with `leanexport`, `leanchecker` and `leanchecker-paranoid`. These tools are isolated from the repository's other Lean pins. Do not update those pins.

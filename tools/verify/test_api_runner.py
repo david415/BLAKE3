@@ -532,6 +532,21 @@ class ApiRunnerTests(unittest.TestCase):
             self.assertEqual(clean["CARGO_HOME"], str(cargo_home.resolve()))
             self.assertTrue(clean["PATH"].startswith(f"{aeneas.resolve()}:"))
 
+    def test_lake_bootstrap_names_git_bolt_hook_and_workaround(self):
+        hook_msg = "error: this repository is a partial/promisor clone and git-bolt disables lazy network fetches\n"
+        with tempfile.TemporaryDirectory() as td:
+            cwd = Path(td)
+            hook_fail = subprocess.CompletedProcess(["lake", "exe", "cache", "get"], 1, stdout=hook_msg)
+            with patch.object(api_run.subprocess, "run", return_value=hook_fail), redirect_stdout(StringIO()):
+                with self.assertRaisesRegex(RuntimeError, r"(?s)git-bolt.*GIT_CONFIG_GLOBAL=/dev/null.*--bootstrap-only"):
+                    api_run._run_lake_bootstrap(["lake", "exe", "cache", "get"], cwd, {}, check=False)
+            # Non-hook cache miss still allowed when check=False, and raised when check=True.
+            plain_fail = subprocess.CompletedProcess(["lake", "exe", "cache", "get"], 1, stdout="cache miss\n")
+            with patch.object(api_run.subprocess, "run", return_value=plain_fail), redirect_stdout(StringIO()):
+                self.assertEqual(api_run._run_lake_bootstrap(["lake", "exe", "cache", "get"], cwd, {}, check=False).returncode, 1)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    api_run._run_lake_bootstrap(["lake", "build", "Aeneas"], cwd, {}, check=True)
+
 
 if __name__ == "__main__":
     unittest.main()
