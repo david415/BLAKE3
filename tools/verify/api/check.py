@@ -74,6 +74,7 @@ CLAIMS.update({'HashAll.one': ['Ready',UNROLLED], 'HashAll.one_plain': ['Ready',
                'HashAll.same': ['Ready',UNROLLED,ORDINARY],
                'HashAll.two': ['Ready','HashAll.Pairs','C1u'],
                'HashAll.many': ['Ready','HashAll.Available','C1','Walk.Batches'], 'HashAll.realized': [],
+               'HashAll.available': ['HashAll.Flag'],
                'HashAll.hash': ['HashAll.Inputs'], 'HashAll.configured': ['HashAll.Inputs','DomainOf'],
                'HashAll.plain': ['HashAll.Inputs'], 'HashAll.keyed': ['HashAll.Inputs'],
                'HashAll.prepared': ['HashAll.Inputs'], 'HashAll.derive': ['HashAll.Inputs','context_key']})

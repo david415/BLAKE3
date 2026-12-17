@@ -17,6 +17,20 @@ def Pairs (r : RootCalls) : Prop :=
 /-- Only success, not a particular platform, scheduling or cleanup law. -/
 def Available (r : RootCalls) : Prop := ∀ p large, ∃ turn, @platform.Sme2Turn.take r p large = ok turn
 
+/-- What the standard library owes for the turn flag: a load returns some
+    Bool and a store returns. Nothing about which value or about other threads. -/
+def Flag (r : RootCalls) : Prop :=
+  (∀ q o, ∃ b, r.load q o = ok b) ∧ ∀ q v o, r.store q v o = ok ()
+
+/-- Taking the turn is the extracted Rust. With those two replies it
+    returns for every platform and size. -/
+theorem available (r : RootCalls) (flag : Flag r) : Available r := by
+  intro p large
+  obtain ⟨b,read⟩ := flag.1 ⟨false⟩ .Relaxed
+  cases large <;> cases p <;> cases b <;> simp +instances [platform.Sme2Turn.take,platform.SME2_BUSY,
+    core.sync.atomic.AtomicBoolAlign1U8.new,core.sync.atomic.AtomicBoolAlign1U8.load,
+    core.sync.atomic.AtomicBoolAlign1U8.store,read,flag.2,trace.ran]
+
 theorem shortOutput (d : Walk.Domain) (x : Input) (short : x.val.length ≤ 1024) :
     (digest (chunk d x 0 0)).val.map byte = (Blake3.blake3 d.key d.mode (bytes x.val) 32).data.toList := by
   have n : count x = 1 := by unfold count; omega

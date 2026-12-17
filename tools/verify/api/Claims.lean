@@ -88,6 +88,7 @@ import Started
 #print axioms HashAll.two
 #print axioms HashAll.many
 #print axioms HashAll.realized
+#print axioms HashAll.available
 #print axioms HashAll.hash
 #print axioms HashAll.configured
 #print axioms HashAll.plain

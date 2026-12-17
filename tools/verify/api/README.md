@@ -251,21 +251,49 @@ After the proofs pass, [`--guarantee`](guarantee.py) reads the two exports
 that both kernel checkers accepted and prints every **result**: a checked
 theorem whose own statement names a public Rust function and a C2SP
 definition. Under each it lists the premises the driver declares, with
-bundles such as `Serial.Lower` expanded, in two groups:
+bundles such as `Serial.Lower` expanded, in four groups:
 
-- **checked against the release machine code**: the chunk-kernel premises,
-  and only when `--arm-chunk` or `--x86-chunk` ran in the same command. That
-  check is the Z3 tool, outside Lean.
-- **STILL ASSUMED**: everything else, for example successful detection, the
-  one-block compression kernels, the two-chunk helper and the batch kernels.
+- **checked against the release machine code**: the chunk-kernel and
+  one-block-kernel premises and x86-64 `pad_block`, and only when
+  `--arm-chunk` or `--x86-chunk` ran in the same command. That check is the
+  Z3 tool, outside Lean.
+- **the caller's obligation**: `initialize()` has returned and published a
+  platform. That is the crate's documented contract. `Launch.first` and
+  `Launch.published` show that an uncontended first call does so, inside the
+  startup model of [Initialize.lean](Initialize.lean).
+- **taken from the standard library**: that `AtomicBool::load` returns some
+  value and `AtomicBool::store` returns, for the SME2 turn flag. Nothing about
+  which value or about other threads.
+- **STILL ASSUMED**: everything else, for example the two-chunk helper, the
+  batch kernels and the x86-64 feature read.
 
-On Arm64 with `--arm-chunk`, `Launch.short` is the one result with nothing
-left in the second group: plain `hash` through 1,024 bytes inside the
-cold-start monitor of [Initialize.lean](Initialize.lean), and `hash_with`
-against the specification's output for its mode. On x86-64 with
-`--x86-chunk` the same result still assumes `pad_block`, and only for an
-empty or partial last block. `--require-closed` makes the command fail while any result
-has an assumed premise, so today it fails.
+A premise that is the conclusion of another checked theorem is listed
+through that theorem's own premises: `C1out` through `ChunkKernel.one`,
+`DomainOf` through `Entry.mode`, a successful `context_key` through
+`Entry.context`, and taking the SME2 turn (`HashAll.Available`) through
+`HashAll.available`, which follows the extracted `Sme2Turn::take`.
+`Entry.mode` and `Entry.context` cover every mode and context string, and a
+raw context string is hashed like any message, so they expand to
+`Serial.Lower`.
+The report fails unless each such theorem is claimed with exactly those
+premises and states that conclusion.
+
+The premises are declared in the drivers, not read from Lean, so the report
+holds every theorem it prints to its declaration. `Runtime`, `Pending`,
+`RootCalls` and `TweakGroups` are the only way the extracted Rust reaches
+anything outside it. In both exports, each constant in a printed theorem's
+hypotheses that depends on one of them, directly or through definitions,
+must belong to a declared premise, and each declared premise must be named by
+a hypothesis. A theorem with an undeclared hypothesis about a kernel, the
+startup word or the turn is an error. The match is by name: it does not
+compare how a hypothesis uses the constant, and it does not tell
+`ChunkKernel.Calls true` from `false`.
+
+With the chunk flag of its family, `Launch.short` is the result with nothing
+left in the caller's group or the last one: `initialize()`, then plain `hash`
+through 1,024 bytes, and `hash_with` against the specification's output for
+its mode, inside the cold-start monitor. `--require-closed` makes the command
+fail while any result has an assumed premise, so today it fails.
 
 The report reads statements, not meanings. It does not say for which inputs
 a theorem applies; read the theorem it names. A premise it does not know is
@@ -748,7 +776,7 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (125 statements, 64 fault controls):
+# AArch64 (126 statements, 65 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
 # x86-64 Linux & Intel macOS, controls on the Linux extraction (107 statements each, 35 fault controls):

@@ -16,9 +16,15 @@ import run as api_run
 import x86_check
 
 
-def export(folder, theorems):
-    """theorems: {name: (constants in the statement, constants only in the proof)}."""
+SERVICE = 'actual_api.RootCalls'
+
+
+def export(folder, theorems, given=None, plain=()):
+    """theorems: {name: (constants in the conclusion, constants only in the proof)}.
+    given: {name: constants in one hypothesis}. Every hypothesis constant is declared as a
+    definition over the service class, except those in `plain`, which name nothing."""
     rows, names, exprs = [{'meta': {}}], {'': 0}, []
+    given = given or {}
 
     def name(text):
         pre = 0
@@ -43,8 +49,17 @@ def export(folder, theorems):
             top = len(exprs) - 1
         return top
 
+    rows.append({'inductive': {'types': [{'name': name(SERVICE), 'type': term(['Type'])}], 'ctors': [], 'recs': []}})
+    for c in sorted({c for cs in given.values() for c in cs} - {SERVICE}):
+        rows.append({'def': {'name': name(c), 'type': term(['Prop']), 'value': term(['True'] if c in plain else [SERVICE])}})
     for theorem, (stated, proved) in theorems.items():
-        rows.append({'thm': {'name': name(theorem), 'type': term(stated), 'value': term(proved)}})
+        statement = term(stated)
+        if theorem in given:
+            exprs.append({'ie': len(exprs), 'forallE': {'type': term(given[theorem]), 'body': statement}})
+            exprs[-1]['ie'] = len(exprs) - 1
+            rows.append(exprs[-1])
+            statement = len(exprs) - 1
+        rows.append({'thm': {'name': name(theorem), 'type': statement, 'value': term(proved)}})
     path = Path(folder) / 'proof.ndjson'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
@@ -70,7 +85,11 @@ class GuaranteeTests(unittest.TestCase):
     def test_premises_expand_and_none_is_dropped(self):
         checked, assumed = guarantee.classify(['Serial.Lower', 'Serial.Prefetch if cold'], 'aarch64', {'arm-chunk'})
         self.assertEqual(set(checked), {'ChunkKernel.Calls false', 'C1'})
-        self.assertEqual(set(assumed), {'Ready', 'HashAll.Available', 'Walk.Batches', 'Serial.Prefetch'})
+        # Without the separate groups, the caller's obligation and the library reply count as assumed.
+        self.assertEqual(set(assumed), {'Ready', 'HashAll.Flag', 'Walk.Batches', 'Serial.Prefetch'})
+        caller, library = {}, {}
+        assumed = guarantee.classify(['Serial.Lower', 'Serial.Prefetch if cold'], 'aarch64', {'arm-chunk'}, caller, library)[1]
+        self.assertEqual((set(caller), set(library), set(assumed)), ({'Ready'}, {'HashAll.Flag'}, {'Walk.Batches', 'Serial.Prefetch'}))
         # The in-place kernel premises need the Arm64 archive check of the same run.
         for label in ('C1', 'C1u'):
             self.assertEqual(list(guarantee.classify([label], 'aarch64', {'arm-chunk'})[0]), [label])
@@ -133,33 +152,71 @@ class GuaranteeTests(unittest.TestCase):
                 self.assertEqual(set(entry), {'aarch64', 'x86'}, label)
         for label, entry in guarantee.PREMISES.items():
             for e in (entry.values() if isinstance(entry, dict) else [entry]):
-                self.assertIn(e[0], (guarantee.CHECKED, guarantee.BUNDLE, guarantee.ASSUMED, guarantee.CALLER), label)
+                self.assertIn(e[0], (guarantee.CHECKED, guarantee.BUNDLE, guarantee.ASSUMED, guarantee.CALLER, guarantee.STD), label)
                 if e[0] == guarantee.CHECKED:
                     self.assertIn(e[1], (guarantee.ARM, guarantee.X86))
+
+    def test_hypotheses_are_held_to_the_declared_premises_by_family(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = export(td, {'T.a': ([HASH, SPEC], ['Nat'])}, {'T.a': ['Serial.Lower', 'HashAll.Inputs', 'Serial.Prefetch']},
+                          plain=('Serial.Prefetch',))
+            found = guarantee.Export(path)
+            # x86-64: `Serial.Lower` abbreviates `HashAll.Inputs`, and its `Prefetch` is `True`.
+            self.assertEqual(guarantee.unexplained(found, 'x86', 'T.a', ['Serial.Lower']), ([], []))
+            self.assertEqual(guarantee.unexplained(found, 'aarch64', 'T.a', ['Serial.Lower']), (['HashAll.Inputs'], []))
+            self.assertEqual(guarantee.unexplained(found, 'aarch64', 'T.a', ['Serial.Lower', 'HashAll.Inputs', 'Serial.Prefetch']),
+                             ([], ['Serial.Prefetch']))
+            with self.assertRaisesRegex(AssertionError, 'no hypothesis registered'):
+                guarantee.unexplained(found, 'x86', 'T.a', ['Walk.Laws'])
+            self.assertEqual(found.hypotheses('T.a'), {'Serial.Lower', 'HashAll.Inputs', 'Serial.Prefetch'})
+            self.assertEqual(found.reaching([SERVICE]), {SERVICE, 'Serial.Lower', 'HashAll.Inputs', 'T.a'})
 
     def test_the_report_counts_open_results_and_can_require_none(self):
         with tempfile.TemporaryDirectory() as td:
             terms = {'Launch.short': ([HASH, SPEC], ['Nat']), 'Entry.plain': ([HASH, SPEC], ['Nat']),
                      'OneBlock.plain': ([HASH, SPEC], ['Nat']), 'Hot.hash': ([HASH, SPEC], ['Nat']),
-                     'ChunkKernel.one': (['ChunkKernel.Calls', 'Hot.C1out'], ['Nat'])}
+                     'ChunkKernel.one': (['ChunkKernel.Calls', 'Hot.C1out'], ['Nat']),
+                     'Top.configured': (['actual_api.throughput.TreeHasher.root_hash', SPEC, 'OneBlock.DomainOf'], ['Nat']),
+                     'Entry.mode': (['OneBlock.DomainOf', 'Serial.Lower'], ['Nat']),
+                     'Entry.context': (['actual_api.throughput.context_key', 'Serial.Lower'], ['Nat']),
+                     'HashAll.available': (['HashAll.Available', 'HashAll.Flag'], ['Nat'])}
+            hyps = {'Launch.short': ['ChunkKernel.Calls'], 'Entry.plain': ['Serial.Lower'],
+                     'OneBlock.plain': ['OneBlock.Ready', 'OneBlock.C1'], 'Hot.hash': ['OneBlock.Ready', 'Hot.C1out'],
+                     'ChunkKernel.one': ['ChunkKernel.Calls'],
+                     'Top.configured': ['OneBlock.Ready', 'Top.C1u', 'OneBlock.DomainOf'],
+                     'Entry.mode': ['Serial.Lower'], 'Entry.context': ['Serial.Lower'],
+                     'HashAll.available': ['HashAll.Flag']}
             for profile in ('dev', 'release'):
-                export(Path(td) / 'aarch64' / profile, terms)
+                export(Path(td) / 'aarch64' / profile, terms, hyps)
             saved = check.CLAIMS
             claims = {'Launch.short': ['ChunkKernel.Calls false'], 'Entry.plain': ['Serial.Lower'],
                       'OneBlock.plain': ['Ready', 'C1'], 'Hot.hash': ['Ready', 'C1out'],
-                      'ChunkKernel.one': ['ChunkKernel.Calls true']}
+                      'ChunkKernel.one': ['ChunkKernel.Calls true'],
+                      'Top.configured': ['Ready', 'C1u', 'DomainOf'],
+                      'Entry.mode': ['Serial.Lower'], 'Entry.context': ['Serial.Lower'],
+                      'HashAll.available': ['HashAll.Flag']}
             check.CLAIMS = claims
             try:
                 lines, n, given = guarantee.report(td, 'aarch64', 'check.py', {'arm-chunk'})
-                # Only `Entry.plain` keeps assumptions (the turn and the batch kernels). Two more
-                # results need nothing but the caller's `initialize()`; `Launch.short` needs nothing.
-                self.assertEqual((n, given), (1, 2))
+                # `Entry.plain` keeps an assumption (the batch kernels; the turn is `HashAll.available`
+                # over two standard-library replies), and so does
+                # `Top.configured`: its `DomainOf` is `Entry.mode`'s conclusion, which for a raw context
+                # string is an ordinary hash. Two more results need nothing but the caller's
+                # `initialize()`; `Launch.short` needs nothing.
+                self.assertEqual((n, given), (2, 2))
                 self.assertEqual(sum('STILL ASSUMED' in line for line in lines), 2)
-                self.assertEqual(sum("the caller's obligation: Ready" in line for line in lines), 3)
-                self.assertEqual(sum('checked against' in line for line in lines), 5)
-                # `C1out` is reported through the theorem that derives it, as the worker contract.
-                self.assertFalse(any('C1out' in line for line in lines))
-                self.assertEqual(guarantee.report(td, 'aarch64', 'check.py', set())[1:], (4, 0))
+                self.assertEqual(sum('taken from the standard library: HashAll.Flag' in line for line in lines), 2)
+                self.assertEqual(sum("the caller's obligation: Ready" in line for line in lines), 4)
+                self.assertEqual(sum('checked against' in line for line in lines), 8)
+                # `C1out` and `DomainOf` are reported through the theorems that derive them.
+                self.assertFalse(any('C1out' in line or 'DomainOf' in line or 'Available' in line for line in lines))
+                self.assertEqual(guarantee.report(td, 'aarch64', 'check.py', set())[1:], (5, 0))
+                for name, label in (('Entry.mode', 'DomainOf'), ('Entry.context', 'context_key'),
+                                    ('HashAll.available', 'HashAll.Available')):
+                    check.CLAIMS = {**claims, name: ['Serial.Lower', 'Serial.Prefetch']}
+                    with self.assertRaisesRegex(AssertionError, 'must derive ' + label):
+                        guarantee.report(td, 'aarch64', 'check.py', {'arm-chunk'})
+                check.CLAIMS = claims
                 # The derivation must be a claimed theorem with exactly that premise, stating that conclusion.
                 for wrong in ([], ['ChunkKernel.Calls false'], ['ChunkKernel.Calls true', 'C1']):
                     check.CLAIMS = {**claims, 'ChunkKernel.one': wrong}
@@ -174,12 +231,28 @@ class GuaranteeTests(unittest.TestCase):
                     guarantee.main(td, ['aarch64'], {'aarch64': {'arm-chunk'}}, scripts, require_closed=True)
                 with self.assertRaisesRegex(AssertionError, 'entry suite'), redirect_stdout(StringIO()):
                     guarantee.main(td, ['hasher'], {'hasher': set()}, scripts)
-                export(Path(td) / 'aarch64' / 'release', {**terms, 'ChunkKernel.one': (['ChunkKernel.Calls'], ['Hot.C1out'])})
+                export(Path(td) / 'aarch64' / 'release', {**terms, 'ChunkKernel.one': (['ChunkKernel.Calls'], ['Hot.C1out'])}, hyps)
                 with self.assertRaisesRegex(AssertionError, 'does not state Hot.C1out'):
                     guarantee.report(td, 'aarch64', 'check.py', set())
-                export(Path(td) / 'aarch64' / 'release', {**terms, 'Entry.plain': ([HASH], ['Nat'])})
+                export(Path(td) / 'aarch64' / 'release', {**terms, 'Entry.plain': ([HASH], ['Nat'])}, hyps)
                 with self.assertRaisesRegex(AssertionError, 'different results'):
                     guarantee.report(td, 'aarch64', 'check.py', set())
+                # A result cannot take a hypothesis about a service that its driver does not declare,
+                # in either profile, and cannot declare one that its statement does not name.
+                more = {**hyps, 'OneBlock.plain': ['OneBlock.Ready', 'OneBlock.C1', 'HashAll.Pairs']}
+                export(Path(td) / 'aarch64' / 'release', terms, more)
+                with self.assertRaisesRegex(AssertionError, r"OneBlock.plain takes a hypothesis its driver does not declare: \['HashAll.Pairs'\]"):
+                    guarantee.report(td, 'aarch64', 'check.py', {'arm-chunk'})
+                # The same hypothesis is no premise when its definition does not reach a service.
+                export(Path(td) / 'aarch64' / 'release', terms, more, plain=('HashAll.Pairs',))
+                guarantee.report(td, 'aarch64', 'check.py', {'arm-chunk'})
+                export(Path(td) / 'aarch64' / 'release', terms, {**hyps, 'Hot.hash': ['Hot.C1out']})
+                with self.assertRaisesRegex(AssertionError, r"Hot.hash declares a premise its statement does not name: \['Ready'\]"):
+                    guarantee.report(td, 'aarch64', 'check.py', {'arm-chunk'})
+                # The theorems behind derived premises are held to their declarations too.
+                export(Path(td) / 'aarch64' / 'release', terms, {**hyps, 'Entry.mode': ['Serial.Lower', 'Serial.Prefetch']})
+                with self.assertRaisesRegex(AssertionError, r"Entry.mode takes a hypothesis its driver does not declare: \['Serial.Prefetch'\]"):
+                    guarantee.report(td, 'aarch64', 'check.py', {'arm-chunk'})
             finally:
                 check.CLAIMS = saved
 

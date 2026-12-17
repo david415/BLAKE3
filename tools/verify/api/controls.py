@@ -58,6 +58,8 @@ CASES = [
      'if matches!(platform, Platform::SME2) {\n        let groups = total / 16;',
      'if matches!(platform, Platform::NEON) {\n        let groups = total / 16;', 'dev', 'Dispatch'),
     ('dispatch-stride', 'ffi_packed.rs', 'done += groups * 11;', 'done += groups * 10;', 'dev', 'Dispatch'),
+    ('turn-returns', 'platform.rs', 'let held = !SME2_BUSY.0.load(Ordering::Relaxed);',
+     'let held = !SME2_BUSY.0.load(Ordering::Relaxed);\n            assert!(held, "the turn is taken");', 'dev', 'HashAll'),
     ('dispatch-overlap', 'ffi_packed.rs', 'run_neon(outputs, total - 11, 1);',
      'run_neon(outputs, total - 10, 1);', 'dev', 'Dispatch'),
     ('dispatch-threshold', 'ffi_packed.rs', 'if rem >= pad_min {',
