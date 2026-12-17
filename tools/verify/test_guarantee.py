@@ -83,9 +83,14 @@ class GuaranteeTests(unittest.TestCase):
                                  ({}, {k: guarantee.PREMISES[k][1] for k in ('Ready', 'C1_x86', 'Backend.OpenRows')}))
         # The other family's check discharges nothing, and its premises cannot appear.
         self.assertEqual(guarantee.classify(['ChunkKernel.Calls false'], 'aarch64', {'x86-chunk'})[0], {})
-        self.assertEqual(guarantee.classify(['X86Chunk.Kernel'], 'x86', {'arm-chunk'})[0], {})
+        self.assertEqual(guarantee.classify(['X86Chunk.Kernel', 'X86Chunk.Padding'], 'x86', {'arm-chunk'})[0], {})
+        self.assertEqual(set(guarantee.classify(['X86Chunk.Laws'], 'x86', {'x86-chunk'})[0]),
+                         {'X86Chunk.Kernel', 'X86Chunk.Padding'})
+        self.assertEqual(set(guarantee.classify(['X86Chunk.Laws'], 'x86', set())[1]),
+                         {'X86Chunk.Kernel', 'X86Chunk.Padding'})
         for family, label in (('x86', 'ChunkKernel.Calls false'), ('x86', 'HashAll.Available'), ('x86', 'C1'),
-                              ('aarch64', 'X86Chunk.Kernel'), ('aarch64', 'C1_x86'), ('aarch64', 'detected platform')):
+                              ('aarch64', 'X86Chunk.Kernel'), ('aarch64', 'X86Chunk.Padding'),
+                              ('aarch64', 'C1_x86'), ('aarch64', 'detected platform')):
             with self.subTest(family=family, label=label), self.assertRaisesRegex(AssertionError, 'not a premise of the'):
                 guarantee.classify([label], family, {'arm-chunk', 'x86-chunk'})
         self.assertIn('HashAll.Pairs', guarantee.classify(['HashAll.Inputs'], 'aarch64', set())[1])

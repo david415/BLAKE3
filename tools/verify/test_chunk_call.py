@@ -245,3 +245,123 @@ Disassembly of section {section}:
         obj.text = bytes(end) + bytes.fromhex('01000014')
         with self.assertRaisesRegex(AssertionError, 'zero addend'):
             obj.shim('true', 'c1u')
+
+    def test_x86_call_shim_proof_and_faults(self):
+        # Minimal ELF release call shim matching `probe_call_sse41`: checks bounds,
+        # packs `flags | last_len << 8 | prefix_len << 16`, calls kernel, copies 32 bytes.
+        valid = [
+            ('push', ['rbx']),
+            ('sub', ['rsp', '0x20']),
+            ('cmp', ['rsi', '0xf']),
+            ('ja', ['0x15']),
+            ('cmp', ['r8b', '0x41']),
+            ('jae', ['0x15']),
+            ('mov', ['rax', 'rsi']),
+            ('mov', ['rbx', 'qword ptr [rsp + 0x30]']),
+            ('movzx', ['esi', 'r9b']),
+            ('movzx', ['r8d', 'r8b']),
+            ('shl', ['r8d', '0x8']),
+            ('or', ['r8', 'rsi']),
+            ('shl', ['rax', '0x10']),
+            ('or', ['rax', 'r8']),
+            ('mov', ['r8', 'rsp']),
+            ('mov', ['rsi', 'rdx']),
+            ('mov', ['rdx', 'rcx']),
+            ('mov', ['rcx', 'rax']),
+            ('call', ['qword ptr [rip]']),
+            ('movups', ['xmm0', 'xmmword ptr [rsp]']),
+            ('movups', ['xmm1', 'xmmword ptr [rsp + 0x10]']),
+            ('movups', ['xmmword ptr [rbx + 0x10]', 'xmm1']),
+            ('movups', ['xmmword ptr [rbx]', 'xmm0']),
+            ('add', ['rsp', '0x20']),
+            ('pop', ['rbx']),
+            ('ret', []),
+        ]
+        panic_pc = 0x15
+        code = {i: (op, ops, i + 1) for i, (op, ops) in enumerate(valid)}
+        code[panic_pc] = ('call', ['qword ptr [rip]'], panic_pc + 1)
+        # Shift normal instructions after panic_pc cleanly by placing panic at 0x20.
+        code = {i: (op, [op_s.replace('0x15', '0x20') for op_s in ops], i + 1) for i, (op, ops) in enumerate(valid)}
+        code[0x20] = ('call', ['qword ptr [rip]'], 0x21)
+        call_pc = 18
+        relocs = {
+            call_pc: ('R_X86_64_GOTPCREL', 'blake3_servil_sse41_chunk_root-0x4'),
+            0x20: ('R_X86_64_GOTPCREL', '_RNvNt_core9panicking9panic_fmt-0x4'),
+        }
+        chunk.prove_x86_call(0, code, relocs, 'blake3_servil_sse41_chunk_root', False)
+
+        # Wrong kernel relocation must fail.
+        with self.assertRaises(AssertionError):
+            chunk.prove_x86_call(0, code, relocs, 'blake3_servil_avx512_chunk_root', False)
+        # Wrong shift in packed argument must fail.
+        bad = dict(code)
+        bad[10] = ('shl', ['r8d', '0x7'], 11)
+        with self.assertRaisesRegex(AssertionError, 'packed argument differs'):
+            chunk.prove_x86_call(0, bad, relocs, 'blake3_servil_sse41_chunk_root', False)
+        # Leaking dirty upper bits of `r8` (`last_len`) into `packed` must fail.
+        bad = dict(code)
+        bad[9] = ('nop', [], 10)
+        with self.assertRaisesRegex(AssertionError, 'packed argument differs'):
+            chunk.prove_x86_call(0, bad, relocs, 'blake3_servil_sse41_chunk_root', False)
+        # Misaligned stack at `call` must fail.
+        bad = dict(code)
+        bad[1] = ('sub', ['rsp', '0x28'], 2)
+        bad[7] = ('mov', ['rbx', 'qword ptr [rsp + 0x38]'], 8)
+        bad[23] = ('add', ['rsp', '0x28'], 24)
+        with self.assertRaisesRegex(AssertionError, 'misaligned stack'):
+            chunk.prove_x86_call(0, bad, relocs, 'blake3_servil_sse41_chunk_root', False)
+        # Dropped bounds checks must fail.
+        for idx, tag in ((3, 'prefix>=16'), (5, 'last_len>64')):
+            bad = dict(code)
+            bad[idx] = ('nop', [], idx + 1)
+            with self.subTest(dropped=tag), self.assertRaisesRegex(AssertionError, tag):
+                chunk.prove_x86_call(0, bad, relocs, 'blake3_servil_sse41_chunk_root', False)
+        # Corrupted output copy must fail.
+        bad = dict(code)
+        bad[21] = ('movups', ['xmmword ptr [rbx + 0x10]', 'xmm0'], 22)
+        with self.assertRaisesRegex(AssertionError, 'output copy differs'):
+            chunk.prove_x86_call(0, bad, relocs, 'blake3_servil_sse41_chunk_root', False)
+
+    def test_x86_pad_block_proof_and_faults(self):
+        # Simple byte-loop implementation of pad_block (0..=64) to exercise prove_pad_block + faults.
+        insns = [
+            ('mov', ['rax', 'rdi']),             # 0: save dst
+            ('pxor', ['xmm0', 'xmm0']),          # 1
+            ('movdqu', ['xmmword ptr [rdi]', 'xmm0']),          # 2
+            ('movdqu', ['xmmword ptr [rdi + 0x10]', 'xmm0']),   # 3
+            ('movdqu', ['xmmword ptr [rdi + 0x20]', 'xmm0']),   # 4
+            ('movdqu', ['xmmword ptr [rdi + 0x30]', 'xmm0']),   # 5
+            ('xor', ['ecx', 'ecx']),             # 6: i = 0
+            ('cmp', ['rcx', 'rdx']),             # 7: loop head
+            ('jae', ['0xd']),                    # 8: done
+            ('movzx', ['r8d', 'byte ptr [rsi + rcx]']),         # 9
+            ('mov', ['byte ptr [rdi + rcx]', 'r8b']),           # 10
+            ('inc', ['rcx']),                    # 11
+            ('jmp', ['0x7']),                    # 12
+            ('ret', []),                         # 13 (0xd)
+        ]
+        code = {i: (op, ops, i + 1) for i, (op, ops) in enumerate(insns)}
+        chunk.prove_pad_block(0, code, {})
+        # Unexpected relocation rejected.
+        with self.assertRaisesRegex(AssertionError, 'no relocations'):
+            chunk.prove_pad_block(0, code, {0: ('R_X86_64_PC32', 'foo')})
+        # Missing final zero store rejected.
+        bad = dict(code)
+        bad[5] = ('nop', [], 6)
+        with self.assertRaisesRegex(AssertionError, 'not completely written'):
+            chunk.prove_pad_block(0, bad, {})
+        # Wrong return pointer rejected.
+        bad = dict(code)
+        bad[0] = ('mov', ['rax', 'rsi'], 1)
+        with self.assertRaisesRegex(AssertionError, 'wrong return pointer'):
+            chunk.prove_pad_block(0, bad, {})
+        # Clobbered callee-saved register rejected.
+        bad = dict(code)
+        bad[1] = ('xor', ['ebx', 'ebx'], 2)
+        with self.assertRaisesRegex(AssertionError, 'callee-saved clobbered'):
+            chunk.prove_pad_block(0, bad, {})
+        # 1-byte source overread rejected.
+        bad = dict(code)
+        bad[9] = ('movzx', ['r8d', 'byte ptr [rsi + rcx + 0x1]'], 10)
+        with self.assertRaises(chunk.arm.Unproved):
+            chunk.prove_pad_block(0, bad, {})

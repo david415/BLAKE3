@@ -478,6 +478,14 @@ python3 tools/verify/api/run.py --suite x86-linux --x86-chunk --out-dir ../x86-p
 ```
 
 Use `x86-macos` instead of `x86-linux` to check Intel macOS. The [checker](chunk_call.py)
+exposes `pad_block` and all three `Platform` `call` shims in a separate
+`-Ccodegen-units=1` release object and proves them in [x86.py](../x86.py) + Z3:
+`pad_block` for every length 0 through 64 (exact copy, zero pad, strict `[0, n)`
+source bounds, return pointer, stack and callee-saved registers), and `call` for
+`SSE41`/`AVX2` (`sse41_chunk_root`) and `AVX512` (`avx512_chunk_root`) across
+valid symbolic bounds (SysV 16-byte stack alignment, exact `packed` argument,
+32-byte output copy, arbitrary upper bits of `u8` arguments) plus both
+out-of-bounds panic paths (`prefix.len() >= 16` and `last_len > 64`). It also
 reads the SSE4.1 and AVX-512 instructions from the just-built core archive.
 For **each** entry it checks all 16 counts, plus the count-zero prefix
 where the input pointer equals the last-block pointer. Symbolic inputs
@@ -491,12 +499,13 @@ The two-vector client runs only on a matching host. On other hosts it
 is cross-compiled to an object, not executed.
 
 Trust the disassembly, instruction model, row printer, symbolic comparison,
-translation to Z3 and valid buffer assumptions. The [binding checks](block.py)
-pin the shims, short-load helper, trace hook, extern declarations, assembly
-and proof inputs for review. They do **not** prove Rust padding loads and
-stores, packing of the count, length and flags, selection inside `call`,
-memory layout, FFI, compiler or final link. The source proof does not cover
-`pair::parent` or the incremental stage, which also use `pad_block`.
+translation to Z3, valid buffer assumptions, and correspondence between the
+`-Ccodegen-units=1` probe object and inlined callers in the archive. The
+[binding checks](block.py) pin the shims, short-load helper, trace hook,
+extern declarations, assembly and proof inputs for review. Memory layout,
+inlining/compilation of the caller, and final link remain outside the proof.
+The source proof does not cover `pair::parent` or the incremental stage,
+which also use `pad_block`.
 
 ## Streaming `ChunkState`, `Output`, Merkle helpers, and seekable XOF `OutputReader` checks
 

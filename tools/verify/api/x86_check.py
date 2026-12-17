@@ -82,8 +82,9 @@ MODULES = (
     'Features Helpers Claims'
 ).split()
 
-NATIVE = ('not run here; --x86-chunk separately checks the release chunk kernels, not the Rust shims, '
-          'padding or final link. For compression see prove_x86.py compress.')
+NATIVE = ('not run here; --x86-chunk separately checks pad_block (0..=64), all three Platform call shims '
+          '(in a -Ccodegen-units=1 probe object) and the 34 release chunk-kernel cases, not final link. '
+          'For compression see prove_x86.py compress.')
 CLAIMS = {
     'Split.left_len': [], 'Split.walk': [], 'Split.refused': [],
     'Walk.shortcut': [],

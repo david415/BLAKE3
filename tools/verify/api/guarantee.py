@@ -31,6 +31,7 @@ PREMISES = {
     'ChunkKernel.Calls false': (CHECKED, ARM, 'the ordinary Arm64 chunk worker returns the checked program\'s words'),
     'ChunkKernel.Calls true': (CHECKED, ARM, 'the unrolled Arm64 chunk worker returns the checked program\'s words'),
     'X86Chunk.Kernel': (CHECKED, X86, 'the selected x86-64 chunk-root kernel returns the checked program\'s words'),
+    'X86Chunk.Padding': (CHECKED, X86, '`pad_block` writes the input bytes followed by zeros for lengths 0..=64'),
     # x86/Route.lean: `abbrev Lower := HashAll.Inputs`. The two families share labels, not meanings.
     'Serial.Lower': {'aarch64': (BUNDLE, ('Ready', 'HashAll.Available', 'C1', 'ChunkKernel.Calls false', 'Walk.Batches')),
                      'x86': (BUNDLE, ('HashAll.Inputs',))},
@@ -56,7 +57,6 @@ PREMISES = {
     'Dispatch.Laws': (ASSUMED, 'a premise of the theorem; read it there'),
     'DomainOf': (ASSUMED, 'a premise of the theorem; read it there'),
     'context_key': (ASSUMED, 'a premise of the theorem; read it there'),
-    'X86Chunk.Padding': (ASSUMED, '`pad_block` returns the bytes followed by zeros'),
 }
 FAMILY = {'check.py': 'aarch64', 'x86_check.py': 'x86'}
 FLAG = {'aarch64': ARM, 'x86': X86}

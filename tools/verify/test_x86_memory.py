@@ -135,6 +135,28 @@ class X86Memory(unittest.TestCase):
             else:
                 self.assertIsNone(m.flags)
 
+    def test_cl_shift_and_lea_integer_arithmetic(self):
+        # `shl`/`shr` by `cl` masks concrete counts and rejects symbolic counts.
+        m = machine()
+        m.x["rax"] = BitVecVal(0x1234_5678_9abc_def0, 64)
+        m.x["rcx"] = BitVecVal(8 | (0x55 << 8), 64)
+        x86.step(m, 0, "shr", ["rax", "cl"], 0)
+        self.assertEqual(simplify(m.x["rax"]).as_long(), 0x0012_3456_789a_bcde)
+        m.x["rcx"] = BitVec("sym_cl", 64)
+        with self.assertRaisesRegex(Unproved, "variable shift count"):
+            x86.step(m, 0, "shl", ["rax", "cl"], 0)
+
+        # `lea` allows non-pointer integer arithmetic (and 32-bit zero-extension),
+        # while actual memory loads still reject non-pointer addresses.
+        m = machine()
+        m.x["rdx"] = BitVecVal(0x2000_0003, 64)
+        x86.step(m, 0, "lea", ["rcx", "[rdx - 0x10]"], 0)
+        self.assertEqual(simplify(m.x["rcx"]).as_long(), 0x1fff_fff3)
+        x86.step(m, 0, "lea", ["ecx", "[8*rdx]"], 0)
+        self.assertEqual(simplify(m.x["rcx"]).as_long(), 24)
+        with self.assertRaisesRegex(Unproved, "no pointer"):
+            x86.step(m, 0, "mov", ["rax", "qword ptr [rdx]"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

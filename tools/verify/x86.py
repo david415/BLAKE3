@@ -329,8 +329,9 @@ def strip_mask(op):
     return op, None, False
 
 
-def address(m, op):
-    """A memory operand's size (bytes, or None) and address."""
+def effective(m, op, *, allow_int=False):
+    """A memory operand's size (bytes, or None) and address.
+    Only `lea` may evaluate non-pointer integer arithmetic (`allow_int=True`)."""
     mt = re.match(r"^(?:(\w+) ptr )?\[(.*)\](\{1to\d+\})?$", op)
     if not mt:
         raise Unproved(f"unparsed memory operand {op}")
@@ -364,11 +365,18 @@ def address(m, op):
     if base is None:
         raise Unproved(f"an absolute address {op}")
     if not isinstance(base, Ptr):
+        if allow_int:
+            return size, tidy(as_bv(base) + disp), mt.group(3)
         raise Unproved(f"an address that is no pointer: {op}")
     addr = base + disp
     if not isinstance(addr.offset, int) and not aarch64.lengths_only(m, as_bv(addr.offset)):
         raise Unproved(f"data-dependent memory address: {op}")
     return size, addr, mt.group(3)
+
+
+def address(m, op):
+    """A memory operand's size (bytes, or None) and address."""
+    return effective(m, op, allow_int=False)
 
 
 def load_lanes(m, op, w):
@@ -579,7 +587,10 @@ def step(m, pc, mnem, ops, nxt):
             m.gwrite(ops[0], val)
         return nxt
     if mnem == "lea":
-        _, addr, _ = address(m, ops[1])
+        _, addr, _ = effective(m, ops[1], allow_int=True)
+        bits = SUB[ops[0]][1]
+        if not isinstance(addr, Ptr) and addr.size() > bits:
+            addr = Extract(bits - 1, 0, addr)
         m.gwrite(ops[0], addr)
         return nxt
     if mnem in ("xor", "sub") and ops[0] == ops[1] and ops[0] in SUB:
@@ -657,7 +668,13 @@ def step(m, pc, mnem, ops, nxt):
             raise Unproved(f"{mnem} on a pointer")
         keep_flags = False
         if mnem in ("shl", "shr"):
-            cnt = (imm(ops[1]) if len(ops) > 1 else 1) & (63 if bits == 64 else 31)
+            if len(ops) > 1 and ops[1] == "cl":
+                raw = concrete(m.gread("cl"))
+                if raw is None:
+                    raise Unproved("variable shift count in cl")
+            else:
+                raw = imm(ops[1]) if len(ops) > 1 else 1
+            cnt = raw & (63 if bits == 64 else 31)
             if cnt == 0:
                 r = a
                 keep_flags = True
@@ -820,13 +837,14 @@ def vector(m, mnem, base, vex, ops, nxt):
         # lanes above it; the VEX forms zero those too.
         m.vwrite(dst, new, vex)
         return nxt
-    elif base in ("paddd", "psubd", "pxor", "pxord", "por", "pand", "pandd", "pcmpeqd"):
+    elif base in ("paddd", "psubd", "pxor", "pxord", "xorps", "por", "pand", "pandd", "pcmpeqd"):
         a, b = A(), B()
         op = {
             "paddd": lambda x, y: BitVecVal((x.as_long() + y.as_long()) & 0xFFFFFFFF, 32) if (is_bv_value(x) and is_bv_value(y)) else x + y,
             "psubd": lambda x, y: BitVecVal(0, 32) if x.eq(y) else (BitVecVal((x.as_long() - y.as_long()) & 0xFFFFFFFF, 32) if (is_bv_value(x) and is_bv_value(y)) else x - y),
             "pxor": lambda x, y: BitVecVal(0, 32) if x.eq(y) else (BitVecVal(x.as_long() ^ y.as_long(), 32) if (is_bv_value(x) and is_bv_value(y)) else x ^ y),
             "pxord": lambda x, y: BitVecVal(0, 32) if x.eq(y) else (BitVecVal(x.as_long() ^ y.as_long(), 32) if (is_bv_value(x) and is_bv_value(y)) else x ^ y),
+            "xorps": lambda x, y: BitVecVal(0, 32) if x.eq(y) else (BitVecVal(x.as_long() ^ y.as_long(), 32) if (is_bv_value(x) and is_bv_value(y)) else x ^ y),
             "por": orr,
             "pand": lambda x, y: x & y,
             "pandd": lambda x, y: x & y,

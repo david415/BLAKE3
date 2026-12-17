@@ -93,7 +93,7 @@ NATIVE = COMMON | {
 X86_NATIVE = COMMON | {
     'c/blake3_chunk_root_x86-64_unix.S': 'b14146c7e123d9cdb4a32021a3f2df9ffe0c035f4ccf0a76ff56a1a3a7f768c6',
     'tools/verify/prove_x86.py': '0ef9d3853ae3b7d7fbae743b81bfb16ab0da3463d189672f67e1336b771b1eea',
-    'tools/verify/x86.py': 'cb74e81ea4a7709b459cbe52c264f4a915868a58a378a40f3993fa7a81ca015d',
+    'tools/verify/x86.py': '15b63da3589664078a7357ff9b7a90262eb34183547b25a7443ed5bfe10249f7',
 }
 
 
