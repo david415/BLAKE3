@@ -57,7 +57,7 @@ ARM_CODE_PATHS = {
         'core.sync.atomic.AtomicU64Align8U64.compare_exchange', 'core.sync.atomic.AtomicU64Align8U64.store',
         'core.sync.atomic.AtomicU16Align2U16.compare_exchange_weak', 'Hash.as_bytes')),
     'actual_api.platform.Platform.detect': ('actual_api.platform.not_initialized',
-        'actual_api.core.intrinsics.transmute', 'actual_api.core.sync.atomic.AtomicU16Align2U16.load'),
+        'actual_api.platform.Platform.from_code', 'actual_api.core.sync.atomic.AtomicU16Align2U16.load'),
     'actual_api.convenience.hash': ('actual_api.platform.Platform.detect', 'actual_api.hash_serial_cold'),
 }
 KERNELS = 'actual_api.tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.'

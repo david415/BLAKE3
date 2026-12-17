@@ -356,13 +356,13 @@ fn run_packed_aarch64<const OUT: usize>(
 ) -> usize {
     let total = outputs.len();
     let mut done = 0usize;
-    if matches!(platform, Platform::SME2 { .. }) {
+    if matches!(platform, Platform::SME2) {
         let groups = total / 16;
         if groups > 0 && run_sme2(outputs, groups) {
             done += groups * 16;
         }
     }
-    if matches!(platform, Platform::NEON { .. } | Platform::SME2 { .. }) {
+    if matches!(platform, Platform::NEON | Platform::SME2) {
         let rem = total - done;
         let groups = rem / 11;
         if groups > 0 {
@@ -401,7 +401,7 @@ fn run_packed_x86<const OUT: usize>(
 ) -> usize {
     let total = outputs.len();
     let mut done = 0usize;
-    if matches!(platform, Platform::AVX512 { .. }) {
+    if matches!(platform, Platform::AVX512) {
         let groups32 = total / 32;
         if groups32 > 0 {
             run32(outputs, 0, groups32);
@@ -439,7 +439,7 @@ fn run_packed_x86<const OUT: usize>(
             done += rem;
         }
     }
-    if matches!(platform, Platform::AVX2 { .. } | Platform::AVX512 { .. }) && allow_avx2 {
+    if matches!(platform, Platform::AVX2 | Platform::AVX512) && allow_avx2 {
         let rem = total - done;
         let groups = rem / 8;
         if groups > 0 {
@@ -946,7 +946,7 @@ pub(crate) fn xof_many_zero_on(cv: &CVWords, start_counter: u64, flags: u8, out:
 
         #[cfg(target_arch = "x86_64")]
         {
-            if matches!(platform, Platform::AVX512 { .. }) {
+            if matches!(platform, Platform::AVX512) {
                 let g32 = (seg_len - done) / 32;
                 if g32 > 0 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
@@ -970,7 +970,7 @@ pub(crate) fn xof_many_zero_on(cv: &CVWords, start_counter: u64, flags: u8, out:
                     done += g16 * 16;
                 }
             }
-            if matches!(platform, Platform::AVX2 { .. } | Platform::AVX512 { .. }) {
+            if matches!(platform, Platform::AVX2 | Platform::AVX512) {
                 let g8 = (seg_len - done) / 8;
                 if g8 > 0 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
@@ -991,13 +991,13 @@ pub(crate) fn xof_many_zero_on(cv: &CVWords, start_counter: u64, flags: u8, out:
                 let g16 = (seg_len - done) / 16;
                 if g16 > 0 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
-                    crate::ran_kernel(ffi_sme2::blake3_servil_sme2_xof0 as *const ());
                     // Sound: `Platform::SME2` verified FEAT_SME2; kernel checks SVL == 16 and
                     // TPIDR2_EL0 before entering streaming mode; `seg_out[done*64..]` covers
                     // `16 * g16` 64-byte slots without `u32` wrap.
                     let svl =
                         unsafe { ffi_sme2::blake3_servil_sme2_xof0(ctr, g16 as u64, cv.as_ptr(), flags32, seg_out[done * crate::BLOCK_LEN..].as_mut_ptr()) };
                     if svl == 16 {
+                        crate::ran_kernel(ffi_sme2::blake3_servil_sme2_xof0 as *const ());
                         done += g16 * 16;
                     }
                 }
@@ -1072,7 +1072,7 @@ fn compress_range0_on<const OUT: usize>(start_counter: u64, key: &CVWords, flags
 
         #[cfg(target_arch = "x86_64")]
         {
-            if matches!(platform, Platform::AVX512 { .. }) {
+            if matches!(platform, Platform::AVX512) {
                 let g32 = (seg_len - done) / 32;
                 if g32 > 0 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
@@ -1096,7 +1096,7 @@ fn compress_range0_on<const OUT: usize>(start_counter: u64, key: &CVWords, flags
                     done += g16 * 16;
                 }
             }
-            if matches!(platform, Platform::AVX2 { .. } | Platform::AVX512 { .. }) {
+            if matches!(platform, Platform::AVX2 | Platform::AVX512) {
                 let g9 = avx2_p9_groups(seg_len - done);
                 if g9 > 0 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
@@ -1138,7 +1138,6 @@ fn compress_range0_on<const OUT: usize>(start_counter: u64, key: &CVWords, flags
                 let g18 = (seg_len - done) / 18;
                 if g18 >= 4 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
-                    crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_range0_h18 as *const ());
                     // Sound: `Platform::SME2` verified FEAT_SME2; kernel checks SVL == 16 and
                     // TPIDR2_EL0 before entering streaming mode; `seg_out[done..]` covers
                     // `18 * g18` writable slots without `u32` counter wrap.
@@ -1146,19 +1145,20 @@ fn compress_range0_on<const OUT: usize>(start_counter: u64, key: &CVWords, flags
                         ffi_sme2::blake3_servil_sme2_tweak_range0_h18(ctr, g18 as u64, key.as_ptr(), root_flags, seg_out[done..].as_mut_ptr().cast())
                     };
                     if svl == 16 {
+                        crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_range0_h18 as *const ());
                         done += g18 * 18;
                     }
                 }
                 let g16 = (seg_len - done) / 16;
                 if g16 > 0 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
-                    crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_range0 as *const ());
                     // Sound: `Platform::SME2` verified FEAT_SME2; kernel checks SVL == 16 and
                     // TPIDR2_EL0 before entering streaming mode; `seg_out[done..]` covers
                     // `16 * g16` writable slots without `u32` counter wrap.
                     let svl =
                         unsafe { ffi_sme2::blake3_servil_sme2_tweak_range0(ctr, g16 as u64, key.as_ptr(), root_flags, seg_out[done..].as_mut_ptr().cast()) };
                     if svl == 16 {
+                        crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_range0 as *const ());
                         done += g16 * 16;
                     }
                 }
@@ -1233,7 +1233,7 @@ fn compress_range16_on<const OUT: usize>(input: &[u8], start_counter: u64, key: 
 
         #[cfg(target_arch = "x86_64")]
         {
-            if matches!(platform, Platform::AVX512 { .. }) {
+            if matches!(platform, Platform::AVX512) {
                 let g32 = (seg_len - done) / 32;
                 if g32 > 0 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
@@ -1271,7 +1271,7 @@ fn compress_range16_on<const OUT: usize>(input: &[u8], start_counter: u64, key: 
                     done += g16 * 16;
                 }
             }
-            if matches!(platform, Platform::AVX2 { .. } | Platform::AVX512 { .. }) {
+            if matches!(platform, Platform::AVX2 | Platform::AVX512) {
                 let g8 = (seg_len - done) / 8;
                 if g8 > 0 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
@@ -1299,7 +1299,6 @@ fn compress_range16_on<const OUT: usize>(input: &[u8], start_counter: u64, key: 
                 let g16 = (seg_len - done) / 16;
                 if g16 > 0 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
-                    crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_range16 as *const ());
                     // Sound: `Platform::SME2` verified FEAT_SME2; kernel checks SVL == 16 and
                     // TPIDR2_EL0 before entering streaming mode; `input16` has 4 `u32`s and
                     // `seg_out[done..]` covers `16 * g16` writable slots without `u32` wrap.
@@ -1314,6 +1313,7 @@ fn compress_range16_on<const OUT: usize>(input: &[u8], start_counter: u64, key: 
                         )
                     };
                     if svl == 16 {
+                        crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_range16 as *const ());
                         done += g16 * 16;
                     }
                 }
@@ -1464,7 +1464,7 @@ pub(crate) fn compress_chains_16_strided_on(
 
         #[cfg(target_arch = "x86_64")]
         {
-            if matches!(platform, Platform::AVX512 { .. }) {
+            if matches!(platform, Platform::AVX512) {
                 let wide_zmm = crate::platform::wide_avx512();
                 let g32 = (seg_len - done) / 32;
                 if g32 > 0 {
@@ -1564,8 +1564,8 @@ pub(crate) fn compress_chains_16_strided_on(
                     done += rem;
                 }
             }
-            if matches!(platform, Platform::AVX2 { .. } | Platform::AVX512 { .. }) {
-                if matches!(platform, Platform::AVX2 { .. }) {
+            if matches!(platform, Platform::AVX2 | Platform::AVX512) {
+                if matches!(platform, Platform::AVX2) {
                     let g9 = (seg_len - done) / 9;
                     if g9 >= 2 {
                         let ctr = cur_ctr.wrapping_add((done as u64).wrapping_mul(u64::from(lane_stride)));
@@ -1643,7 +1643,6 @@ pub(crate) fn compress_chains_16_strided_on(
                 let g18 = (seg_len - done) / 18;
                 if g18 >= 4 {
                     let ctr = cur_ctr.wrapping_add((done as u64).wrapping_mul(u64::from(lane_stride)));
-                    crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_chain16_strided_h18 as *const ());
                     // Sound: `Platform::SME2` verified FEAT_SME2; kernel checks SVL == 16 and
                     // TPIDR2_EL0 before entering streaming mode; slices cover `18 * g18` lanes
                     // inside `[0..seg_len)` without `u32` wrap.
@@ -1658,13 +1657,13 @@ pub(crate) fn compress_chains_16_strided_on(
                         )
                     };
                     if svl == 16 {
+                        crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_chain16_strided_h18 as *const ());
                         done += g18 * 18;
                     }
                 }
                 let g16 = (seg_len - done) / 16;
                 if g16 > 0 {
                     let ctr = cur_ctr.wrapping_add((done as u64).wrapping_mul(u64::from(lane_stride)));
-                    crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_chain16_strided as *const ());
                     // Sound: `Platform::SME2` verified FEAT_SME2; kernel checks SVL == 16 and
                     // TPIDR2_EL0 before entering streaming mode; slices cover `16 * g16` lanes
                     // inside `[0..seg_len)` without `u32` wrap.
@@ -1679,6 +1678,7 @@ pub(crate) fn compress_chains_16_strided_on(
                         )
                     };
                     if svl == 16 {
+                        crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_chain16_strided as *const ());
                         done += g16 * 16;
                     }
                 }
@@ -1764,7 +1764,7 @@ pub(crate) fn compress_many_32_seq_on<const OUT: usize>(
 
         #[cfg(target_arch = "x86_64")]
         {
-            if matches!(platform, Platform::AVX512 { .. }) {
+            if matches!(platform, Platform::AVX512) {
                 let g32 = (seg_len - done) / 32;
                 if g32 > 0 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
@@ -1802,7 +1802,7 @@ pub(crate) fn compress_many_32_seq_on<const OUT: usize>(
                     done += g16 * 16;
                 }
             }
-            if matches!(platform, Platform::AVX2 { .. } | Platform::AVX512 { .. }) {
+            if matches!(platform, Platform::AVX2 | Platform::AVX512) {
                 let g9 = avx2_p9_groups(seg_len - done);
                 if g9 > 0 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
@@ -1848,7 +1848,6 @@ pub(crate) fn compress_many_32_seq_on<const OUT: usize>(
                 let g19 = (seg_len - done) / 19;
                 if g19 >= 4 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
-                    crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_seq32_h19 as *const ());
                     // Sound: `Platform::SME2` verified FEAT_SME2; kernel checks SVL == 16 and
                     // TPIDR2_EL0 before entering streaming mode; slices cover `19 * g19` lanes
                     // without `u32` counter wrap.
@@ -1863,13 +1862,13 @@ pub(crate) fn compress_many_32_seq_on<const OUT: usize>(
                         )
                     };
                     if svl == 16 {
+                        crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_seq32_h19 as *const ());
                         done += g19 * 19;
                     }
                 }
                 let g16 = (seg_len - done) / 16;
                 if g16 > 0 {
                     let ctr = cur_ctr.wrapping_add(done as u64);
-                    crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_seq32 as *const ());
                     // Sound: `Platform::SME2` verified FEAT_SME2; kernel checks SVL == 16 and
                     // TPIDR2_EL0 before entering streaming mode; slices cover `16 * g16` lanes
                     // without `u32` counter wrap.
@@ -1884,6 +1883,7 @@ pub(crate) fn compress_many_32_seq_on<const OUT: usize>(
                         )
                     };
                     if svl == 16 {
+                        crate::ran_kernel(ffi_sme2::blake3_servil_sme2_tweak_seq32 as *const ());
                         done += g16 * 16;
                     }
                 }
@@ -2013,7 +2013,7 @@ pub(crate) fn compress_chains_16_on(init: &[[u8; 16]], base_counters: &[u64], st
         let k512_x32: Chain16Fn = ffi_x86::blake3_servil_avx512_tweak_chain16_x32;
         let k512: Chain16Fn = ffi_x86::blake3_servil_avx512_tweak_chain16;
         let kavx2: Chain16Fn = ffi_x86::blake3_servil_avx2_tweak_chain16;
-        if matches!(platform, Platform::AVX512 { .. }) {
+        if matches!(platform, Platform::AVX512) {
             let wide_zmm = crate::platform::wide_avx512();
             let g32 = (out.len() - done) / 32;
             if g32 > 0 {
@@ -2083,7 +2083,7 @@ pub(crate) fn compress_chains_16_on(init: &[[u8; 16]], base_counters: &[u64], st
                 done += rem;
             }
         }
-        if matches!(platform, Platform::AVX2 { .. } | Platform::AVX512 { .. }) {
+        if matches!(platform, Platform::AVX2 | Platform::AVX512) {
             let g8 = (out.len() - done) / 8;
             if g8 > 0 {
                 crate::ran_kernel(kavx2 as *const ());
@@ -2125,7 +2125,6 @@ pub(crate) fn compress_chains_16_on(init: &[[u8; 16]], base_counters: &[u64], st
         if matches!(platform, Platform::SME2) {
             let g16 = (out.len() - done) / 16;
             if g16 > 0 {
-                crate::ran_kernel(ksme2 as *const ());
                 // Sound: `Platform::SME2` verified FEAT_SME2; kernel verifies SVL == 16 and
                 // TPIDR2_EL0 before entering streaming mode; slices cover `16 * g16` lanes.
                 let svl = unsafe {
@@ -2139,6 +2138,7 @@ pub(crate) fn compress_chains_16_on(init: &[[u8; 16]], base_counters: &[u64], st
                     )
                 };
                 if svl == 16 {
+                    crate::ran_kernel(ksme2 as *const ());
                     done += g16 * 16;
                 }
             }
@@ -2901,32 +2901,28 @@ mod tests {
         let platform = Platform::detect();
         let (group_len, entries): (usize, [usize; 2]) = match platform {
             #[cfg(target_arch = "aarch64")]
-            Platform::SME2 { .. } => {
-                (16, [ffi_sme2::blake3_servil_sme2_packed16 as *const () as usize, ffi_sme2::blake3_servil_sme2_packed32 as *const () as usize])
-            }
+            Platform::SME2 => (16, [ffi_sme2::blake3_servil_sme2_packed16 as *const () as usize, ffi_sme2::blake3_servil_sme2_packed32 as *const () as usize]),
             #[cfg(target_arch = "aarch64")]
-            Platform::NEON { .. } => {
+            Platform::NEON => {
                 (11, [ffi_neon::blake3_servil_neon_p11_packed16 as *const () as usize, ffi_neon::blake3_servil_neon_p11_packed32 as *const () as usize])
             }
             #[cfg(target_arch = "x86_64")]
-            Platform::AVX512 { .. } => {
+            Platform::AVX512 => {
                 (16, [ffi_x86::blake3_servil_avx512_packed16 as *const () as usize, ffi_x86::blake3_servil_avx512_packed32 as *const () as usize])
             }
             #[cfg(target_arch = "x86_64")]
-            Platform::AVX2 { .. } => {
-                (8, [ffi_x86::blake3_servil_avx2_packed16 as *const () as usize, ffi_x86::blake3_servil_avx2_packed32 as *const () as usize])
-            }
+            Platform::AVX2 => (8, [ffi_x86::blake3_servil_avx2_packed16 as *const () as usize, ffi_x86::blake3_servil_avx2_packed32 as *const () as usize]),
             #[cfg(target_arch = "x86_64")]
-            Platform::SSE41 { .. } => return, // (riscv64 arm follows; kept adjacent so the diff hunk stays anchored)
+            Platform::SSE41 => return, // (riscv64 arm follows; kept adjacent so the diff hunk stays anchored)
             #[cfg(target_arch = "riscv64")]
             Platform::RISCV | Platform::RiscvZve32x | Platform::RiscvZvkb => return, // Tier 2: no packed kernel dispatch
             #[cfg(target_arch = "arm")]
-            Platform::CortexM { .. } => return, // Tier 2 scalar: no packed kernel dispatch
+            Platform::CortexM => return, // Tier 2 scalar: no packed kernel dispatch
         };
 
         for (idx, len) in [16usize, 32].into_iter().enumerate() {
             #[cfg(target_arch = "aarch64")]
-            let below_group = if matches!(platform, Platform::NEON { .. }) { NEON_PACKED_PAD_MIN - 1 } else { group_len - 1 };
+            let below_group = if matches!(platform, Platform::NEON) { NEON_PACKED_PAD_MIN - 1 } else { group_len - 1 };
             #[cfg(target_arch = "x86_64")]
             let below_group = X86_PACKED_PAD_MIN - 1;
             #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -2944,7 +2940,7 @@ mod tests {
                 crate::many::hash_many_on(&input, len, len, &crate::IV, 0, &mut out, platform);
                 let ran = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
                 #[cfg(target_arch = "x86_64")]
-                let expected = if matches!(platform, Platform::AVX512 { .. }) && count == 32 { x32_entry } else { entries[idx] };
+                let expected = if matches!(platform, Platform::AVX512) && count == 32 { x32_entry } else { entries[idx] };
                 #[cfg(not(target_arch = "x86_64"))]
                 let expected = entries[idx];
                 assert_eq!(ran.contains(&expected), reached, "packed<{len}> count={count}");
@@ -2957,7 +2953,7 @@ mod tests {
         // Verify direct packed64 dispatch for 32-byte `hash_many` (AVX-512,
         // non-Apple NEON; #639).
         #[cfg(target_arch = "x86_64")]
-        if matches!(platform, Platform::AVX512 { .. }) {
+        if matches!(platform, Platform::AVX512) {
             for (count, expected) in [
                 (16usize, ffi_x86::blake3_servil_avx512_packed64 as *const () as usize),
                 (32usize, ffi_x86::blake3_servil_avx512_packed64_x32 as *const () as usize),
@@ -2971,7 +2967,7 @@ mod tests {
             }
         }
         #[cfg(target_arch = "aarch64")]
-        if matches!(platform, Platform::NEON { .. }) && !crate::neon_hybrid::apple_cores() {
+        if matches!(platform, Platform::NEON) && !crate::neon_hybrid::apple_cores() {
             let expected64 = ffi_neon::blake3_servil_neon_p11_packed64 as *const () as usize;
             for count in [group_len, 2 * group_len] {
                 let input = std::vec![0x5Au8; count * 64];
@@ -3613,9 +3609,9 @@ mod tests {
             let scalar_after = crate::COUNTED.with(|c| c[crate::Counted::CompressInPlace as usize].get());
             let det = Platform::detect();
             #[cfg(target_arch = "x86_64")]
-            let has_simd_range0 = matches!(det, Platform::AVX512 { .. } | Platform::AVX2 { .. });
+            let has_simd_range0 = matches!(det, Platform::AVX512 | Platform::AVX2);
             #[cfg(target_arch = "aarch64")]
-            let has_simd_range0 = matches!(det, Platform::SME2 { .. } | Platform::NEON { .. });
+            let has_simd_range0 = matches!(det, Platform::SME2 | Platform::NEON);
             if has_simd_range0 {
                 assert_eq!(
                     scalar_after - scalar_before,

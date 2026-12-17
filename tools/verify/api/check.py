@@ -38,9 +38,9 @@ MODELS = block.MODELS | {'Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_f
                         'core.num.error.TryFromIntError.Insts.CoreFmtDebug.fmt', 'core.ops.range.RangeInclusive.contains'}
 MODULES = ('Api/TypesExternal Api/Types Api/Block Api/Scratch Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
            'Checked Dispatch Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
-           'Walk/Hash Walk/Model Window Bytes Chaining Key Initial Publication Kernel Encode Packed Public BlockClaims Tweak '
+           'Walk/Hash Walk/Model Window Bytes Chaining Key Initial Publication Kernel Encode Packed Public BlockClaims '
            'Root/Place Root/Last Root/Parent Root/Join Hot ChunkInput ChunkProgram ChunkSteps ChunkKernel '
-           'Backend HashRoute HashAll Route Entry Short Initialize Flow FlowCheck Claims').split()
+           'Backend HashRoute HashAll Tweak Route Entry Short Initialize Flow FlowCheck Claims').split()
 # External correctness hypotheses, not ordinary domain conditions on inputs.
 CLAIMS = {'Split.left_len': [], 'Split.walk': [], 'Split.refused': []}
 NATIVE = ('not run here: prove_hybrid.py c1 c1u for scalar kernels, prove_packed_aarch64.py for selected '
@@ -51,8 +51,8 @@ for name in ('wide','finish','children','root_children','hash'):
 CLAIMS.update({'Walk.realized': [], 'Walk.five': []})
 CLAIMS.update(block.CLAIMS)
 CLAIMS.update({'Tweak.realized': [], 'Tweak.finish': ['C1'], 'Tweak.bad_width': [],
-               'Tweak.mismatch': ['Ready'], 'Tweak.many': ['Ready','C1','Tweak.Groups'],
-               'Tweak.xof': ['Ready','C1','Tweak.Groups']})
+               'Tweak.mismatch': ['Ready','HashAll.Available'], 'Tweak.many': ['Ready','HashAll.Available','C1','Tweak.Groups'],
+               'Tweak.xof': ['Ready','HashAll.Available','C1','Tweak.Groups']})
 CLAIMS.update({'Dispatch.realized': [], 'Dispatch.coverage': ['Dispatch.Laws']})
 CLAIMS.update({'Top.place': [], 'Top.invalid': [], 'Top.last': [], 'Top.check': [], 'Top.unset': [],
                'Top.compatible': [], 'Top.parent': ['C1u'], 'Top.join': ['Ready','C1u'],

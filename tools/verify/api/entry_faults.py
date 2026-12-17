@@ -23,8 +23,8 @@ _CLAIM = ('        match INIT_STATE.compare_exchange(expected, running_tag, Acqu
 ARM = (
     ('acquire', 'platform.rs', 'is_initialized_word(DETECTED.load(core::sync::atomic::Ordering::Acquire))',
      'is_initialized_word(DETECTED.load(core::sync::atomic::Ordering::Relaxed))', 'dev', 'Publication'),
-    ('premature', 'platform.rs', '        if code == 0 {',
-     '        if code == 0 && DETECTED.load(core::sync::atomic::Ordering::Relaxed) == 0 {', 'dev', 'Publication'),
+    ('premature', 'platform.rs', '        match Self::from_code(code) {\n            Some(platform) => platform,\n            None => not_initialized(),\n        }',
+     '        match Self::from_code(code) {\n            Some(platform) => platform,\n            None => if DETECTED.load(core::sync::atomic::Ordering::Relaxed) == 0 { not_initialized() } else { Platform::NEON },\n        }', 'dev', 'Publication'),
     ('mask', 'platform.rs', '(detected & 0xff00) + platform as u16',
      '(detected & if cfg!(debug_assertions) { 0xff00 } else { 0x7f00 }) + platform as u16', 'release', 'Publication'),
     ('owner', 'self_test.rs', '| u64::from(unsafe { getpid() }.cast_unsigned());',
@@ -68,8 +68,7 @@ GOALS = {
     'acquire': ('Runtime.startup.read { initial := 0#u16 } core.sync.atomic.Ordering.Relaxed',
                 'ok (lo != 0#u8)',
                 'read : Runtime.startup.read { initial := 0#u16 } core.sync.atomic.Ordering.Acquire = ok (slot hi lo)'),
-    'premature': ('if slot hi 0#u8 = 0#u16 then fail Error.panic else ok 0#u8 '
-                  'core.intrinsics.transmute platform.Platform code1', 'fail Error.panic',
+    'premature': ('if slot hi 0#u8 = 0#u16 then fail Error.panic else ok platform.Platform.NEON', 'fail Error.panic',
                   'read : Runtime.startup.read { initial := 0#u16 } core.sync.atomic.Ordering.Relaxed = ok (slot hi 0#u8)'),
     'mask': ('U16.wrapping_add (slot hi old &&& 32512#u16)', 'ok (slot hi new)',
              'x : UScalar UScalarTy.U16 := slot hi old &&& 65280#u16'),

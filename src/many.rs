@@ -85,7 +85,7 @@ pub fn hash_many_on(input: &[u8], len: usize, slot: usize, key: &CVWords, flags:
         crate::ran(crate::Ran::BlockRun);
         assert_slots(input, len, slot, outputs.len());
         #[cfg(target_arch = "x86_64")]
-        if matches!(platform, Platform::AVX512 { .. }) && outputs.len() >= 16 {
+        if matches!(platform, Platform::AVX512) && outputs.len() >= 16 {
             return hash_run_packed64(input, key, flags, outputs, platform);
         }
         // Non-Apple AArch64 NEON (`!apple_cores()`, e.g. AmpereOne/Neoverse)
@@ -95,7 +95,7 @@ pub fn hash_many_on(input: &[u8], len: usize, slot: usize, key: &CVWords, flags:
         // / `Pipeline` (`neon_p11_packed64` caused +17% on `shared-os|LentBatches|64`
         // and +23% on `solo|ContinuousBatches|16384` on Apple M6).
         #[cfg(target_arch = "aarch64")]
-        if matches!(platform, Platform::NEON { .. }) && !crate::neon_hybrid::apple_cores() && outputs.len() >= 11 {
+        if matches!(platform, Platform::NEON) && !crate::neon_hybrid::apple_cores() && outputs.len() >= 11 {
             return hash_run_packed64(input, key, flags, outputs, platform);
         }
         for (messages, digests) in input.chunks(BLOCK_LEN * TABLE).zip(outputs.chunks_mut(TABLE)) {
@@ -333,9 +333,9 @@ fn hash_packed_expand(input: &[u8], len: usize, key: &CVWords, flags: u8, output
 fn packed_rem_serial_limit(platform: Platform) -> usize {
     match platform {
         #[cfg(target_arch = "x86_64")]
-        Platform::AVX512 { .. } | Platform::AVX2 { .. } => 2,
+        Platform::AVX512 | Platform::AVX2 => 2,
         #[cfg(target_arch = "aarch64")]
-        Platform::NEON { .. } | Platform::SME2 { .. } => 2,
+        Platform::NEON | Platform::SME2 => 2,
         #[cfg(target_arch = "arm")]
         _ => usize::MAX,
         #[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]

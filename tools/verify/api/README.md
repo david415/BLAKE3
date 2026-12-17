@@ -81,7 +81,7 @@ extracted Rust. It leaves the six-case self-test's reply arbitrary:
   acquire check of the low byte, and the relaxed read used by hashing.
   With zero in that byte, even if the high byte is nonzero, plain hashing
   fails at the pre-initialization panic before using a worker. Only the
-  two `repr(u8)` tags 6 (NEON) and 7 (SME2) license the `transmute` in
+  two `repr(u8)` tags 6 (NEON) and 7 (SME2) are mapped safely by `Platform::from_code` in
   this model. It marks any other tag undefined.
 * `Launch.first` checks that the caller claims the barrier **before**
   running the self-test. It sets bit 32 and puts the process ID in the
@@ -134,7 +134,7 @@ The following are the obligations at the one-block boundary. Read the [models](A
 2. `call_in_place` must meet `C1`: one 64-byte block (including the actual padding), the original key, counter, and `length * 2^24 + flags` give the low eight compression words. The proof checks packing **above** this boundary. The native shim uses `x0 = x6` for the block and `x2 = x5` for the in-place result. Run `python3 tools/verify/prove_hybrid.py c1 c1u` separately on a supported assembly-proof host. This includes both joint aliases, and retains the separate input and last-block cases. The solver and its instruction model are not Lean. The symbol choice in the shim, memory representation, valid accesses, no other effects, trace hook, calling convention and return still need justification. The driver checks reviewed fingerprints to flag drift, not to prove these properties.
 3. Only `DeriveKey(str)` needs a successful `context_key` with the right first-phase bytes. `Entry.window` discharges that premise using the full serial argument above. Plain, keyed and `DeriveKeyWith` need no such premise. A prepared key is used as supplied.
 
-The driver inserts the external parameters (`Runtime`, `Pending`, `TweakGroups` and `RootCalls`), qualifies shadowed `platform` and `domain` names and binds the three mutable-row callback types described below. Each transform must be reversible byte-for-byte. The driver checks the template signatures, specializing the single `transmute` site to `u8 → Platform`. For the PID tag the release translation supplies `32_i32` where the pinned wrapping shift takes a `u32`. The driver inserts the count conversion at just this site. Lean checks both shifts produce `2^32`. Aeneas warns about missing mixed zip; we supply the forward mutable/shared cases, chunk views, writebacks and conversions. [Compare.lean](Compare.lean) runs two translated iterator bodies on 380 shapes per profile against [ordinary Rust](fixture.rs), including empty inputs, unequal lengths in both directions, trailing bytes and untouched destinations. This is a model check, not a proof of the standard library.
+The driver inserts the external parameters (`Runtime`, `Pending`, `TweakGroups` and `RootCalls`), qualifies shadowed `platform` and `domain` names and binds the three mutable-row callback types described below. Each transform must be reversible byte-for-byte. The driver checks the template signatures (with zero `transmute` primitives). For the PID tag the release translation supplies `32_i32` where the pinned wrapping shift takes a `u32`. The driver inserts the count conversion at just this site. Lean checks both shifts produce `2^32`. Aeneas warns about missing mixed zip; we supply the forward mutable/shared cases, chunk views, writebacks and conversions. [Compare.lean](Compare.lean) runs two translated iterator bodies on 380 shapes per profile against [ordinary Rust](fixture.rs), including empty inputs, unequal lengths in both directions, trailing bytes and untouched destinations. This is a model check, not a proof of the standard library.
 
 ## Short messages on AArch64
 
@@ -349,7 +349,7 @@ lane's original input and `u64` counter. The flattened input length must fit in
 `usize`. `Tweak.xof` identifies the corresponding XOF window at `64 * counter`
 for each counter below `2^58`, even when other counters are larger.
 
-The additional assumption `Tweak.Groups` is only about `hash_packed_tweak_groups`:
+The additional assumptions are `Tweak.Groups` (about `hash_packed_tweak_groups`) and `HashAll.Available` (taking the process-wide SME2 turn succeeds):
 it returns a count within the row, preserves the output length and supplies the
 correct prefix on the flattened bytes. It can leave any suffix, including the
 entire row, to the scalar loop. `Tweak.realized` exhibits that last case. This is

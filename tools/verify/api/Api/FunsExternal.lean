@@ -68,11 +68,6 @@ def core.sync.atomic.AtomicU16Align2U16.new (x : U16) : Result Detected := ok �
 def core.sync.atomic.AtomicU64Align8U64.new (x : U64) : Result Barrier := ok ⟨x⟩
 def core.mem.forget {T : Type u} (_ : T) : Result Unit := ok ()
 
-/-- Only the checked u8 to Platform site. The error branch excludes any
-    other tag from successful executions; Rust requires a valid tag. -/
-def core.intrinsics.transmute (_ : Type) (code : U8) : Result platform.Platform :=
-  if code = 6#u8 then ok .NEON else if code = 7#u8 then ok .SME2 else fail .undef
-
 section
 variable [host : Runtime]
 abbrev core.sync.atomic.AtomicU16Align2U16.load := host.startup.read

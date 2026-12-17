@@ -301,11 +301,11 @@ class ContextTests(unittest.TestCase):
     def test_empty_tag_rejection_cannot_borrow_the_panic_from_the_guard(self):
         line = 'Publication.lean:85:49: error: unsolved goals'
         read = 'read : Runtime.startup.read { initial := 0#u16 } core.sync.atomic.Ordering.Relaxed = ok (slot hi 0#u8)'
-        goal = (f'{line}\n{read}\n⊢ (do\n  let code1 ← if slot hi 0#u8 = 0#u16 then fail Error.panic else ok 0#u8\n'
-                '  core.intrinsics.transmute platform.Platform code1) =\n  fail Error.panic')
+        goal = (f'{line}\n{read}\n⊢ (if slot hi 0#u8 = 0#u16 then fail Error.panic else ok platform.Platform.NEON) =\n'
+                '  fail Error.panic')
         name = 'arm-entry-premature'
         entry_faults.require(name, 'dev', line, goal)
-        for bad in (goal.replace('0#u16 then', '1#u16 then'), goal.replace('else ok 0#u8', 'else ok 6#u8'),
+        for bad in (goal.replace('0#u16 then', '1#u16 then'), goal.replace('else ok platform.Platform.NEON', 'else ok platform.Platform.SME2'),
                     goal.replace('  fail Error.panic', '  fail Error.undef'),
                     goal.replace('  fail Error.panic', '  other\nHint: fail Error.panic')):
             with self.assertRaises(AssertionError):

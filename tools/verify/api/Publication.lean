@@ -2,8 +2,8 @@ import Bytes
 import Checked
 
 /-! The low byte of DETECTED is either empty or a published repr(u8)
-    platform. The high byte is independent of that choice. We only model
-    `transmute` at the two valid tags. No inter-thread visibility claim. -/
+    platform. The high byte is independent of that choice. `Platform::from_code`
+    maps the two valid tags safely without `transmute`. No inter-thread visibility claim. -/
 open Aeneas Aeneas.Std Result actual_api Checked OneBlock
 namespace Launch
 abbrev Platform := platform.Platform
@@ -14,8 +14,8 @@ def tag : Platform → U8
 
 theorem tags (p : Platform) :
     UScalar.cast .U8 (read_discriminant p) = tag p ∧ tag p ≠ 0#u8 ∧
-    core.intrinsics.transmute platform.Platform (tag p) = ok p := by
-  cases p <;> exact ⟨by rfl',by decide,by rfl'⟩
+    platform.Platform.from_code (tag p) = ok (some p) := by
+  cases p <;> exact ⟨by rfl',by decide,by unfold platform.Platform.from_code; rfl⟩
 
 def slot (hi lo : U8) : U16 := word (256*hi.val + lo.val)
 
@@ -78,13 +78,15 @@ theorem published (h : Runtime) (hi : U8) (p : Platform)
     (read : h.startup.read ⟨0#u16⟩ .Relaxed = ok (slot hi (tag p))) :
     @platform.Platform.detect h = ok p := by
   simp only [platform.Platform.detect,initial,core.sync.atomic.AtomicU16Align2U16.load,
-    bind_ok,read,Std.lift,low,(tags p).2.1,↓reduceIte,(tags p).2.2]
+    bind_ok,read,Std.lift,low,(tags p).2.2]
 
 theorem premature (h : Runtime) (hi : U8)
     (read : h.startup.read ⟨0#u16⟩ .Relaxed = ok (slot hi 0#u8)) :
     @platform.Platform.detect h = fail .panic := by
+  have none0 : platform.Platform.from_code 0#u8 = ok none := by
+    unfold platform.Platform.from_code; rfl
   simp only [platform.Platform.detect,initial,core.sync.atomic.AtomicU16Align2U16.load,
-    bind_ok,read,Std.lift,low,↓reduceIte,platform.not_initialized,bind_fail]
+    bind_ok,read,Std.lift,low,none0,platform.not_initialized]
 
 /-- Subsequent reads see the given word. Even the initialization service
     calls would fail on this path. -/

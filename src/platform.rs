@@ -28,35 +28,26 @@ const fn checked_degree(d: usize) -> usize {
 /// crates (including `blake3-servil`) cannot name or forge a `Platform` (#460).
 pub(crate) enum Platform {
     #[cfg(target_arch = "x86_64")]
-    #[non_exhaustive]
     SSE41 = 3,
     #[cfg(target_arch = "x86_64")]
-    #[non_exhaustive]
     AVX2 = 4,
     #[cfg(target_arch = "x86_64")]
-    #[non_exhaustive]
     AVX512 = 5,
     #[cfg(target_arch = "aarch64")]
-    #[non_exhaustive]
     NEON = 6,
     #[cfg(target_arch = "aarch64")]
-    #[non_exhaustive]
     SME2 = 7,
     /// Tier 2 scalar RISC-V (#598): one chunk at a time (pure RV64I).
     #[cfg(target_arch = "riscv64")]
-    #[non_exhaustive]
     RISCV = 8,
     /// Tier 2 Arm Cortex-M (Armv8-M Mainline / Armv8.1-M scalar, #616).
     #[cfg(target_arch = "arm")]
-    #[non_exhaustive]
     CortexM = 9,
     /// Tier 2 RISC-V RVV 1.0 integer vectors (`Zve32x`, `VLEN >= 128`, #631).
     #[cfg(target_arch = "riscv64")]
-    #[non_exhaustive]
     RiscvZve32x = 10,
     /// Tier 2 RISC-V RVV 1.0 + Vector Bit-manipulation (`Zve32x + Zvkb`, `VLEN >= 128`, #631).
     #[cfg(target_arch = "riscv64")]
-    #[non_exhaustive]
     RiscvZvkb = 11,
 }
 
@@ -181,12 +172,12 @@ impl Drop for Sme2Turn {
 }
 
 /// What this process has detected. The low byte: the platform `initialize`
-/// detected, as its discriminant (1 and up), or 0 before it has run. Bits 8
-/// and 9: whether the cores are Apple's, and whether that has been asked
-/// (`neon_hybrid::apple_cores`: AArch64's kernel plans differ by it, the self-test's
-/// too, which runs before the platform is recorded). One word, private to this
-/// module so no other module can corrupt the low byte that licenses unsafe
-/// instructions, while keeping both answers on one cache line (#395).
+/// detected, as its discriminant (3 and up), or 0 before it has run. High
+/// byte (bits 8..15): on AArch64 Linux, bits 8 and 9 cache whether the cores
+/// are Apple's (`neon_hybrid::apple_cores`); on x86-64, bits 8..15 cache the
+/// CPUID/XCR0 feature flags (`x86_bits`). One word, private to this module so
+/// no other module can corrupt the low byte that licenses unsafe instructions,
+/// while keeping platform and auxiliary flags on one cache line (#395).
 static DETECTED: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(0);
 
 /// Read the high-byte auxiliary cache bits (`bits 8..15`) of `DETECTED`
@@ -242,11 +233,12 @@ pub(crate) fn is_initialized() -> bool {
 /// own unit tests, many small programs in one, initialize here instead.
 #[cold]
 #[inline(never)]
-fn not_initialized() -> u8 {
+fn not_initialized() -> Platform {
     #[cfg(test)]
     {
         crate::initialize();
-        DETECTED.load(core::sync::atomic::Ordering::Relaxed) as u8
+        let code = DETECTED.load(core::sync::atomic::Ordering::Relaxed) as u8;
+        Platform::from_code(code).expect("initialize() must record a valid Platform discriminant")
     }
     #[cfg(not(test))]
     panic!("blake3-servil: call blake3_servil_core::initialize() once, before any other call: it runs the startup self-test and detects the CPU")
@@ -276,6 +268,33 @@ impl Platform {
             let _ = not_initialized();
         }
     }
+    /// Convert a recorded `repr(u8)` discriminant byte back to its `Platform`,
+    /// returning `None` for 0 (not yet initialized) or any tag invalid on this target.
+    #[inline(always)]
+    const fn from_code(code: u8) -> Option<Self> {
+        match code {
+            #[cfg(target_arch = "x86_64")]
+            3 => Some(Self::SSE41),
+            #[cfg(target_arch = "x86_64")]
+            4 => Some(Self::AVX2),
+            #[cfg(target_arch = "x86_64")]
+            5 => Some(Self::AVX512),
+            #[cfg(target_arch = "aarch64")]
+            6 => Some(Self::NEON),
+            #[cfg(target_arch = "aarch64")]
+            7 => Some(Self::SME2),
+            #[cfg(target_arch = "riscv64")]
+            8 => Some(Self::RISCV),
+            #[cfg(target_arch = "arm")]
+            9 => Some(Self::CortexM),
+            #[cfg(target_arch = "riscv64")]
+            10 => Some(Self::RiscvZve32x),
+            #[cfg(target_arch = "riscv64")]
+            11 => Some(Self::RiscvZvkb),
+            _ => None,
+        }
+    }
+
     /// The platform [`initialize`](crate::initialize) detected for this
     /// process. The caller must have called `initialize` (or
     /// `initialize_multithreaded`) before: a call before it panics, in every
@@ -283,12 +302,11 @@ impl Platform {
     /// which every call makes anyway.
     #[inline]
     pub fn detect() -> Self {
-        let mut code = DETECTED.load(core::sync::atomic::Ordering::Relaxed) as u8;
-        if code == 0 {
-            code = not_initialized();
+        let code = DETECTED.load(core::sync::atomic::Ordering::Relaxed) as u8;
+        match Self::from_code(code) {
+            Some(platform) => platform,
+            None => not_initialized(),
         }
-        // Sound: DETECTED's low byte holds 0 or a Platform's discriminant (`record`).
-        unsafe { core::mem::transmute::<u8, Platform>(code) }
     }
 
     /// The detected platform's kernels that are a core's own: on a CPU
@@ -651,15 +669,15 @@ impl Platform {
             // The current assembly implementation always outputs at least 1 block.
             return;
         }
+        #[cfg(target_arch = "aarch64")]
+        let turn = Sme2Turn::take(*self, out.len() >= 16 * BLOCK_LEN);
+        #[cfg(target_arch = "aarch64")]
+        let platform = turn.platform();
+        #[cfg(not(target_arch = "aarch64"))]
+        let platform = *self;
         #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         let out = if block_len == 0 && out.len() >= 8 * BLOCK_LEN && *block == [0u8; BLOCK_LEN] {
-            #[cfg(target_arch = "aarch64")]
-            let done = {
-                let turn = Sme2Turn::take(*self, out.len() >= 16 * BLOCK_LEN);
-                crate::ffi_packed::xof_many_zero_on(cv, counter, flags, out, turn.platform())
-            };
-            #[cfg(target_arch = "x86_64")]
-            let done = crate::ffi_packed::xof_many_zero_on(cv, counter, flags, out, *self);
+            let done = crate::ffi_packed::xof_many_zero_on(cv, counter, flags, out, platform);
             counter = counter.wrapping_add((done / BLOCK_LEN) as u64);
             let rem = &mut out[done..];
             if rem.is_empty() {
@@ -669,7 +687,7 @@ impl Platform {
         } else {
             out
         };
-        match self {
+        match platform {
             // Sound: `Platform::AVX512` is constructed only after CPUID + XCR0 verification.
             #[cfg(target_arch = "x86_64")]
             Platform::AVX512 => unsafe { crate::avx512::xof_many(cv, block, block_len, counter, flags, out) },
@@ -681,8 +699,7 @@ impl Platform {
                 // output kernel, under the process's turn; the rest below.
                 #[cfg(target_arch = "aarch64")]
                 let out = {
-                    let turn = Sme2Turn::take(*self, out.len() >= 16 * BLOCK_LEN);
-                    let done = if matches!(turn.platform(), Platform::SME2) {
+                    let done = if matches!(platform, Platform::SME2) && out.len() >= 16 * BLOCK_LEN {
                         // Sound: startup verified FEAT_SME2; SME2 xof_many checks the calling thread's SVL at entry and declines if != 512 bits.
                         unsafe { crate::sme2::xof_many(cv, block, block_len, counter, flags, out) }
                     } else {
@@ -825,16 +842,17 @@ mod x86_bits {
 
 #[cfg(target_arch = "x86_64")]
 #[inline(always)]
-// Read by the x86 kernels' dispatch and the tests.
+// Read by the x86 kernels' dispatch and the tests. Cached in the high byte
+// (bits 8..15) of `DETECTED` so every x86-64 feature check shares one cache
+// line and one atomic word with `Platform::detect()`.
 fn x86_features() -> u8 {
-    use core::sync::atomic::{AtomicU8, Ordering};
-    static FEATURES: AtomicU8 = AtomicU8::new(0);
-    let features = FEATURES.load(Ordering::Relaxed);
-    if features != 0 {
+    use core::sync::atomic::Ordering;
+    let features = (DETECTED.load(Ordering::Relaxed) >> 8) as u8;
+    if features & x86_bits::READ != 0 {
         return features;
     }
     let features = read_x86_features();
-    FEATURES.store(features, Ordering::Relaxed);
+    DETECTED.fetch_or(u16::from(features) << 8, Ordering::Relaxed);
     features
 }
 
@@ -1251,8 +1269,8 @@ fn riscv_rvv_reported() -> (bool, bool) {
 #[cfg(test)]
 mod detected_test {
     /// Recording a platform changes the word's low byte alone: the bits
-    /// above it (AArch64's answer about the cores) stay, whichever
-    /// platform was there before.
+    /// above it (AArch64's answer about the cores, x86-64's CPUID cache) stay,
+    /// whichever platform was there before.
     #[test]
     fn test_a_recorded_platform_keeps_the_words_other_bits() {
         crate::initialize();
@@ -1261,6 +1279,58 @@ mod detected_test {
         assert_eq!(super::with_platform(0x0300, 3), 0x0303);
         assert_eq!(super::with_platform(0x0305, 2), 0x0302, "the platform before goes");
         assert_eq!(super::with_platform(0x02ff, 0x41), 0x0241);
+    }
+
+    /// `Platform::from_code` round-trips every discriminant valid on this
+    /// target and rejects 0 and every other `u8` tag without `unsafe`.
+    #[test]
+    fn test_platform_from_code_roundtrip_and_rejects_invalid() {
+        let valid: &[super::Platform] = &[
+            #[cfg(target_arch = "x86_64")]
+            super::Platform::SSE41,
+            #[cfg(target_arch = "x86_64")]
+            super::Platform::AVX2,
+            #[cfg(target_arch = "x86_64")]
+            super::Platform::AVX512,
+            #[cfg(target_arch = "aarch64")]
+            super::Platform::NEON,
+            #[cfg(target_arch = "aarch64")]
+            super::Platform::SME2,
+            #[cfg(target_arch = "riscv64")]
+            super::Platform::RISCV,
+            #[cfg(target_arch = "riscv64")]
+            super::Platform::RiscvZve32x,
+            #[cfg(target_arch = "riscv64")]
+            super::Platform::RiscvZvkb,
+            #[cfg(target_arch = "arm")]
+            super::Platform::CortexM,
+        ];
+        assert!(!valid.is_empty());
+        for code in 0u8..=u8::MAX {
+            let expected = valid.iter().copied().find(|&p| p as u8 == code);
+            assert_eq!(super::Platform::from_code(code), expected, "from_code({code})");
+        }
+    }
+
+    /// x86-64 feature flags live in the high byte of `DETECTED` (one atomic
+    /// word and one cache line with `Platform::detect`) and never pollute the
+    /// low platform byte.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn test_x86_features_cached_in_detected_high_byte() {
+        let fresh = super::read_x86_features();
+        assert_ne!(fresh & super::x86_bits::READ, 0);
+        // A high-byte bit without READ (e.g. test seed 0x0200) must still trigger
+        // a full CPUID read rather than returning an incomplete feature mask.
+        super::seed_high_bits_for_test(0x0200);
+        assert_eq!(super::x86_features(), fresh);
+        assert_eq!((super::high_bits_for_test() >> 8) as u8, fresh);
+        assert!(!super::is_initialized(), "feature query must not set low platform byte");
+        // After initialize(), both the high feature byte and low platform byte are set.
+        crate::initialize();
+        assert!(super::is_initialized());
+        assert_eq!((super::high_bits_for_test() >> 8) as u8, fresh);
+        assert_eq!(super::x86_features(), fresh);
     }
 
     /// `Platform::xof_many` rejects non-block-multiple output slices in every

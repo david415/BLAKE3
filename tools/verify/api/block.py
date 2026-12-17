@@ -32,7 +32,7 @@ WORD = 'core.sync.atomic.AtomicU16Align2U16.'
 LATCH = 'core.sync.atomic.AtomicU64Align8U64.'
 STARTUP = {WORD+'load', WORD+'compare_exchange_weak', LATCH+'compare_exchange', LATCH+'store', *EXTERNS}
 MODELS = ENTRY_MODELS | OBSERVATIONS | STARTUP | {
-          WORD+'new', LATCH+'new', 'core.intrinsics.transmute', 'core.mem.forget',
+          WORD+'new', LATCH+'new', 'core.mem.forget',
           ATOMIC+'new', 'core.ops.range.Range.contains',
           'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut', 'core.slice.Slice.as_ptr',
           'core.slice.SliceArray.as_flattened', 'core.num.U64.trailing_zeros',
@@ -314,15 +314,6 @@ def signatures(template, funs, models, cuts=CUTS, pending=PENDING, hot=HOT):
         if name in DROPS:
             ty = DROPS[name]
             assert ' '.join(sig.split()) == f': {ty} → Result {ty}'
-            continue
-        if name == 'core.intrinsics.transmute':
-            # The sole specialization is u8 -> this repr(u8) platform. No generic transmute model.
-            assert ' '.join(sig.split()) == '{Src : Type _} (Dst : Type _) : Src → Result Dst'
-            header = b'def platform.Platform.detect : Result platform.Platform := do\n'
-            assert funs.count(header) == 1
-            body = funs.partition(header)[2].partition(b'\n\n')[0]
-            assert funs.count(name.encode()) == body.count(b'core.intrinsics.transmute platform.Platform ') == 1
-            examples.append('example : U8 → Result platform.Platform := actual_api.core.intrinsics.transmute platform.Platform')
             continue
         pointer = name in ('core.slice.Slice.as_ptr', 'neon_hybrid.hash_chunk_with')
         assert sig.count('ConstRawPtr') == int(pointer) and 'PrefixPtr' not in sig

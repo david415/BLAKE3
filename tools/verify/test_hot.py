@@ -169,7 +169,7 @@ class HotPaths(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(AssertionError):
                 block.bind_prefix(bad)
 
-    def test_startup_is_transparent_and_only_platform_tags_are_converted(self):
+    def test_startup_is_transparent_and_rejects_transmute(self):
         self.assertIn('initialize', check.ROOTS)
         for name in ('platform::_::detect', 'platform::_::record', 'self_test::ensure',
                      'self_test::ensure_slow', 'self_test::run'):
@@ -178,19 +178,10 @@ class HotPaths(unittest.TestCase):
         self.assertEqual(check.CLAIMS['Launch.short'], ['ChunkKernel.Calls false'])
         for name in ('Launch.first', 'Launch.published', 'Launch.record_step', 'Launch.too_early'):
             self.assertEqual(check.CLAIMS[name], [])
-        cast = 'core.intrinsics.transmute'
-        call = (b'def platform.Platform.detect : Result platform.Platform := do\n'
-                b'  core.intrinsics.transmute platform.Platform code1')
-        template = 'axiom ' + cast + ' {Src : Type _} (Dst : Type _) : Src → Result Dst'
-        def generate(code, declaration=template):
-            return block.signatures(declaration, code, {cast}, cuts={})
-        self.assertIn('U8 → Result platform.Platform', generate(call))
-        for bad in (b'', call + b'\n' + call, call.replace(b'transmute platform.Platform', b'transmute Other'),
-                    call.replace(b'Platform.detect', b'Platform.other'), call + b'\ncore.intrinsics.transmute Other code1'):
-            with self.assertRaises(AssertionError):
-                generate(bad)
+        self.assertNotIn('core.intrinsics.transmute', block.MODELS)
+        template = 'axiom core.intrinsics.transmute {Src : Type _} (Dst : Type _) : Src → Result Dst'
         with self.assertRaises(AssertionError):
-            generate(call, template.replace('Src →', 'U16 →'))
+            block.signatures(template, b'', block.MODELS, cuts={})
 
     def test_only_the_release_pid_shift_needs_a_count_cast(self):
         start = b'def self_test.ensure_slow : Result Unit := do\n'
