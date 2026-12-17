@@ -69,8 +69,12 @@ class GuaranteeTests(unittest.TestCase):
 
     def test_premises_expand_and_none_is_dropped(self):
         checked, assumed = guarantee.classify(['Serial.Lower', 'Serial.Prefetch if cold'], 'aarch64', {'arm-chunk'})
-        self.assertEqual(set(checked), {'ChunkKernel.Calls false'})
-        self.assertEqual(set(assumed), {'Ready', 'HashAll.Available', 'C1', 'Walk.Batches', 'Serial.Prefetch'})
+        self.assertEqual(set(checked), {'ChunkKernel.Calls false', 'C1'})
+        self.assertEqual(set(assumed), {'Ready', 'HashAll.Available', 'Walk.Batches', 'Serial.Prefetch'})
+        # The in-place kernel premises need the Arm64 archive check of the same run.
+        for label in ('C1', 'C1u'):
+            self.assertEqual(list(guarantee.classify([label], 'aarch64', {'arm-chunk'})[0]), [label])
+            self.assertIn('needs --arm-chunk', guarantee.classify([label], 'aarch64', {'x86-chunk'})[1][label])
         # Without the machine-code check of this run the kernel premise is an assumption.
         for ran in (set(),):
             checked, assumed = guarantee.classify(['ChunkKernel.Calls false'], 'aarch64', ran)
@@ -80,7 +84,11 @@ class GuaranteeTests(unittest.TestCase):
         for label in ('HashAll.Inputs', 'Serial.Lower'):
             for ran in (set(), {'x86-chunk'}, {'arm-chunk', 'x86-chunk'}):
                 self.assertEqual(guarantee.classify([label], 'x86', ran),
-                                 ({}, {k: guarantee.PREMISES[k][1] for k in ('Ready', 'C1_x86', 'Backend.OpenRows')}))
+                                 ({'C1_x86 kernels': guarantee.PREMISES['C1_x86 kernels'][2]} if 'x86-chunk' in ran else {},
+                                  {k: guarantee.PREMISES[k][-1] + (' (not checked in this run: needs --x86-chunk)'
+                                                                  if k == 'C1_x86 kernels' else '')
+                                   for k in ('Ready', 'wide_avx512 returns', 'Backend.OpenRows') +
+                                   (() if 'x86-chunk' in ran else ('C1_x86 kernels',))}))
         # The other family's check discharges nothing, and its premises cannot appear.
         self.assertEqual(guarantee.classify(['ChunkKernel.Calls false'], 'aarch64', {'x86-chunk'})[0], {})
         self.assertEqual(guarantee.classify(['X86Chunk.Kernel', 'X86Chunk.Padding'], 'x86', {'arm-chunk'})[0], {})
@@ -125,33 +133,67 @@ class GuaranteeTests(unittest.TestCase):
                 self.assertEqual(set(entry), {'aarch64', 'x86'}, label)
         for label, entry in guarantee.PREMISES.items():
             for e in (entry.values() if isinstance(entry, dict) else [entry]):
-                self.assertIn(e[0], (guarantee.CHECKED, guarantee.BUNDLE, guarantee.ASSUMED), label)
+                self.assertIn(e[0], (guarantee.CHECKED, guarantee.BUNDLE, guarantee.ASSUMED, guarantee.CALLER), label)
                 if e[0] == guarantee.CHECKED:
                     self.assertIn(e[1], (guarantee.ARM, guarantee.X86))
 
     def test_the_report_counts_open_results_and_can_require_none(self):
         with tempfile.TemporaryDirectory() as td:
+            terms = {'Launch.short': ([HASH, SPEC], ['Nat']), 'Entry.plain': ([HASH, SPEC], ['Nat']),
+                     'OneBlock.plain': ([HASH, SPEC], ['Nat']), 'Hot.hash': ([HASH, SPEC], ['Nat']),
+                     'ChunkKernel.one': (['ChunkKernel.Calls', 'Hot.C1out'], ['Nat'])}
             for profile in ('dev', 'release'):
-                export(Path(td) / 'aarch64' / profile, {'Launch.short': ([HASH, SPEC], ['Nat']),
-                                                        'Entry.plain': ([HASH, SPEC], ['Nat'])})
+                export(Path(td) / 'aarch64' / profile, terms)
             saved = check.CLAIMS
-            check.CLAIMS = {'Launch.short': ['ChunkKernel.Calls false'], 'Entry.plain': ['Serial.Lower']}
+            claims = {'Launch.short': ['ChunkKernel.Calls false'], 'Entry.plain': ['Serial.Lower'],
+                      'OneBlock.plain': ['Ready', 'C1'], 'Hot.hash': ['Ready', 'C1out'],
+                      'ChunkKernel.one': ['ChunkKernel.Calls true']}
+            check.CLAIMS = claims
             try:
-                lines, n = guarantee.report(td, 'aarch64', 'check.py', {'arm-chunk'})
-                self.assertEqual(n, 1)
-                self.assertEqual(sum('STILL ASSUMED' in line for line in lines), 4)
-                self.assertEqual(guarantee.report(td, 'aarch64', 'check.py', set())[1], 2)
+                lines, n, given = guarantee.report(td, 'aarch64', 'check.py', {'arm-chunk'})
+                # Only `Entry.plain` keeps assumptions (the turn and the batch kernels). Two more
+                # results need nothing but the caller's `initialize()`; `Launch.short` needs nothing.
+                self.assertEqual((n, given), (1, 2))
+                self.assertEqual(sum('STILL ASSUMED' in line for line in lines), 2)
+                self.assertEqual(sum("the caller's obligation: Ready" in line for line in lines), 3)
+                self.assertEqual(sum('checked against' in line for line in lines), 5)
+                # `C1out` is reported through the theorem that derives it, as the worker contract.
+                self.assertFalse(any('C1out' in line for line in lines))
+                self.assertEqual(guarantee.report(td, 'aarch64', 'check.py', set())[1:], (4, 0))
+                # The derivation must be a claimed theorem with exactly that premise, stating that conclusion.
+                for wrong in ([], ['ChunkKernel.Calls false'], ['ChunkKernel.Calls true', 'C1']):
+                    check.CLAIMS = {**claims, 'ChunkKernel.one': wrong}
+                    with self.assertRaisesRegex(AssertionError, 'must derive C1out'):
+                        guarantee.report(td, 'aarch64', 'check.py', {'arm-chunk'})
+                check.CLAIMS = {k: v for k, v in claims.items() if k != 'ChunkKernel.one'}
+                with self.assertRaisesRegex(AssertionError, 'must derive C1out'):
+                    guarantee.report(td, 'aarch64', 'check.py', {'arm-chunk'})
+                check.CLAIMS = claims
                 scripts = {'aarch64': ('check.py',), 'hasher': ('hasher_check.py',)}
                 with self.assertRaises(SystemExit), redirect_stdout(StringIO()):
                     guarantee.main(td, ['aarch64'], {'aarch64': {'arm-chunk'}}, scripts, require_closed=True)
                 with self.assertRaisesRegex(AssertionError, 'entry suite'), redirect_stdout(StringIO()):
                     guarantee.main(td, ['hasher'], {'hasher': set()}, scripts)
-                export(Path(td) / 'aarch64' / 'release', {'Launch.short': ([HASH, SPEC], ['Nat']),
-                                                          'Entry.plain': ([HASH], ['Nat'])})
+                export(Path(td) / 'aarch64' / 'release', {**terms, 'ChunkKernel.one': (['ChunkKernel.Calls'], ['Hot.C1out'])})
+                with self.assertRaisesRegex(AssertionError, 'does not state Hot.C1out'):
+                    guarantee.report(td, 'aarch64', 'check.py', set())
+                export(Path(td) / 'aarch64' / 'release', {**terms, 'Entry.plain': ([HASH], ['Nat'])})
                 with self.assertRaisesRegex(AssertionError, 'different results'):
                     guarantee.report(td, 'aarch64', 'check.py', set())
             finally:
                 check.CLAIMS = saved
+
+    def test_the_callers_obligation_is_listed_apart_and_never_dropped(self):
+        for family, label in (('aarch64', 'Ready'), ('x86', 'Ready'), ('x86', 'detected platform')):
+            caller = {}
+            self.assertEqual(guarantee.classify([label], family, set(), caller), ({}, {}))
+            self.assertEqual(list(caller), [label])
+            # Without a place to list it, it stays an assumption.
+            self.assertEqual(list(guarantee.classify([label], family, set())[1]), [label])
+        caller = {}
+        checked, assumed = guarantee.classify(['Serial.Lower'], 'x86', {'x86-chunk'}, caller)
+        self.assertEqual((set(checked), set(assumed), set(caller)),
+                         ({'C1_x86 kernels'}, {'wide_avx512 returns', 'Backend.OpenRows'}, {'Ready'}))
 
     def test_the_driver_reports_only_the_machine_code_checks_it_ran(self):
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:

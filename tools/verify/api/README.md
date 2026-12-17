@@ -348,7 +348,9 @@ rustc +nightly-2026-11-25 --edition=2024 -O --target aarch64-apple-darwin \
 
 The proof reads the two scalar kernels **from that core archive**, including
 the round schedule. For each kernel it checks all 16 block counts plus the
-one-block case where the prefix and last-block pointers coincide.
+one-block case where the prefix and last-block pointers coincide, and the
+**in-place** one-block case behind `C1` and `C1u`: the block is both input
+and last, and the eight words are written over the key.
 
 **How the two proofs meet.** The [kernel prover](../prove_hybrid.py) takes
 its reference calculation from [16 rows](../c1.py), one per block count.
@@ -368,13 +370,22 @@ packing up to the tail branch. It checks the branch relocation and all seven
 arguments against the [assembly prover's entry state](../prove_hybrid.py).
 That prover compares the resulting 32 bytes with chained C2SP compressions.
 
+`call_in_place` is the Lean `Runtime.kernel` slot. Two more entry points
+expose its ordinary and unrolled instances. Up to the tail branch the
+compiled code may only move registers; the checker requires the kernel to
+receive the block as input and last, a count of one, the chaining value as
+key and output, and the counter and packed word unchanged. With the
+in-place kernel case this is the evidence `--guarantee` credits for `C1`
+and `C1u`. It does not cover `C1out`, the two-chunk helper or the batch
+kernels.
+
 This is separate evidence for [the Lean worker contract](ChunkKernel.lean),
 not a Lean proof of the machine model or a check of every inlined caller.
 It trusts the probe signatures, Darwin calling convention, LLVM tools,
 instruction model, symbolic comparison, the row printer and the translation
 of individual steps and byte buffers into Z3 terms. It assumes valid buffers
 as in the assembly proofs. It does not check the final link, startup,
-multi-chunk workers, in-place calls or an application binary.
+multi-chunk workers or an application binary.
 
 ## Per-lane compression with independent counters
 
@@ -543,6 +554,33 @@ extern declarations, assembly and proof inputs for review. Memory layout,
 inlining/compilation of the caller, and final link remain outside the proof.
 The source proof does not cover `pair::parent` or the incremental stage,
 which also use `pad_block`.
+
+### One-block compression kernels
+
+The same command proves the two kernels behind x86-64 `C1`:
+`blake3_servil_compress_in_place_sse41` and `_avx512`, **as found in the
+archive**. For every chaining value, block, counter, length byte and flags
+byte, the eight words written back equal C2SP's compression. Nothing is
+assumed about the upper 56 bits of the two byte arguments.
+
+Each kernel loads three 16-byte constants relative to `rip`. The
+[checker](chunk_call.py) takes exactly those bytes from the same archive
+member: on ELF from the one `.rodata` section through `R_X86_64_PC32`, on
+Mach-O from `__static_data` through `X86_64_RELOC_SIGNED`. It rejects a
+`rip` operand without such a relocation, a relocation anywhere else, and
+any other data read. On Mach-O that section is writable when loaded; the
+proof reads the object's bytes and assumes nothing changes them.
+
+`sse41::compress_in_place` and `avx512::compress_in_place` are the Rust
+cuts in the Lean extraction. In the probe build each must compile to a
+single `jmp` relocated to its kernel, so every argument register and the
+stack reach the kernel as the caller left them. [block.py](block.py) pins
+both shims and their extern declarations.
+
+With this, [`--guarantee`](guarantee.py) splits `C1_x86` as Lean states it:
+the two kernel laws are checked, and `wide_avx512 returns` (a read of the
+cached CPU-feature word) is still assumed. The batch kernels behind
+`Backend.OpenRows` are not part of this check.
 
 ## Streaming `ChunkState`, `Output`, Merkle helpers, and seekable XOF `OutputReader` checks
 

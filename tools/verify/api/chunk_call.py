@@ -3,7 +3,9 @@
 Read the instructions from the unchanged crate's archive. Expose private
 inline shims in a separate `-Ccodegen-units=1` build for the ABI proofs:
 on Arm64 Darwin both `hash_chunk_with` shims; on x86-64 Linux and Darwin
-`pad_block` (all 65 lengths 0..=64) and all three `Platform` `call` shims.
+`pad_block` (all 65 lengths 0..=64), all three `Platform` `call` shims and
+the two `compress_in_place` shims. On x86-64 also prove the SSE4.1 and
+AVX-512 one-block compression kernels as found in the archive.
 """
 from hashlib import sha256
 import json
@@ -32,6 +34,14 @@ pub unsafe extern "C" fn probe_CHOICE(input: *const u8, blocks: usize, last: &[u
     n: u8, key: &CVWords, counter: u64, flags: u8, start: u8, end: u8, out: &mut [u8; OUT_LEN]) {
     // Sound: the probe caller supplies the same extents as hash_chunk_with.
     unsafe { hash_chunk_with::<CHOICE>(input, blocks, last, n, key, counter, flags, start, end, out) }
+}
+'''
+
+# The one-block shim: the Lean `Runtime.kernel` slot behind C1 and C1u.
+PROBE_IN_PLACE = '''
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn probe_in_place_CHOICE(cv: &mut CVWords, block: &[u8; BLOCK_LEN], counter: u64, packed: u64) {
+    call_in_place::<CHOICE>(cv, block, counter, packed)
 }
 '''
 
@@ -72,7 +82,26 @@ pub unsafe extern "sysv64" fn probe_call_avx512(
     // Sound: the probe caller supplies `prefix_len` blocks at `prefix`.
     *out = call(Platform::AVX512, unsafe { core::slice::from_raw_parts(prefix, prefix_len) }, key, last, last_len, flags);
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "sysv64" fn probe_compress_sse41(
+    cv: &mut CVWords, block: &[u8; BLOCK_LEN], block_len: u8, counter: u64, flags: u8,
+) {
+    // Sound: the probe is disassembled, never run; a caller would supply an SSE4.1 CPU.
+    unsafe { crate::sse41::compress_in_place(cv, block, block_len, counter, flags) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "sysv64" fn probe_compress_avx512(
+    cv: &mut CVWords, block: &[u8; BLOCK_LEN], block_len: u8, counter: u64, flags: u8,
+) {
+    // Sound: the probe is disassembled, never run; a caller would supply an AVX-512 CPU.
+    unsafe { crate::avx512::compress_in_place(cv, block, block_len, counter, flags) }
+}
 '''
+COMPRESS = {isa: f'blake3_servil_compress_in_place_{isa}' for isa in ('sse41', 'avx512')}
+# Where the image places an ELF object's `.rodata`. A Mach-O object already has one address space.
+RODATA = 0x10000000
 
 
 def handoff(code):
@@ -108,6 +137,28 @@ def handoff(code):
     assert solver.check() == unsat, 'chunk arguments differ'
 
 
+def handoff_in_place(code):
+    """`call_in_place(cv, block, counter, packed)` must enter the kernel with
+    one block: the block as both input and last, the chaining value as both
+    key and output, and the counter and packed word untouched. No memory is
+    read or written on the way."""
+    cv, block, counter, packed = (BitVec(n, 64) for n in ('cv', 'block', 'counter', 'packed'))
+    want = [block, BitVecVal(1, 64), cv, counter, packed, cv, block]
+    stack = arm.Region('args', 16, False, None)
+    m = arm.Machine(code, {'args': stack})
+    m.x = dict(enumerate([cv, block, counter, packed] + [BitVec(f'other{i}', 64) for i in range(4, 8)]))
+    sp = m.x['sp'] = arm.Ptr('args', 0)
+    for pc in sorted(code):
+        op, operands = code[pc]
+        assert op in ('mov', 'orr'), (pc, op)
+        assert re.fullmatch('[wx]([0-9]|1[0-7])', operands[0]), operands
+        assert arm.step(m, pc, op, operands) is None and m.x['sp'] is sp
+    solver = Solver()
+    solver.set(timeout=5000)
+    solver.add(Or(*(m.x[i] != v for i, v in enumerate(want))))
+    assert solver.check() == unsat, 'one-block arguments differ'
+
+
 def run(*cmd, **kw):
     return subprocess.check_output(cmd, timeout=120, **kw)
 
@@ -128,14 +179,14 @@ class Object:
         run(tools/'llvm-objcopy', '--dump-section', f'__TEXT,__text={text}', path, text.with_suffix('.copy'))
         self.text = text.read_bytes()
 
-    def shim(self, choice, kernel):
+    def shim(self, choice, kernel, arguments=None):
         start = self.symbols['_probe_' + choice]
         pc = min(pc for pc, _, _ in self.reloc if pc >= start)
         assert [(kind, dest) for p, kind, dest in self.reloc if p == pc] == [('ARM64_RELOC_BRANCH26', kernel)], kernel
         assert self.text[pc:pc+4] == bytes.fromhex('00000014'), 'tail branch with zero addend required'
         code = arm.disassemble(self.path, start, pc, llvm=True)
         assert set(code) == set(range(start, pc, 4))
-        handoff(code)
+        (arguments or handoff)(code)
 
     def kernel(self, name, stop):
         start, end = self.symbols[name], self.symbols[stop]
@@ -147,7 +198,8 @@ class Object:
 
 def prove(case):
     image, name, stop, count, same, expected = case
-    steps, program = hybrid.prove_c1(image, count, False, name, stop, input_is_last=same)
+    # 'in place': one block that is input and last, written over the key (C1, C1u).
+    steps, program = hybrid.prove_c1(image, count, same == 'in place', name, stop, input_is_last=bool(same))
     assert program == expected, (name, count, 'wrong C1 program')
     return (name, count, same), steps
 
@@ -177,6 +229,7 @@ def arm_shims(source, folder, tools):
     with (copy/'src/ffi_neon_hybrid.rs').open('a') as fh:
         for choice in ('false', 'true'):
             fh.write(PROBE.replace('CHOICE', choice))
+            fh.write(PROBE_IN_PLACE.replace('CHOICE', choice))
     run('cargo', 'rustc', '--lib', '--target', check.TARGET, '--offline', '--locked', '--release',
         '--', '--emit=obj', '-Ccodegen-units=1', cwd=copy,
         env=dict(os.environ, CARGO_TARGET_DIR=str(folder/'probe-build'), CARGO_INCREMENTAL='0'))
@@ -417,6 +470,153 @@ def prove_x86_call(start, code, relocs, kernel_name, mac):
         assert panicked, f'{tag}: did not reach panic_fmt'
 
 
+def prove_x86_forward(start, code, relocs, kernel_name, mac):
+    """A one-block compression shim must be the kernel's tail call. Run it
+    to its one relocated instruction: a `jmp` to that kernel, reached with
+    the five argument registers, the callee-saved registers, the stack
+    pointer and the return address exactly as the caller left them. Nothing
+    is promised about the upper bits of the two byte arguments, so the whole
+    registers must be untouched."""
+    import x86
+    stack = arm.Region('stack', 4096, True, None, alignment=64)
+    m = x86.Machine(code, {'stack': stack})
+    m.v = {i: [BitVec(f'v{i}_{j}', 32) for j in range(16)] for i in range(16)}
+    m.x['rsp'] = arm.Ptr('stack', 4096 - 8)
+    m.store(m.x['rsp'], arm.Ptr('return', 0), 8)
+    kept = {r: BitVec(f'entry_{r}', 64) for r in (*X86_CALLEE, 'rdx', 'rcx', 'r8')}
+    m.x.update(kept)
+    for r in ('rax', 'r9', 'r10', 'r11'):
+        m.x[r] = BitVec(f'init_{r}', 64)
+    m.x['rdi'], m.x['rsi'] = arm.Ptr('cv', 0), arm.Ptr('block', 0)
+    pc = start
+    for _ in range(16):
+        if pc in relocs:
+            break
+        pc = m.step_at(pc)
+        assert pc != 'ret', 'the shim returned without reaching its kernel'
+    else:
+        raise AssertionError('the shim did not reach a relocated instruction')
+    mnem, ops, _ = code[pc]
+    kind, target = relocs[pc]
+    assert mnem == 'jmp' and len(ops) == 1, (mnem, ops)
+    symbol = '_' + kernel_name if mac else kernel_name
+    if re.fullmatch(r'qword ptr \[rip(?: \+ 0x[0-9a-f]+)?\]', ops[0]):
+        # Through the linker's pointer to the kernel.
+        assert (kind, target) in ((('X86_64_RELOC_GOT', symbol + '@GOTPCREL'),) if mac else
+                                  (('R_X86_64_GOTPCREL', symbol + '-0x4'), ('R_X86_64_GOTPCRELX', symbol + '-0x4'))), (kind, target)
+    else:
+        assert re.fullmatch(r'0x[0-9a-f]+ <[^>]+>', ops[0]) and _kernel_reloc_ok((kind, target), kernel_name, mac), (ops, kind, target)
+    assert _ptr_eq(m.x['rdi'], 'cv', 0) and _ptr_eq(m.x['rsi'], 'block', 0), ('a pointer argument changed', m.x['rdi'], m.x['rsi'])
+    assert _ptr_eq(m.x['rsp'], 'stack', 4096 - 8), ('the stack pointer is not the caller\'s', m.x['rsp'])
+    back = m.load(m.x['rsp'], 8)
+    assert isinstance(back, arm.Ptr) and back.region == 'return' and back.offset == 0, ('the return address changed', back)
+    for r, v in kept.items():
+        assert not isinstance(m.x[r], arm.Ptr) and m.x[r].eq(v), ('a register the kernel reads or the caller keeps changed', r)
+
+
+def x86_compress_image(tools, obj, name, mac):
+    """One compression kernel from the archive member, through its `ret`,
+    with the constants it loads. Each rip-relative operand must carry a
+    relocation into the object's own constant data, in the last four bytes
+    of its instruction; nothing else may be relocated. Sixteen bytes are
+    taken at each such address and no other data is readable."""
+    import x86
+    symbol = '_' + name if mac else name
+    dump = run(tools/'llvm-objdump', '-dr', '-M', 'intel', '--disassemble-symbols=' + symbol, obj).decode()
+    fmt = 'mach-o 64-bit x86-64' if mac else 'elf64-x86-64'
+    header, title, label, *rows = (line.strip() for line in dump.splitlines() if line.strip())
+    assert header.endswith('file format ' + fmt) and title.startswith('Disassembly of section '), (header, title)
+    match = re.fullmatch(r'([0-9a-f]{16}) <' + re.escape(symbol) + '>:', label)
+    assert match, label
+    start = pc = int(match[1], 16)
+    data = {}
+    sections = [row.split() for row in run(tools/'llvm-objdump', '-h', obj).decode().splitlines()]
+    sections = [(f[1], int(f[2], 16), int(f[3], 16), f[4]) for f in sections if len(f) >= 5 and f[0].isdigit()]
+    wanted = '__static_data' if mac else '.rodata'
+    (_, size, base, kind), = [s for s in sections if s[0] == wanted]
+    assert kind == 'DATA' and size >= 16, (wanted, kind, size)
+    for row in run(tools/'llvm-objdump', '-s', '-j', wanted, obj).decode().splitlines():
+        m = re.match(r'^ ?([0-9a-f]+) ((?:[0-9a-f]{2,8} ){1,4})', row + ' ')
+        if m:
+            raw = bytes.fromhex(''.join(m[2].split()))
+            data.update(enumerate(raw, int(m[1], 16)))
+    assert sorted(data) == list(range(base, base + size)), wanted
+    code, text, pending, returned = {}, {}, None, False
+    for row in rows:
+        reloc = re.fullmatch(r'([0-9a-f]{16}):\s+((?:R_X86_64_|X86_64_RELOC_)\S+)\s+(\S+)', row)
+        if reloc:
+            assert pending and int(reloc[1], 16) == pending[0], row
+            at, op, args, nxt, rip = pending[1:]
+            sign, disp = rip[1], int(rip[2] or '0', 16)
+            if mac:
+                assert reloc[2] == 'X86_64_RELOC_SIGNED' and reloc[3] == wanted and sign != '-', row
+                where = offset = nxt + disp
+            else:
+                target = re.fullmatch(re.escape(wanted) + r'([+-]0x[0-9a-f]+)?', reloc[3])
+                assert reloc[2] == 'R_X86_64_PC32' and target and not disp, row
+                offset = int(target[1] or '0', 16) + 4
+                where = RODATA + offset
+            assert base <= offset and offset + 16 <= base + size, row
+            for i in range(16):
+                assert text.setdefault(where + i, data[offset + i]) == data[offset + i]
+            code[at] = op, x86.split(args[:rip.start()] + f'[abs {where:#x}]' + args[rip.end():]), nxt
+            pending = None
+            continue
+        assert pending is None, ('a rip-relative operand without a relocation', pending)
+        line = row.partition(' #')[0].rstrip()
+        m = re.fullmatch(r'([0-9a-f]+): ((?:[0-9a-f]{2} )*[0-9a-f]{2}) *\t([a-z0-9]+)(?:\t([^#\t]+))?', line)
+        assert m and int(m[1], 16) == pc, row
+        raw, op, args = bytes.fromhex(m[2]), m[3], m[4] or ''
+        assert 1 <= len(raw) <= 15, row
+        nxt = pc + len(raw)
+        if returned:
+            assert op in ('nop', 'int3'), row
+        else:
+            text.update(enumerate(raw, pc))
+            rip = re.search(r'\[rip(?: ([+-]) (0x[0-9a-f]+))?\]', args)
+            if rip:
+                assert args.count('rip') == 1 and len(raw) >= 5, row
+                pending = nxt - 4, pc, op, args, nxt, rip
+            else:
+                assert 'rip' not in args and 'eip' not in args, row
+                code[pc] = op, x86.split(args), nxt
+            if op == 'ret':
+                assert raw == b'\xc3' and not args
+                returned = True
+        pc = nxt
+    assert returned and pending is None and start == min(code) == min(text) < RODATA
+    return hybrid.Image({name: start}, text, code)
+
+
+def prove_x86_compress(image, isa):
+    """`prove_x86.prove_compress` on this image, with nothing promised about
+    the upper 56 bits of the two byte arguments: the Rust shim forwards
+    its registers untouched."""
+    from prove_x86 import Setup, d_row_facts, u8, byte_symbols, spec, same
+    cv, block = byte_symbols('cv', 32), byte_symbols('block', 64)
+    counter, length, flags = BitVec('counter', 64), u8('block_len'), u8('flags')
+    regions = {'cv': arm.Region('cv', 32, True, lambda o: cv[o]), 'block': arm.Region('block', 64, False, lambda o: block[o])}
+    args = [arm.Ptr('cv', 0), arm.Ptr('block', 0), Concat(BitVec('high_len', 56), length), counter,
+            Concat(BitVec('high_flags', 56), flags)]
+    setup = Setup(image, COMPRESS[isa], regions, args)
+    d_row_facts(setup.m, counter, 1, [ZeroExt(24, length), ZeroExt(24, flags)])
+    m = setup.run()
+    want = spec.compress(spec.words(cv), spec.words(block), counter, ZeroExt(24, length), ZeroExt(24, flags))
+    out = m.regions['cv']
+    assert set(out.bytes) >= set(range(32)), (isa, 'the chaining value is not wholly written')
+    got = spec.words([out.bytes[i] for i in range(32)])
+    assert all(same(got[w], want[w]) for w in range(8)), (isa, 'a compression word differs from the specification')
+    return m.steps
+
+
+def x86_compress(tools, obj, mac):
+    for isa, name in COMPRESS.items():
+        image = x86_compress_image(tools, obj, name, mac)
+        steps = prove_x86_compress(image, isa)
+        print(('_' if mac else '') + name, len(image.code), 'instructions', steps, 'steps, code and constants SHA-256',
+              sha256(bytes(b for _, b in sorted(image.text.items()))).hexdigest(), flush=True)
+
+
 def x86_shims(source, folder, tools, target):
     copy = folder/'probe'
     shutil.copytree(source, copy, symlinks=True)
@@ -434,6 +634,10 @@ def x86_shims(source, folder, tools, target):
         pname = f'probe_call_{variant}'
         dump = run(tools/'llvm-objdump', '-dr', '-M', 'intel', '--disassemble-symbols=' + sym(pname), obj)
         prove_x86_call(*x86_probe_symbol(dump.decode(), pname, mac), f'blake3_servil_{isa}_chunk_root', mac)
+    for isa, name in COMPRESS.items():
+        pname = f'probe_compress_{isa}'
+        dump = run(tools/'llvm-objdump', '-dr', '-M', 'intel', '--disassemble-symbols=' + sym(pname), obj)
+        prove_x86_forward(*x86_probe_symbol(dump.decode(), pname, mac), name, mac)
 
 
 def require_programs(receipt):
@@ -453,16 +657,20 @@ def kernels(source, folder, tools, target, programs):
         for choice, suffix, name in zip(('false', 'true'), ('', 'u'), names, strict=True):
             stop = '_blake3_servil_hybrid_k1' + suffix + '_end'
             shim.shim(choice, name)
+            shim.shim('in_place_' + choice, name, handoff_in_place)
             image = kernel.kernel(name, stop)
             cases.extend((image, name, stop, n, False, row) for n, row in enumerate(programs, 1))
             cases.append((image, name, stop, 1, True, programs[0]))
+            cases.append((image, name, stop, 1, 'in place', programs[0]))
         return lib, dep, prove, cases
 
     mac = target == 'x86_64-apple-darwin'
     x86_shims(source, folder, tools, target)
     names = {isa: f'blake3_servil_{isa}_chunk_root' for isa in ('sse41', 'avx512')}
     symbols = ['_' + n if mac else n for n in names.values()]
-    lib, dep, obj = build(source, folder, tools, target, symbols)
+    # The one-block compression kernels are in the same archive member.
+    lib, dep, obj = build(source, folder, tools, target, symbols + ['_' + n if mac else n for n in COMPRESS.values()])
+    x86_compress(tools, obj, mac)
     section = '__text' if mac else '.text.blake3_servil_asm'
     for (isa, name), symbol in zip(names.items(), symbols, strict=True):
         dump = run(tools/'llvm-objdump', '-dr', '-M', 'intel', '-j', section, '--disassemble-symbols=' + symbol, obj)
@@ -491,16 +699,16 @@ def main(work, jobs, target=check.TARGET):
     with tempfile.TemporaryDirectory(dir=work) as folder:
         lib, dep, worker, cases = kernels(source, Path(folder), tools, target, programs)
         expected = {(case[1], case[-3], case[-2]) for case in cases}
-        assert len(expected) == len(cases) == 34
+        assert len(expected) == len(cases) == (36 if target == check.TARGET else 34)
         for case, steps in workers.each(worker, cases, jobs):
             expected.remove(case)
             name, count, same = case
-            print(name, count, 'input=last' if same else 'separate', steps, flush=True)
+            print(name, count, same if same == 'in place' else 'input=last' if same else 'separate', steps, flush=True)
         assert not expected, expected
         assert driver.inputs(source) == receipt['inputs'] == driver.inputs(driver.ROOT)
         assert driver.digest(source/'Cargo.lock') == receipt['inputs']['tools/release/Cargo.lock']
         archive = retain(lib, dep, work, Path(folder), host, target)
-        prefix = 'both shims and ' if target == check.TARGET else 'pad_block (0..=64), 3 call shims and '
+        prefix = 'all four shims, both one-block in-place cases and ' if target == check.TARGET else 'pad_block (0..=64), 3 call shims, both one-block compression kernels with their shims and '
         print(f'{target}: checked {prefix}34 separate-output kernel cases:', archive, 'SHA-256', driver.digest(archive))
 
 

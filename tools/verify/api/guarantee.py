@@ -25,7 +25,7 @@ PUBLIC = ('convenience.hash', 'convenience.hash_with', 'convenience.hash_xof', '
           'throughput.TreeHasher.root_hash', 'throughput.TreeHasher.compress_at',
           'throughput.TreeHasher.compress_many_at_trunc16', 'initialize')
 ARM, X86 = 'arm-chunk', 'x86-chunk'
-CHECKED, BUNDLE, ASSUMED = 'checked', 'bundle', 'assumed'
+CHECKED, BUNDLE, ASSUMED, CALLER = 'checked', 'bundle', 'assumed', 'caller'
 # Every label used by an entry driver. `X if Y` is reported as X.
 PREMISES = {
     'ChunkKernel.Calls false': (CHECKED, ARM, 'the ordinary Arm64 chunk worker returns the checked program\'s words'),
@@ -42,12 +42,21 @@ PREMISES = {
                                             'HashAll.Available', 'C1', 'Walk.Batches')),
                        'x86': (BUNDLE, ('Ready', 'C1_x86', 'Backend.OpenRows'))},
     'X86Chunk.Laws': (BUNDLE, ('X86Chunk.Kernel', 'X86Chunk.Padding')),
-    'Ready': (ASSUMED, 'startup has published a detected platform'),
-    'detected platform': (ASSUMED, 'x86-64 detection returned the platform the theorem names'),
-    'C1': (ASSUMED, 'the one-block compression kernel returns the C2SP compression words'),
-    'C1_x86': (ASSUMED, 'the x86-64 one-block compression kernel returns the C2SP compression words'),
-    'C1u': (ASSUMED, 'a premise of the theorem; read it there'),
-    'C1out': (ASSUMED, 'the one-block chunk call writes the C2SP compression words'),
+    # The crate's stated contract: `initialize()` once, before any other call (a call before it panics).
+    'Ready': (CALLER, '`initialize()` has returned and published a platform; `Launch.first` and '
+                      '`Launch.published` show that an uncontended first call does so'),
+    'detected platform': (CALLER, '`initialize()` has returned and published the platform the theorem names'),
+    'C1': (CHECKED, ARM, 'the ordinary Arm64 kernel in the archive, at one block in place, returns the C2SP '
+                         'compression words; `call_in_place` passes it exactly those arguments (probe build)'),
+    # x86/Kernel.lean `C1` is three facts: the two kernel laws, and that `wide_avx512` returns.
+    'C1_x86': (BUNDLE, ('C1_x86 kernels', 'wide_avx512 returns')),
+    'C1_x86 kernels': (CHECKED, X86, 'the SSE4.1 and AVX-512 one-block kernels in the archive return the C2SP '
+                                    'compression words; each Rust shim is that kernel\'s tail call (probe build)'),
+    'wide_avx512 returns': (ASSUMED, 'reading the cached CPU-feature word returns some answer'),
+    'C1u': (CHECKED, ARM, 'the unrolled Arm64 kernel in the archive, at one block in place, returns the C2SP '
+                          'compression words; `call_in_place` passes it exactly those arguments (probe build)'),
+    # `ChunkKernel.one` derives it from the unrolled worker's contract; see DERIVED.
+    'C1out': (BUNDLE, ('ChunkKernel.Calls true',)),
     'HashAll.Pairs': (ASSUMED, 'the two-chunk helper returns both unrooted chunk values'),
     'pair result': (ASSUMED, 'a premise of the theorem; read it there'),
     'HashAll.Available': (ASSUMED, 'taking the SME2 turn succeeds'),
@@ -62,12 +71,16 @@ PREMISES = {
     'context_key': (ASSUMED, 'a premise of the theorem; read it there'),
 }
 FAMILY = {'check.py': 'aarch64', 'x86_check.py': 'x86'}
+# A bundle that stands for a checked theorem: label -> (theorem, the definition its statement must name).
+# The theorem's declared premises must be exactly the bundle's members.
+DERIVED = {'C1out': ('ChunkKernel.one', 'Hot.C1out')}
 FLAG = {'aarch64': ARM, 'x86': X86}
 # Premises that exist in one family only. Reaching one from the other family is a wrong expansion.
 ONLY = {**dict.fromkeys(('ChunkKernel.Calls false', 'ChunkKernel.Calls true', 'C1', 'C1u', 'C1out', 'HashAll.Pairs',
                          'pair result', 'HashAll.Available', 'Walk.Batches', 'Serial.Prefetch', 'Tweak.Groups',
                          'Dispatch.Laws'), 'aarch64'),
         **dict.fromkeys(('X86Chunk.Kernel', 'X86Chunk.Laws', 'X86Chunk.Padding', 'detected platform', 'C1_x86',
+                         'C1_x86 kernels', 'wide_avx512 returns',
                          'Backend.OpenRows', 'Wide'), 'x86')}
 
 
@@ -129,9 +142,10 @@ def results(found, claims):
     return rows
 
 
-def classify(premises, family, ran):
+def classify(premises, family, ran, caller=None):
     """Expand bundles. `ran` holds the machine-code checks that passed for this suite.
-    Return ({checked label: text}, {assumed label: text})."""
+    Return ({checked label: text}, {assumed label: text}). The caller's own
+    obligations go to `caller` when it is given, and count as assumed otherwise."""
     checked, assumed, stack, seen = {}, {}, list(premises), set()
     while stack:
         label = stack.pop().split(' if ')[0]
@@ -147,8 +161,10 @@ def classify(premises, family, ran):
             stack.extend(entry[1])
             continue
         # A kernel can be discharged only by its own family's archive check.
-        assert entry[0] == ASSUMED or entry[1] == FLAG[family], f'{label!r} is not a premise of the {family} family'
-        if entry[0] == CHECKED and entry[1] in ran:
+        assert entry[0] in (ASSUMED, CALLER) or entry[1] == FLAG[family], f'{label!r} is not a premise of the {family} family'
+        if entry[0] == CALLER and caller is not None:
+            caller[label] = entry[1]
+        elif entry[0] == CHECKED and entry[1] in ran:
             checked[label] = entry[2]
         else:
             assumed[label] = entry[-1] + (f' (not checked in this run: needs --{entry[1]})' if entry[0] == CHECKED else '')
@@ -156,37 +172,49 @@ def classify(premises, family, ran):
 
 
 def report(out_dir, suite, script, ran):
-    """Lines for one entry suite, and the number of results with something still assumed."""
+    """Lines for one entry suite, the number of results with something still assumed,
+    and the number of the others that rest on the caller's obligation."""
     family = FAMILY[script]
     claims = import_module(script.removesuffix('.py')).CLAIMS
-    per = [results(statements(Path(out_dir)/suite/profile/'proof.ndjson', claims), claims) for profile in ('dev', 'release')]
+    found = [statements(Path(out_dir)/suite/profile/'proof.ndjson', claims) for profile in ('dev', 'release')]
+    per = [results(names, claims) for names in found]
     assert per[0] == per[1] and per[0], f'{suite}: the two profiles state different results'
-    lines, open_results = [f'[guarantee] {suite}: {len(per[0])} of {len(claims)} checked theorems state a C2SP result for a public function'], 0
+    for label, (theorem, conclusion) in DERIVED.items():
+        if ONLY.get(label, family) == family:
+            members = PREMISES[label][1]
+            assert claims.get(theorem) == list(members), f'{theorem} must derive {label} from exactly {members}'
+            assert all(conclusion in names[theorem] for names in found), f'{theorem} does not state {conclusion}'
+    lines, open_results, obliged = [f'[guarantee] {suite}: {len(per[0])} of {len(claims)} checked theorems state a C2SP result for a public function'], 0, 0
     for claim, api, spec, premises in per[0]:
-        checked, assumed = classify(premises, family, ran)
+        caller = {}
+        checked, assumed = classify(premises, family, ran, caller)
         open_results += bool(assumed)
+        obliged += bool(caller) and not assumed
         lines.append(f'  {claim}: {", ".join(api)} = C2SP {", ".join(spec)}')
         for label in sorted(checked):
             lines.append(f'      checked against the release machine code: {label} ({checked[label]})')
+        for label in sorted(caller):
+            lines.append(f"      the caller's obligation: {label} ({caller[label]})")
         for label in sorted(assumed):
             lines.append(f'      STILL ASSUMED: {label} ({assumed[label]})')
         if not premises:
             lines.append('      no premise')
-    return lines, open_results
+    return lines, open_results, obliged
 
 
 def main(out_dir, suites, ran, scripts, require_closed=False):
-    total, said = 0, False
+    total, obliged, said = 0, 0, False
     for suite in suites:
         if scripts[suite][0] not in FAMILY:
             continue
-        lines, n = report(out_dir, suite, scripts[suite][0], ran[suite])
+        lines, n, given = report(out_dir, suite, scripts[suite][0], ran[suite])
         print('\n'.join(lines), flush=True)
-        total, said = total + n, True
+        total, obliged, said = total + n, obliged + given, True
     print('[guarantee] not in this report: the incremental hasher, output reader and stream suites; translation, ABI and '
           'memory; and whether a theorem covers your inputs. Read the named theorem.', flush=True)
     assert said, 'the guarantee report needs an entry suite (aarch64, x86-linux or x86-macos)'
-    print(f'[guarantee] {total} result(s) still rest on an assumed premise.', flush=True)
+    print(f'[guarantee] {total} result(s) still rest on an assumed premise. {obliged} more rest only on the '
+          "caller's obligation to have called `initialize()`.", flush=True)
     if require_closed and total:
         raise SystemExit('[guarantee] --require-closed: not every result is free of assumed premises')
     return total

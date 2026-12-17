@@ -45,6 +45,26 @@ class ChunkCall(unittest.TestCase):
         with self.assertRaises(chunk.arm.Unproved):
             chunk.handoff(instructions(BODY.replace('w11, [sp]', 'w11, [sp, #1]')))
 
+    def test_one_block_arguments_in_place(self):
+        # Darwin arm64, pinned Rust: `call_in_place::<_>(cv, block, counter, packed)` before its tail branch.
+        body = '''mov x4, x3
+mov x3, x2
+mov x6, x1
+mov x2, x0
+mov x0, x1
+mov w1, #0x1
+mov x5, x2'''
+        chunk.handoff_in_place(instructions(body))
+        for old, new in [('mov w1, #0x1', 'mov w1, #0x2'), ('mov x5, x2', 'mov x5, x6'), ('mov x6, x1', 'mov x6, x2'),
+                         ('mov x4, x3', 'mov w4, w3'), ('mov x3, x2', 'mov x3, x1'), ('mov x0, x1', 'mov x0, x2'),
+                         ('mov w1, #0x1\n', '')]:
+            with self.subTest(change=new), self.assertRaisesRegex(AssertionError, 'arguments differ'):
+                chunk.handoff_in_place(instructions(body.replace(old, new)))
+        # No load, store or stack adjustment is allowed on the way to the kernel.
+        for extra in ('ldr x5, [sp]', 'str x0, [sp]', 'sub sp, sp, #16', 'ldr x4, [x0]'):
+            with self.subTest(extra=extra), self.assertRaises((AssertionError, chunk.arm.Unproved)):
+                chunk.handoff_in_place(instructions(body + '\n' + extra))
+
     def test_compression_operands_at_every_block(self):
         # Check the arguments reaching the actual compression boundary. Mark
         # each source block, CV and flag independently, and keep t above 2^32.
@@ -365,3 +385,121 @@ Disassembly of section {section}:
         bad[9] = ('movzx', ['r8d', 'byte ptr [rsi + rcx + 0x1]'], 10)
         with self.assertRaises(chunk.arm.Unproved):
             chunk.prove_pad_block(0, bad, {})
+
+    def test_x86_compress_shim_must_be_the_kernels_tail_call(self):
+        name = 'blake3_servil_compress_in_place_sse41'
+        elf = {0: ('jmp', ['qword ptr [rip]'], 6)}
+        got = {0: ('R_X86_64_GOTPCREL', name + '-0x4')}
+        chunk.prove_x86_forward(0, elf, got, name, False)
+        chunk.prove_x86_forward(0, {0: ('jmp', ['0x5 <probe_compress_sse41+0x5>'], 5)},
+                                {0: ('R_X86_64_PLT32', name + '-0x4')}, name, False)
+        # Darwin keeps a frame pointer: the frame is opened and closed before the jump.
+        frame = {0: ('push', ['rbp'], 1), 1: ('mov', ['rbp', 'rsp'], 4), 4: ('pop', ['rbp'], 5),
+                 5: ('jmp', ['0xa <_probe_compress_sse41+0xa>'], 10), 10: ('nop', ['word ptr [rax + rax]'], 16)}
+        branch = {5: ('X86_64_RELOC_BRANCH', '_' + name)}
+        chunk.prove_x86_forward(0, frame, branch, name, True)
+        chunk.prove_x86_forward(0, {0: ('jmp', ['qword ptr [rip]'], 6)},
+                                {0: ('X86_64_RELOC_GOT', '_' + name + '@GOTPCREL')}, name, True)
+
+        def edited(at, instruction):
+            return {**frame, at: (*instruction, frame[at][2])}
+        for code, relocs, mac in (
+                # An argument or callee-saved register, or the stack, changed before the jump.
+                ({0: ('xor', ['edx', 'edx'], 2), 2: ('jmp', ['qword ptr [rip]'], 8)}, {2: got[0]}, False),
+                ({0: ('mov', ['r8d', 'r8d'], 3), 3: ('jmp', ['qword ptr [rip]'], 9)}, {3: got[0]}, False),
+                ({0: ('mov', ['rcx', 'rdx'], 3), 3: ('jmp', ['qword ptr [rip]'], 9)}, {3: got[0]}, False),
+                ({0: ('mov', ['rdi', 'rsi'], 3), 3: ('jmp', ['qword ptr [rip]'], 9)}, {3: got[0]}, False),
+                (edited(4, ('pop', ['rbx'])), branch, True),      # rbp left pointing at the frame
+                (edited(4, ('mov', ['rax', 'rsp'])), branch, True),  # the frame is still on the stack
+                (edited(1, ('mov', ['rbx', 'rsp'])), branch, True),
+                ({0: ('call', ['qword ptr [rip]'], 6)}, got, False),
+                (elf, {0: ('R_X86_64_GOTPCREL', name.replace('sse41', 'avx512') + '-0x4')}, False),
+                (elf, {0: ('R_X86_64_GOTPCREL', name)}, False),
+                (elf, got, True), (frame, {5: ('X86_64_RELOC_BRANCH', name)}, True),
+                ({0: ('ret', [], 1)}, {}, False),
+                ({0: ('jmp', ['rax'], 2)}, got, False),
+                ({0: ('jmp', ['qword ptr [rdi]'], 2)}, got, False)):
+            with self.subTest(code=code, relocs=relocs, mac=mac), self.assertRaises((AssertionError, chunk.arm.Unproved, KeyError)):
+                chunk.prove_x86_forward(0, code, relocs, name, mac)
+
+    def test_x86_compress_image_takes_only_relocated_constants(self):
+        name = 'blake3_servil_compress_in_place_sse41'
+        constants = bytes(range(0x40, 0x80))
+        rows = ''.join(f' {i:04x} ' + ' '.join(constants[j:j+4].hex() for j in range(i, i + 16, 4)) + '  ................\n'
+                       for i in range(0, 64, 16))
+
+        def tool(elf, sections, dump):
+            def run(*cmd, **kw):
+                if '-h' in cmd:
+                    return sections.encode()
+                if '-s' in cmd:
+                    return (rows if elf else rows.replace(' 00', ' 71d')).encode()
+                return dump.encode()
+            return run
+
+        elf = f'''kernel.o:\tfile format elf64-x86-64
+
+Disassembly of section .text.blake3_servil_asm:
+
+00000000000025c0 <{name}>:
+    25c0: 0f 10 07                     \tmovups\txmm0, xmmword ptr [rdi]
+    25c3: 0f 28 15 00 00 00 00         \tmovaps\txmm2, xmmword ptr [rip] # 0x25ca <{name}+0xa>
+\t\t00000000000025c6:  R_X86_64_PC32\t.rodata+0x1c
+    25ca: c3                           \tret
+    25cb: 90                           \tnop'''
+        sections = '''Sections:
+Idx Name    Size     VMA              Type
+  0 .text.blake3_servil_asm 00000100 0000000000000000 TEXT
+  1 .rodata 00000040 0000000000000000 DATA
+  2 .rodata.cst8 00000018 0000000000000000 DATA
+'''
+        with patch.object(chunk, 'run', tool(True, sections, elf)):
+            image = chunk.x86_compress_image(Path('tools'), 'kernel.o', name, False)
+        where = chunk.RODATA + 0x20
+        self.assertEqual(image.symbols, {name: 0x25c0})
+        self.assertEqual(image.code, {0x25c0: ('movups', ['xmm0', 'xmmword ptr [rdi]'], 0x25c3),
+                                      0x25c3: ('movaps', ['xmm2', f'xmmword ptr [abs {where:#x}]'], 0x25ca),
+                                      0x25ca: ('ret', [], 0x25cb)})
+        self.assertEqual(sorted(a for a in image.text if a >= chunk.RODATA), list(range(where, where + 16)))
+        self.assertEqual(bytes(image.text[where + i] for i in range(16)), constants[0x20:0x30])
+        for broken, table in (
+                (elf.replace('\t\t00000000000025c6:  R_X86_64_PC32\t.rodata+0x1c\n', ''), sections),
+                (elf.replace('.rodata+0x1c', '.rodata.cst8+0x1c'), sections),
+                (elf.replace('.rodata+0x1c', 'other_symbol-0x4'), sections),
+                (elf.replace('R_X86_64_PC32', 'R_X86_64_GOTPCREL'), sections),
+                (elf.replace('00000000000025c6:', '00000000000025c5:'), sections),
+                (elf.replace('.rodata+0x1c', '.rodata+0x2d'), sections),       # sixteen bytes would run past the section
+                (elf.replace('[rip]', '[rip + 0x10]'), sections),
+                (elf.replace('ptr [rdi]', 'ptr [rip]'), sections),             # a second, unrelocated rip operand
+                (elf.replace('\tret', '\tnop'), sections),
+                (elf.replace('    25cb: 90                           \tnop', '    25cb: 0f 0b                        \tud2'), sections),
+                (elf, sections.replace('.rodata.cst8', '.rodata')),            # two sections of that name
+                (elf, sections.replace('1 .rodata 00000040 0000000000000000 DATA', '1 .rodata 00000040 0000000000000000 TEXT'))):
+            with self.subTest(broken=broken[-160:], table=table[-60:]), self.assertRaises((AssertionError, ValueError, KeyError)):
+                with patch.object(chunk, 'run', tool(True, table, broken)):
+                    chunk.x86_compress_image(Path('tools'), 'kernel.o', name, False)
+
+        mac = f'''kernel.o:\tfile format mach-o 64-bit x86-64
+
+Disassembly of section __TEXT,__text:
+
+00000000000025c0 <_{name}>:
+    25c0: 0f 10 07                     \tmovups\txmm0, xmmword ptr [rdi]
+    25c3: 0f 28 15 46 f7 06 00         \tmovaps\txmm2, xmmword ptr [rip + 0x6f746] ## 0x71d10 <_x>
+\t\t00000000000025c6:  X86_64_RELOC_SIGNED\t__static_data
+    25ca: c3                           \tret'''
+        table = '''Sections:
+Idx Name    Size     VMA              Type
+  0 __text 00071ce4 0000000000000000 TEXT
+  1 __static_data 00000040 0000000000071d00 DATA
+'''
+        with patch.object(chunk, 'run', tool(False, table, mac)):
+            image = chunk.x86_compress_image(Path('tools'), 'kernel.o', name, True)
+        self.assertEqual(image.code[0x25c3], ('movaps', ['xmm2', 'xmmword ptr [abs 0x71d10]'], 0x25ca))
+        self.assertEqual(bytes(image.text[0x71d10 + i] for i in range(16)), constants[0x10:0x20])
+        for broken in (mac.replace('X86_64_RELOC_SIGNED\t__static_data', 'X86_64_RELOC_SIGNED\t__const'),
+                       mac.replace('X86_64_RELOC_SIGNED', 'X86_64_RELOC_GOT_LOAD'),
+                       mac.replace('[rip + 0x6f746]', '[rip + 0x6f770]'), mac.replace('[rip + 0x6f746]', '[rip - 0x10]')):
+            with self.subTest(broken=broken[-120:]), self.assertRaises((AssertionError, KeyError)):
+                with patch.object(chunk, 'run', tool(False, table, broken)):
+                    chunk.x86_compress_image(Path('tools'), 'kernel.o', name, True)

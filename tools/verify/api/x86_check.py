@@ -83,8 +83,8 @@ MODULES = (
 ).split()
 
 NATIVE = ('not run here; --x86-chunk separately checks pad_block (0..=64), all three Platform call shims '
-          '(in a -Ccodegen-units=1 probe object) and the 34 release chunk-kernel cases, not final link. '
-          'For compression see prove_x86.py compress.')
+          'and both compress_in_place shims (in a -Ccodegen-units=1 probe object), the 34 release chunk-kernel '
+          'cases and the SSE4.1 and AVX-512 one-block compression kernels of the archive, not final link.')
 CLAIMS = {
     'Split.left_len': [], 'Split.walk': [], 'Split.refused': [],
     'Walk.shortcut': [],

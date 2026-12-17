@@ -121,6 +121,13 @@ def review_calls(root, arm):
         boundary(chunk, 'unsafe fn load_under_16(', 'bdfbe671622278dd671552fe3790a06264b2b4d1312c4e5318c0e6bac9b78e56')
         boundary(chunk, 'fn call(', '293a10f3c8fb0dd1135a4f80cb1c3d208ff5e1778fe654604b4272a43553fde3')
         boundary(chunk, 'pub(crate) mod ffi {', '234cf2931dfe66c8a7bc50cc84f1089150ddce0ec2534e1d8dbbf70132d743ec')
+        # The one-block shims are proved to be tail calls in a probe build. Pin what that probe wraps.
+        for isa, digest in (('sse41', '5fd48d2e534f548af3d4d3c563919956f472a6300edc5f910e7662818cc220ff'),
+                            ('avx512', '0933b9b760a3fec1c15c516ae001abcdd6670b689672d6e651d4d8dda0a09dc4')):
+            shim = (src/f'ffi_{isa}.rs').read_text()
+            boundary(shim, 'pub unsafe fn compress_in_place(', digest)
+            assert shim.count(f'        pub fn blake3_servil_compress_in_place_{isa}(cv: *mut u32, block: *const u8, '
+                              'block_len: u8, counter: u64, flags: u8);\n') == 1, f'review native boundary: {isa} compress'
 
 
 def reviewed(root, inputs, *, arm=True):

@@ -435,14 +435,16 @@ class ContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             d = Path(folder) / 'src'
             d.mkdir()
-            for name in ('lib.rs', 'platform.rs', 'ffi_chunk_root.rs', 'trace.rs'):
+            for name in ('lib.rs', 'platform.rs', 'ffi_chunk_root.rs', 'trace.rs', 'ffi_sse41.rs', 'ffi_avx512.rs'):
                 (d / name).write_bytes((API.parents[2] / 'src' / name).read_bytes())
             file = 'ffi_chunk_root.rs'
             for arm in (True, False):
                 block.review_calls(d.parent, arm)
                 entries = [('lib.rs', 'fn prefetch_cold(')] if arm else [
                     (file, 'fn pad_block'), (file, 'fn load_under_16('), (file, 'fn call('),
-                    (file, 'unsafe extern "sysv64"'), ('trace.rs', 'pub(crate) fn ran_kernel(')]
+                    (file, 'unsafe extern "sysv64"'), ('trace.rs', 'pub(crate) fn ran_kernel('),
+                    *((f'ffi_{isa}.rs', start) for isa in ('sse41', 'avx512') for start in (
+                        'pub unsafe fn compress_in_place(', f'pub fn blake3_servil_compress_in_place_{isa}(cv: *mut u32'))]
                 for name, start in [*entries, ('platform.rs', 'impl Drop for Sme2Turn {')]:
                     path = d / name
                     original = path.read_text()
