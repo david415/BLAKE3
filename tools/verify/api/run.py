@@ -7,6 +7,7 @@ stays automated, reproducible, and free of maintainer-only setup steps:
     python3 tools/verify/api/run.py                 # all default suites, dev + release
     python3 tools/verify/api/run.py --suite all-targets  # also both x86-64 macOS suites
     python3 tools/verify/api/run.py --arm-chunk --x86-chunk  # also check release chunk kernels (requires Z3)
+    python3 tools/verify/api/run.py --guarantee     # list each C2SP result for a public function and what it still assumes
     python3 tools/verify/api/run.py --controls      # also run all planted semantic Rust fault controls
     python3 tools/verify/api/run.py --bootstrap-only
 
@@ -495,6 +496,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bootstrap-only", action="store_true", help="only provision and verify the pinned toolchain")
     parser.add_argument('--arm-chunk', action='store_true', help='also prove the Darwin release chunk call and kernels (requires z3)')
     parser.add_argument('--x86-chunk', action='store_true', help='also prove the selected x86-64 release chunk kernels (requires z3)')
+    parser.add_argument('--guarantee', action='store_true',
+                        help='after the proofs, list each C2SP result for a public function and what it still assumes')
+    parser.add_argument('--require-closed', action='store_true', help='with --guarantee, fail while any result has an assumed premise')
     args = parser.parse_args(argv)
     suites = resolve_suites(args.suite)
     chunks = {}
@@ -502,6 +506,10 @@ def main(argv: list[str] | None = None) -> int:
         if 'aarch64' not in suites or args.bootstrap_only:
             parser.error('--arm-chunk requires a run including the aarch64 suite')
         chunks['aarch64'] = 'aarch64-apple-darwin'
+    if args.require_closed and not args.guarantee:
+        parser.error('--require-closed needs --guarantee')
+    if args.guarantee and (args.bootstrap_only or not any(SUITES[s][0] in ('check.py', 'x86_check.py') for s in suites)):
+        parser.error('--guarantee requires a run including aarch64, x86-linux or x86-macos')
     if args.x86_chunk:
         selected = {s: SUITES[s][1] for s in suites if SUITES[s][0] == 'x86_check.py'}
         if not selected or args.bootstrap_only:
@@ -552,6 +560,12 @@ def main(argv: list[str] | None = None) -> int:
                             str(max(1, args.jobs)), target], env=env, check=True, timeout=1200)
         if args.controls:
             run_controls(out_dir, env, max(1, args.jobs), discard=tmp_ctx is not None)
+        if args.guarantee:
+            sys.path.insert(0, str(API))
+            import guarantee
+            # Per suite: the archive check of one target says nothing about another.
+            ran = {suite: {'arm-chunk' if suite == 'aarch64' else 'x86-chunk'} if suite in chunks else set() for suite in suites}
+            guarantee.main(out_dir, suites, ran, SUITES, args.require_closed)
         print(f"[verify] ALL {len(results)} suite(s) PASSED (dev + release + leanchecker + leanchecker-paranoid).")
         return 0
     finally:

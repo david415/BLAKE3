@@ -247,6 +247,35 @@ with and without pinning and `convenience::hash_with` against official BLAKE3
 16 KiB minus one, exactly and plus one. This samples the native services;
 it does not discharge the Lean hypotheses.
 
+## What does a run guarantee a caller?
+
+```sh
+python3 tools/verify/api/run.py --suite aarch64 --arm-chunk --guarantee --out-dir ../guarantee
+```
+
+After the proofs pass, [`--guarantee`](guarantee.py) reads the two exports
+that both kernel checkers accepted and prints every **result**: a checked
+theorem whose own statement names a public Rust function and a C2SP
+definition. Under each it lists the premises the driver declares, with
+bundles such as `Serial.Lower` expanded, in two groups:
+
+- **checked against the release machine code**: the chunk-kernel premises,
+  and only when `--arm-chunk` or `--x86-chunk` ran in the same command. That
+  check is the Z3 tool, outside Lean.
+- **STILL ASSUMED**: everything else, for example successful detection, the
+  one-block compression kernels, the two-chunk helper and the batch kernels.
+
+On Arm64 with `--arm-chunk`, `Launch.short` is the one result with nothing
+left in the second group: plain `hash` through 1,024 bytes inside the
+cold-start monitor of [Initialize.lean](Initialize.lean), and `hash_with`
+against the specification's output for its mode. `--require-closed` makes the command fail while any result
+has an assumed premise, so today it fails.
+
+The report reads statements, not meanings. It does not say for which inputs
+a theorem applies; read the theorem it names. A premise it does not know is
+an error. It covers the three entry suites, not yet the incremental hasher,
+output reader or stream suites, and nothing about translation, ABI or memory.
+
 ## Checking the Arm64 macOS chunk call
 
 For **0 through 1,024 bytes** the [serial APIs](Short.lean) use the ordinary
