@@ -97,13 +97,15 @@ theorem from_core_state_exact [rt : IncRuntime] (hc : IncContract rt)
   simp only [incremental.Hasher.from_core_state, incremental.stage.Stage.new, hc.stage_new_exact, bind_ok]
 
 /-- **Theorem (`IncVerify.from_core_exact`):** `Hasher::from_core` initializes
-    an empty stage and `READY_NONE` (`0#u8`) state. -/
+    an empty stage and `READY_NONE` (`0#u16`) state. -/
 theorem from_core_exact [rt : IncRuntime] (hc : IncContract rt)
     (core : incremental.HasherCore) :
-    incremental.Hasher.from_core core = ok ⟨core, ⟨[]⟩, 0#u8⟩ := by
+    incremental.Hasher.from_core core = ok ⟨core, ⟨[]⟩, 0#u16⟩ := by
   simp only [incremental.Hasher.from_core, incremental.HasherState.READY_NONE,
              incremental.HasherState.encode, incremental.HintCode.NONE,
-             incremental.Hasher.from_core_state, incremental.stage.Stage.new, hc.stage_new_exact, bind_ok]
+             incremental.Hasher.from_core_state, incremental.stage.Stage.new, hc.stage_new_exact,
+             Std.lift, bind_ok]
+  rfl
 
 /-- **Theorem (`IncVerify.is_plain_exact`):** `Hasher::is_plain` returns `true`
     iff `core.domain.flags = 0#u8`. -/

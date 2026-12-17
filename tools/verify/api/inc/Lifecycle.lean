@@ -35,19 +35,19 @@ theorem hasher_reset_exact [rt : IncRuntime] (hc : IncContract rt)
     ∃ h', incremental.Hasher.reset h = ok h' ∧
       HasherWF h' ∧ h'.core.domain = h.core.domain ∧
       h'.core.chunk_state.platform = h.core.chunk_state.platform ∧
-      h'.state = 0#u8 ∧ hasherBytes h' = [] := by
+      h'.state = 0#u16 ∧ hasherBytes h' = [] := by
   obtain ⟨c', hcr, hwf, hdom, hplat, hcb⟩ := hasher_core_reset_exact hc h.core
-  refine ⟨⟨c', ⟨[]⟩, 0#u8⟩, ?_, ⟨hwf, by simp, by simp [hcb]⟩,
+  refine ⟨⟨c', ⟨[]⟩, 0#u16⟩, ?_, ⟨hwf, by simp, by simp [hcb]⟩,
           hdom, hplat, rfl, by unfold hasherBytes; rw [hcb]; rfl⟩
   simp only [incremental.Hasher.reset, hcr, incremental.stage.Stage.clear, hc.stage_clear_exact,
              incremental.HasherState.READY_NONE, incremental.HasherState.encode,
-             incremental.HintCode.NONE, bind_ok]; rfl
+             incremental.HintCode.NONE, Std.lift, bind_ok]; rfl
 
 /-- **Theorem (`IncVerify.hasher_reset_recovers_poison`):** Resetting a
-    `POISONED` (`255#u8`) `Hasher` yields an unpoisoned `Hasher` whose
+    `POISONED` (`512#u16`) `Hasher` yields an unpoisoned `Hasher` whose
     subsequent `finalize` succeeds with the exact C2SP empty-message digest. -/
 theorem hasher_reset_recovers_poison [rt : IncRuntime] (hc : IncContract rt)
-    (h : incremental.Hasher) (_hpois : h.state = 255#u8) :
+    (h : incremental.Hasher) (_hpois : h.state = 512#u16) :
     ∃ (h' : incremental.Hasher) (d : inc_api.Hash),
       incremental.Hasher.reset h = ok h' ∧
       incremental.Hasher.finalize h' = ok d ∧
@@ -276,10 +276,10 @@ theorem root_output_c2sp [rt : IncRuntime] (hc : IncContract rt)
     · exact root_output_partial_chunk_c2sp hc h hwf hst (List.length_pos_of_ne_nil hbuf)
 
 /-- **Theorem (`IncVerify.finalize_poisoned_refused`):** `#465` poison fail-stop —
-    calling `Hasher::finalize` on a poisoned `Hasher` (`state = 255#u8`) ALWAYS
+    calling `Hasher::finalize` on a poisoned `Hasher` (`state = 512#u16`) ALWAYS
     panics instead of silently returning a truncated digest. -/
 theorem finalize_poisoned_refused [rt : IncRuntime] (hc : IncContract rt)
-    (h : incremental.Hasher) (hpois : h.state = 255#u8) :
+    (h : incremental.Hasher) (hpois : h.state = 512#u16) :
     incremental.Hasher.finalize h = fail .panic := by
   simp only [incremental.Hasher.finalize, incremental.Hasher.assert_not_poisoned,
              (hc.assert_not_poisoned_exact h).1 hpois, bind_fail]
@@ -289,7 +289,7 @@ theorem finalize_poisoned_refused [rt : IncRuntime] (hc : IncContract rt)
     digest of `hasherBytes h` across both the zero-core one-shot path and all 5
     `root_output` multi-chunk paths. -/
 theorem finalize_c2sp [rt : IncRuntime] (hc : IncContract rt)
-    (h : incremental.Hasher) (hwf : HasherWF h) (hnp : h.state ≠ 255#u8) :
+    (h : incremental.Hasher) (hwf : HasherWF h) (hnp : h.state ≠ 512#u16) :
     ∃ d : inc_api.Hash, incremental.Hasher.finalize h = ok d ∧
       d.val.map byte = c2spHash h.core.domain.key h.core.domain.flags (hasherBytes h) := by
   have hok := (hc.assert_not_poisoned_exact h).2 hnp
@@ -321,7 +321,7 @@ theorem finalize_c2sp [rt : IncRuntime] (hc : IncContract rt)
 /-- **Theorem (`IncVerify.finalize_xof_poisoned_refused`):** `#465` poison
     fail-stop for `Hasher::finalize_xof`. -/
 theorem finalize_xof_poisoned_refused [rt : IncRuntime] (hc : IncContract rt)
-    (h : incremental.Hasher) (hpois : h.state = 255#u8) :
+    (h : incremental.Hasher) (hpois : h.state = 512#u16) :
     incremental.Hasher.finalize_xof h = fail .panic := by
   simp only [incremental.Hasher.finalize_xof, incremental.Hasher.assert_not_poisoned,
              (hc.assert_not_poisoned_exact h).1 hpois, bind_fail]
@@ -330,7 +330,7 @@ theorem finalize_xof_poisoned_refused [rt : IncRuntime] (hc : IncContract rt)
     `Hasher`, `Hasher::finalize_xof` returns an `OutputReader` whose XOF stream
     at every length `n` equals exact C2SP `Blake3.blake3` of `hasherBytes h`. -/
 theorem finalize_xof_c2sp [rt : IncRuntime] (hc : IncContract rt)
-    (h : incremental.Hasher) (hwf : HasherWF h) (hnp : h.state ≠ 255#u8) :
+    (h : incremental.Hasher) (hwf : HasherWF h) (hnp : h.state ≠ 512#u16) :
     ∃ r : OutputReader, incremental.Hasher.finalize_xof h = ok r ∧
       ∀ n : Nat, readerXof r n = c2spXof h.core.domain.key h.core.domain.flags (hasherBytes h) n := by
   have hok := (hc.assert_not_poisoned_exact h).2 hnp
@@ -344,7 +344,7 @@ theorem finalize_xof_c2sp [rt : IncRuntime] (hc : IncContract rt)
     `count = 0` with or without `prefetch_cold`, or `count > 0`) while
     preserving `HasherWF`, `domain`, `platform`, and `state`. -/
 theorem update_c2sp [rt : IncRuntime] (hc : IncContract rt)
-    (h : incremental.Hasher) (inp : S U8) (hwf : HasherWF h) (hnp : h.state ≠ 255#u8)
+    (h : incremental.Hasher) (inp : S U8) (hwf : HasherWF h) (hnp : h.state ≠ 512#u16)
     (hroom : (hasherBytes h).length + inp.val.length < 2 ^ 64) :
     ∃ h', incremental.Hasher.update h inp = ok (h', fun x => x) ∧
       HasherWF h' ∧ h'.core.domain = h.core.domain ∧
@@ -389,10 +389,14 @@ theorem update_c2sp [rt : IncRuntime] (hc : IncContract rt)
       simp only [PREFETCH_BELOW, hp]
     have hcap : ∃ o, incremental.HasherState.hint_buffer_cap h.state = ok o := by
       unfold incremental.HasherState.hint_buffer_cap incremental.HasherState.decode
-      split
-      · simp only [bind_ok]; exact ⟨none, rfl⟩
-      · simp only [bind_ok]; exact ⟨none, rfl⟩
-      · simp only [bind_ok]; exact hc.hint_buffer_cap_total h.state
+      by_cases h1 : h.state = 512#u16
+      · simp [incremental.HasherState.POISONED, incremental.HasherState.encode, h1]
+      · by_cases h2 : h.state.val &&& 256 = 0
+        · simp [incremental.HasherState.POISONED, incremental.HasherState.FINISHING_BIT,
+                incremental.HasherState.encode, Std.lift, bind_ok, h1, h2]
+          exact hc.hint_buffer_cap_total (UScalar.cast .U8 h.state)
+        · simp [incremental.HasherState.POISONED, incremental.HasherState.FINISHING_BIT,
+                incremental.HasherState.encode, Std.lift, bind_ok, h1, h2]
     obtain ⟨o, ho⟩ := hcap
     have heff : ∃ eff : Usize, core.option.Option.map_or
         incremental.Hasher.update_longer.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeUsize
@@ -467,7 +471,7 @@ theorem update_c2sp [rt : IncRuntime] (hc : IncContract rt)
     invariance — updating a `Hasher` with `a` then `b` and calling `finalize`
     yields the exact C2SP `Blake3.blake3` digest of `hasherBytes h ++ a ++ b`. -/
 theorem update_split_c2sp [rt : IncRuntime] (hc : IncContract rt)
-    (h : incremental.Hasher) (a b : S U8) (hwf : HasherWF h) (hnp : h.state ≠ 255#u8)
+    (h : incremental.Hasher) (a b : S U8) (hwf : HasherWF h) (hnp : h.state ≠ 512#u16)
     (hroom : (hasherBytes h).length + a.val.length + b.val.length < 2 ^ 64) :
     ∃ h1 h2 d,
       incremental.Hasher.update h a = ok (h1, fun x => x) ∧

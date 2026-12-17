@@ -145,8 +145,8 @@ structure RuntimeContract (rt : HasherRuntime) : Prop where
   stage_len_exact : ∀ (st : incremental.stage.Stage),
     rt.stage_len st = ok st.staged_len
   assert_not_poisoned_exact : ∀ (h : incremental.Hasher),
-    (h.state ≠ 255#u8 → rt.assert_not_poisoned h = ok ()) ∧
-    (h.state = 255#u8 → rt.assert_not_poisoned h = fail .panic)
+    (h.state ≠ 512#u16 → rt.assert_not_poisoned h = ok ()) ∧
+    (h.state = 512#u16 → rt.assert_not_poisoned h = fail .panic)
 
 /-- Constructive witness proving `RuntimeContract` is non-vacuous and consistent. -/
 @[instance_reducible]
@@ -165,7 +165,7 @@ def exampleRuntime : HasherRuntime where
         c2spCompressCV cv blk 64#u8 ctr bfl) h)
     else fail .panic
   stage_len st := ok st.staged_len
-  assert_not_poisoned h := if h.state = 255#u8 then fail .panic else ok ()
+  assert_not_poisoned h := if h.state = 512#u16 then fail .panic else ok ()
 
 /-- **Theorem (`HasherVerify.runtime_consistent`):** `RuntimeContract` is constructively satisfiable. -/
 theorem runtime_consistent : ∃ rt : HasherRuntime, RuntimeContract rt := by
@@ -180,7 +180,7 @@ theorem runtime_consistent : ∃ rt : HasherRuntime, RuntimeContract rt := by
     change (if hle : _ then _ else _) = _; rw [dite_eq_left hle]
   · intro _; rfl
   · intro h
-    refine ⟨fun hne => by change (if h.state = 255#u8 then _ else _) = _; simp [hne],
-            fun heq => by change (if h.state = 255#u8 then _ else _) = _; simp [heq]⟩
+    refine ⟨fun hne => by change (if h.state = 512#u16 then _ else _) = _; simp [hne],
+            fun heq => by change (if h.state = 512#u16 then _ else _) = _; simp [heq]⟩
 
 end HasherVerify

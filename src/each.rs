@@ -1473,6 +1473,27 @@ mod test {
         }
     }
 
+    /// A refused `finalize_each` must preserve every earlier hasher's caller
+    /// `length_hint` when rolling back its `FINISHING` marks (#733 B3).
+    #[test]
+    fn a_refused_finalize_each_preserves_length_hints() {
+        crate::initialize();
+        for refused in [&[0usize, 1, 0][..], &[0, 1, 9]] {
+            let mut hashers = [Hasher::new(Mode::Plain, Some(65_536)), Hasher::new(Mode::Plain, Some(262_144))];
+            let hint0 = hashers[0].length_hint();
+            let hint1 = hashers[1].length_hint();
+            assert!(hint0.is_some() && hint1.is_some() && hint0 != hint1);
+            update_each(&mut hashers, &[(0, b"abc"), (1, b"xyz")]);
+            let call = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| finalize_each(&mut hashers, refused, &mut [[0; OUT_LEN]; 3])));
+            assert!(call.is_err(), "{refused:?} was accepted");
+            assert_eq!(hashers[0].length_hint(), hint0, "rollback dropped hasher 0 length_hint on {refused:?}");
+            assert_eq!(hashers[1].length_hint(), hint1, "rollback dropped hasher 1 length_hint on {refused:?}");
+            let mut out = [[0; OUT_LEN]; 2];
+            finalize_each(&mut hashers, &[0, 1], &mut out);
+            assert_eq!(out, [*crate::convenience::hash(b"abc").as_bytes(), *crate::convenience::hash(b"xyz").as_bytes()]);
+        }
+    }
+
     /// A turn with an out-of-range index panics before mutating any hasher or
     /// splitting any piece into held/waiting suffixes (matching `finalize_each`'s
     /// preflight contract): every hasher stays unmutated and holds no full stage.

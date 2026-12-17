@@ -2,11 +2,11 @@ import Contract
 
 /-! Verification of `blake3_servil_core::incremental` state machine & length accounting:
     - `HintCode::from_hint`: exact page-quantized hint encoding and saturation at `253` (1 MiB).
-    - `HasherState::{encode, decode, from_hint}`: exact bijection on all reachable states,
-      formally proving `(Finishing|Poisoned) + hint` is unrepresentable in the 1-byte layout.
+    - `HasherState::{encode, decode, from_hint}`: exact bijection on all reachable states
+      (`Ready c`, `Finishing c` with `0x0100`, and `Poisoned = 0x0200`) in the 2-byte layout.
     - `check_input_room`: exact `2^64 - 1` BLAKE3 message-length domain guard.
-    - `Hasher::{mark_finishing, clear_finishing}`: `#465` poison fail-stop & `finalize_each`
-      duplicate-hasher re-entry detection.
+    - `Hasher::{mark_finishing, clear_finishing}`: `#465` poison fail-stop, `finalize_each`
+      duplicate-hasher detection, and exact hint-preserving rollback (`clear_finishing (mark_finishing h) = ok h`).
     - `Domain::is_plain`, `HasherCore::count`, `Hasher::count`, `is_plain_single_chunk_staged`. -/
 open Aeneas Aeneas.Std Result hasher_api Checked
 namespace HasherVerify
@@ -82,41 +82,88 @@ theorem hint_code_from_hint_exact [HasherRuntime] (hint : Option U64) :
                      hq_ok, Std.lift, hnge, htry, core.result.Result.expect]
         · simp only [Option.map_some, hintCodeSpec, hlt, ↓reduceIte]; omega
 
+private theorem uscalar_eq_of_bv {ty : UScalarTy} {a b : UScalar ty} (h : a.bv = b.bv) : a = b := by
+  cases a; cases b; cases h; rfl
+
+private theorem bv256_bit_fin : ∀ k : Fin 16, (256#16 : BitVec 16)[k.1] = decide (k.1 = 8) := by
+  decide
+
+private theorem bv256_lsb_fin : ∀ k : Fin 16, (256#16 : BitVec 16).getLsbD k.1 = decide (k.1 = 8) := by
+  decide
+
+private theorem bv256_bit (i : Nat) (hi : i < 16) : (256#16 : BitVec 16)[i] = decide (i = 8) :=
+  bv256_bit_fin ⟨i, hi⟩
+
+private theorem cast16_and_256 (c : U8) : (UScalar.cast .U16 c &&& 256#u16) = 0#u16 := by
+  apply uscalar_eq_of_bv; change BitVec.setWidth 16 c.bv &&& 256#16 = 0#16
+  ext i hi; rw [BitVec.getElem_and, BitVec.getElem_setWidth, BitVec.getElem_zero, bv256_bit i hi]
+  by_cases h8 : i = 8
+  · subst h8
+    have hlt : c.val < 2 ^ 8 := c.hBounds
+    simp [BitVec.getLsbD]
+    exact Nat.testBit_eq_false_of_lt hlt
+  · simp [h8]
+
 /-- **Theorem (`HasherVerify.hasher_state_decode_encode`):** `HasherState::decode` is an exact
-    left inverse of `HasherState::encode` on every reachable `PackedState` (all `Ready c` with
-    `c ≤ 253`, plus `Finishing` and `Poisoned`). -/
+    left inverse of `HasherState::encode` on every reachable `PackedState` (all `Ready c` and
+    `Finishing c` with `c ≤ 253`, plus `Poisoned`). -/
 theorem hasher_state_decode_encode [HasherRuntime] (ps : incremental.PackedState)
-    (hvalid : match ps with | .Ready c => c.val ≤ 253 | _ => True) :
+    (hvalid : match ps with | .Ready c => c.val ≤ 253 | .Finishing c => c.val ≤ 253 | .Poisoned => True) :
     (do let s ← incremental.HasherState.encode ps; incremental.HasherState.decode s) = ok ps := by
+  have hfin : incremental.HasherState.FINISHING_BIT = 256#u16 := by
+    unfold incremental.HasherState.FINISHING_BIT; rfl
+  have hpois : incremental.HasherState.POISONED = ok 512#u16 := by
+    unfold incremental.HasherState.POISONED incremental.HasherState.encode; rfl
   cases ps with
-  | Finishing =>
-    simp only [incremental.HasherState.encode, bind_ok, incremental.HasherState.decode]; rfl
   | Poisoned =>
-    simp only [incremental.HasherState.encode, bind_ok, incremental.HasherState.decode]; rfl
+    simp only [incremental.HasherState.encode, bind_ok, incremental.HasherState.decode, hpois, ↓reduceIte]
   | Ready c =>
-    simp only [incremental.HasherState.encode, bind_ok, incremental.HasherState.decode]
-    dsimp only at hvalid
-    split
-    · exfalso; change (254#u8).val ≤ 253 at hvalid; rw [lit] at hvalid; omega
-    · exfalso; change (255#u8).val ≤ 253 at hvalid; rw [lit] at hvalid; omega
-    · rfl
+    have hcast : (UScalar.cast .U16 c).val = c.val := by
+      rw [UScalar.cast_val_eq, UScalarTy.U16_numBits_eq]; exact Nat.mod_eq_of_lt (by have := c.hBounds; omega)
+    have hne : UScalar.cast .U16 c ≠ 512#u16 := fun e => by
+      have := congrArg UScalar.val e; rw [hcast, lit] at this; have := c.hBounds; omega
+    have hand := cast16_and_256 c
+    have hback : UScalar.cast .U8 (UScalar.cast .U16 c) = c := by
+      apply uscalar_eq_of_bv; change BitVec.setWidth 8 (BitVec.setWidth 16 c.bv) = c.bv
+      ext i hi; simp
+    simp only [incremental.HasherState.encode, Std.lift, bind_ok, incremental.HasherState.decode,
+               hpois, hfin, hne, ↓reduceIte, hand, bne_self_eq_false, Bool.false_eq_true, hback]
+  | Finishing c =>
+    have hne : (256#u16 ||| UScalar.cast .U16 c) ≠ 512#u16 := fun e => by
+      have hb : (256#16 ||| BitVec.setWidth 16 c.bv) = 512#16 := congrArg UScalar.bv e
+      have h8 := congrArg (fun v : BitVec 16 => v[8]) hb
+      simp [BitVec.getElem_or] at h8
+    have hand_nz : ((256#u16 ||| UScalar.cast .U16 c) &&& 256#u16 != 0#u16) = true := by
+      rw [bne_iff_ne]; intro e
+      have hb : ((256#16 ||| BitVec.setWidth 16 c.bv) &&& 256#16) = 0#16 := congrArg UScalar.bv e
+      have h8 := congrArg (fun v : BitVec 16 => v[8]) hb
+      simp [BitVec.getElem_and, BitVec.getElem_or] at h8
+    have hback : UScalar.cast .U8 (256#u16 ||| UScalar.cast .U16 c) = c := by
+      apply uscalar_eq_of_bv; change BitVec.setWidth 8 (256#16 ||| BitVec.setWidth 16 c.bv) = c.bv
+      ext i hi
+      have h16 : i < 16 := Nat.lt_trans hi (by decide : 8 < 16)
+      rw [BitVec.getElem_setWidth, BitVec.getLsbD_or, bv256_lsb_fin ⟨i, h16⟩, BitVec.getLsbD_setWidth]
+      simp [hi, h16, show i ≠ 8 by omega]
+    simp only [incremental.HasherState.encode, hfin, Std.lift, bind_ok, incremental.HasherState.decode,
+               hpois, hne, ↓reduceIte, hand_nz, hback]
 
 /-- **Theorem (`HasherVerify.hasher_state_from_hint_ready`):** `HasherState::from_hint` ALWAYS
-    produces a valid `Ready` state (`≠ FINISHING`, `≠ POISONED`) that decodes back to the exact
-    `hintCodeSpec`, proving `(Finishing|Poisoned) + hint` is unrepresentable. -/
+    produces a valid `Ready` state (`(s &&& 256#u16) = 0`, `s ≠ 512#u16`) that decodes back
+    to the exact `hintCodeSpec`. -/
 theorem hasher_state_from_hint_ready [HasherRuntime] (hint : Option U64) :
-    ∃ s : incremental.HasherState,
+    ∃ (c : incremental.HintCode) (s : incremental.HasherState),
       incremental.HasherState.from_hint hint = ok s ∧
       s.val = hintCodeSpec (hint.map UScalar.val) ∧
-      s ≠ 254#u8 ∧ s ≠ 255#u8 ∧
-      incremental.HasherState.decode s = ok (.Ready s) := by
+      (s &&& 256#u16) = 0#u16 ∧ s ≠ 512#u16 ∧
+      incremental.HasherState.decode s = ok (.Ready c) ∧ c.val = s.val := by
   obtain ⟨c, hc_ok, hc_spec, hc_le⟩ := hint_code_from_hint_exact hint
   have hdec := hasher_state_decode_encode (.Ready c) hc_le
-  simp only [incremental.HasherState.encode, bind_ok] at hdec
-  refine ⟨c, ?_, hc_spec, ?_, ?_, hdec⟩
-  · simp only [incremental.HasherState.from_hint, hc_ok, bind_ok, incremental.HasherState.encode]
-  · intro heq; have := congrArg UScalar.val heq; rw [lit] at this; omega
-  · intro heq; have := congrArg UScalar.val heq; rw [lit] at this; omega
+  simp only [incremental.HasherState.encode, Std.lift, bind_ok] at hdec
+  have hcast : (UScalar.cast .U16 c).val = c.val := by
+    rw [UScalar.cast_val_eq, UScalarTy.U16_numBits_eq]; exact Nat.mod_eq_of_lt (by omega)
+  refine ⟨c, UScalar.cast .U16 c, ?_, by rw [hcast, hc_spec], cast16_and_256 c, ?_, hdec, hcast.symm⟩
+  · simp only [incremental.HasherState.from_hint, hc_ok, bind_ok, incremental.HasherState.encode, Std.lift]
+  · intro heq; have := congrArg UScalar.val heq; rw [hcast, lit] at this; omega
 
 /-- **Theorem (`HasherVerify.check_input_room_ok`):** `incremental::check_input_room` succeeds
     with `ok ()` whenever `count + incoming < 2^64`, identically in `dev` and `release`. -/
@@ -159,15 +206,15 @@ theorem check_input_room_overflow [HasherRuntime] (count : U64) (incoming : Usiz
              hnd, han]
 
 /-- **Theorem (`HasherVerify.mark_finishing_exact`):** `Hasher::mark_finishing` fail-stops
-    if `POISONED` (`255#u8`, `#465`), otherwise transitions `state` to `FINISHING` (`254#u8`)
-    and returns `true` iff it was ALREADY `FINISHING` (aliasing/duplicate detection in `finalize_each`). -/
+    if `POISONED` (`512#u16`, `#465`), otherwise sets `FINISHING_BIT` (`256#u16`) while
+    preserving the low `HintCode` byte, returning `true` iff `FINISHING_BIT` was already set. -/
 theorem mark_finishing_exact [rt : HasherRuntime] (hc : RuntimeContract rt) (h : incremental.Hasher) :
-    (h.state = 255#u8 → incremental.Hasher.mark_finishing h = fail .panic) ∧
-    (h.state ≠ 255#u8 →
+    (h.state = 512#u16 → incremental.Hasher.mark_finishing h = fail .panic) ∧
+    (h.state ≠ 512#u16 →
       incremental.Hasher.mark_finishing h =
-        ok (decide (h.state = 254#u8), { h with state := 254#u8 })) := by
-  have hfin : incremental.HasherState.FINISHING = ok 254#u8 := by
-    unfold incremental.HasherState.FINISHING incremental.HasherState.encode; rfl
+        ok (decide ((h.state &&& 256#u16) ≠ 0#u16), { h with state := h.state ||| 256#u16 })) := by
+  have hfin : incremental.HasherState.FINISHING_BIT = 256#u16 := by
+    unfold incremental.HasherState.FINISHING_BIT; rfl
   constructor
   · intro hp
     have hfail := (hc.assert_not_poisoned_exact h).2 hp
@@ -175,22 +222,50 @@ theorem mark_finishing_exact [rt : HasherRuntime] (hc : RuntimeContract rt) (h :
   · intro hnp
     have hok := (hc.assert_not_poisoned_exact h).1 hnp
     simp only [incremental.Hasher.mark_finishing, incremental.Hasher.assert_not_poisoned, hok, bind_ok,
-               hfin, core.mem.replace, incremental.HasherState.Insts.CoreCmpPartialEqHasherState.eq]
-    rfl
+               hfin, Std.lift]
+    congr 1; congr 1
+    by_cases hz : (h.state &&& 256#u16) = 0#u16
+    · simp [hz]
+    · simp [hz]
 
-/-- **Theorem (`HasherVerify.clear_finishing_exact`):** `Hasher::clear_finishing` resets
-    `state` to `READY_NONE` (`0#u8`), so a subsequent `mark_finishing` succeeds with `false`. -/
+/-- **Theorem (`HasherVerify.clear_finishing_exact`):** `Hasher::clear_finishing` clears
+    only `FINISHING_BIT` (`256#u16`), preserving every `HintCode` on rollback (so
+    `clear_finishing (mark_finishing h) = ok h` for every `Ready` hasher) and never
+    un-poisoning a `POISONED` (`512#u16`) hasher. -/
 theorem clear_finishing_exact [rt : HasherRuntime] (hc : RuntimeContract rt) (h : incremental.Hasher) :
-    incremental.Hasher.clear_finishing h = ok { h with state := 0#u8 } ∧
-    (do let h1 ← incremental.Hasher.clear_finishing h
-        incremental.Hasher.mark_finishing h1) = ok (false, { h with state := 254#u8 }) := by
-  have hrn : incremental.HasherState.READY_NONE = ok 0#u8 := by
-    unfold incremental.HasherState.READY_NONE incremental.HasherState.encode incremental.HintCode.NONE; rfl
-  have hcl : incremental.Hasher.clear_finishing h = ok { h with state := 0#u8 } := by
-    simp only [incremental.Hasher.clear_finishing, hrn, bind_ok]
-  refine ⟨hcl, ?_⟩
-  rw [hcl, bind_ok, (mark_finishing_exact hc { h with state := 0#u8 }).2 (by change (0#u8 : U8) ≠ 255#u8; decide)]
-  rfl
+    incremental.Hasher.clear_finishing h = ok { h with state := h.state &&& ~~~256#u16 } ∧
+    ((h.state &&& 256#u16) = 0#u16 → h.state ≠ 512#u16 →
+      (do let (was, h1) ← incremental.Hasher.mark_finishing h
+          let h2 ← incremental.Hasher.clear_finishing h1
+          ok (was, h2)) = ok (false, h)) ∧
+    (h.state = 512#u16 → incremental.Hasher.clear_finishing h = ok h) := by
+  have hfin : incremental.HasherState.FINISHING_BIT = 256#u16 := by
+    unfold incremental.HasherState.FINISHING_BIT; rfl
+  have hcl : incremental.Hasher.clear_finishing h = ok { h with state := h.state &&& ~~~256#u16 } := by
+    simp only [incremental.Hasher.clear_finishing, hfin, Std.lift, bind_ok]
+  refine ⟨hcl, ?_, ?_⟩
+  · intro hready hnp
+    rw [(mark_finishing_exact hc h).2 hnp, bind_ok, decide_eq_false (not_not.mpr hready)]
+    have hrest : (h.state ||| 256#u16) &&& ~~~256#u16 = h.state := by
+      apply uscalar_eq_of_bv
+      have hr : h.state.bv &&& 256#16 = 0#16 := congrArg UScalar.bv hready
+      change (h.state.bv ||| 256#16) &&& ~~~256#16 = h.state.bv
+      ext i hi
+      rw [BitVec.getElem_and, BitVec.getElem_or, BitVec.getElem_not, bv256_bit i hi]
+      by_cases h8 : i = 8
+      · subst h8
+        have hbit := congrArg (fun v : BitVec 16 => v[8]) hr
+        simp [BitVec.getElem_and] at hbit
+        simp [hbit]
+      · simp [h8]
+    change (do let h2 ← incremental.Hasher.clear_finishing { h with state := h.state ||| 256#u16 }
+               ok (false, h2)) = ok (false, h)
+    simp only [incremental.Hasher.clear_finishing, hfin, Std.lift, bind_ok, hrest]
+  · intro hp
+    rw [hcl]
+    have h512 : h.state &&& ~~~256#u16 = h.state := by
+      rw [hp]; decide
+    rw [h512]
 
 /-- **Theorem (`HasherVerify.domain_is_plain_exact`):** `Domain::is_plain` returns `true` iff
     `flags = 0#u8`. -/

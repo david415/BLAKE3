@@ -39,42 +39,51 @@ impl HintCode {
     }
 }
 
-/// Decoded operational state of a [`Hasher`], making `(Finishing|Poisoned) + hint`
-/// unrepresentable in Rust code while [`HasherState`] stays packed into 1 byte.
+/// Decoded operational state of a [`Hasher`]. `Finishing` carries the prior
+/// [`HintCode`] so a refused `finalize_each` restores every caller length hint
+/// on unwind; `Poisoned` carries no hint.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PackedState {
     Ready(HintCode),
-    Finishing,
+    Finishing(HintCode),
     Poisoned,
 }
 
-/// One-byte operational state and page-quantized length hint of a [`Hasher`],
-/// occupying the exact same byte as the former `HasherState` enum so `Hasher`'s
-/// 3-field layout and AArch64 RVO in `Hasher::new` stay unchanged.
+/// Two-byte operational state and page-quantized length hint of a [`Hasher`],
+/// sitting inside `Hasher`'s existing trailing padding so `size_of::<Hasher>()`,
+/// its 3-field layout, and AArch64 RVO in `Hasher::new` stay unchanged.
+///
+/// Encoding:
+/// - `0x0000..=0x00fd`: `Ready(HintCode(low))`
+/// - `0x0100..=0x01fd`: `Finishing(HintCode(low))` (bit 8 = `FINISHING_BIT`)
+/// - `0x0200`: `Poisoned` (disjoint from `FINISHING_BIT`, so `clear_finishing`
+///   never un-poisons a poisoned hasher)
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(transparent)]
-struct HasherState(u8);
+struct HasherState(u16);
 
 impl HasherState {
     const READY_NONE: Self = Self::encode(PackedState::Ready(HintCode::NONE));
-    const FINISHING: Self = Self::encode(PackedState::Finishing);
+    const FINISHING_BIT: u16 = 0x0100;
     const POISONED: Self = Self::encode(PackedState::Poisoned);
 
     #[inline(always)]
     const fn encode(state: PackedState) -> Self {
         match state {
-            PackedState::Ready(code) => Self(code.0),
-            PackedState::Finishing => Self(254),
-            PackedState::Poisoned => Self(255),
+            PackedState::Ready(code) => Self(code.0 as u16),
+            PackedState::Finishing(code) => Self(Self::FINISHING_BIT | (code.0 as u16)),
+            PackedState::Poisoned => Self(0x0200),
         }
     }
 
     #[inline(always)]
     const fn decode(self) -> PackedState {
-        match self.0 {
-            254 => PackedState::Finishing,
-            255 => PackedState::Poisoned,
-            code => PackedState::Ready(HintCode(code)),
+        if self.0 == Self::POISONED.0 {
+            PackedState::Poisoned
+        } else if (self.0 & Self::FINISHING_BIT) != 0 {
+            PackedState::Finishing(HintCode(self.0 as u8))
+        } else {
+            PackedState::Ready(HintCode(self.0 as u8))
         }
     }
 
@@ -87,7 +96,7 @@ impl HasherState {
     const fn hint_buffer_cap(self) -> Option<usize> {
         match self.decode() {
             PackedState::Ready(code) => code.buffer_cap(),
-            PackedState::Finishing | PackedState::Poisoned => None,
+            PackedState::Finishing(_) | PackedState::Poisoned => None,
         }
     }
 }
@@ -534,18 +543,23 @@ impl Hasher {
         self.core.chunk_state.platform()
     }
 
-    /// Mark this hasher as participating in an active `finalize_each` call;
-    /// returns `true` if it was already marked. Panics if the hasher was
-    /// poisoned by a prior panicked `update_with` call.
+    /// Mark this hasher as participating in an active `finalize_each` call
+    /// while preserving its `HintCode` for rollback; returns `true` if it was
+    /// already marked. Panics if the hasher was poisoned by a prior panicked
+    /// `update_with` call.
     #[inline(always)]
     pub(crate) fn mark_finishing(&mut self) -> bool {
         self.assert_not_poisoned();
-        core::mem::replace(&mut self.state, HasherState::FINISHING) == HasherState::FINISHING
+        let was_finishing = (self.state.0 & HasherState::FINISHING_BIT) != 0;
+        self.state.0 |= HasherState::FINISHING_BIT;
+        was_finishing
     }
 
+    /// Clear a `finalize_each` mark on rollback, restoring the prior `HintCode`
+    /// (and leaving `Poisoned` untouched).
     #[inline(always)]
     pub(crate) fn clear_finishing(&mut self) {
-        self.state = HasherState::READY_NONE;
+        self.state.0 &= !HasherState::FINISHING_BIT;
     }
 
     #[cfg(test)]

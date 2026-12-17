@@ -165,8 +165,8 @@ structure IncContract (rt : IncRuntime) : Prop where
   kernels_on_exact : ∀ d ch p pl, rt.kernels_on d ch p pl = ok ⟨d.key, d.flags, p⟩
   core_kernels_exact : ∀ c, rt.core_kernels c = ok ⟨c.domain.key, c.domain.flags, c.chunk_state.platform⟩
   assert_not_poisoned_exact : ∀ h,
-    (h.state = 255#u8 → rt.assert_not_poisoned h = fail .panic) ∧
-    (h.state ≠ 255#u8 → rt.assert_not_poisoned h = ok ())
+    (h.state = 512#u16 → rt.assert_not_poisoned h = fail .panic) ∧
+    (h.state ≠ 512#u16 → rt.assert_not_poisoned h = ok ())
   hint_buffer_cap_total : ∀ hc, ∃ o : Option Usize, rt.hint_buffer_cap hc = ok o
   prefetch_cold_total : ∀ n p b, rt.prefetch_cold n p b = ok ()
   -- Exact C2SP semantics of `hasher::{feed, final_node, above}`:
@@ -191,7 +191,7 @@ structure IncContract (rt : IncRuntime) : Prop where
       c'.chunk_state.platform = c.chunk_state.platform ∧
       coreBytes c' = coreBytes c ++ inp.val
   gather_part_exact : ∀ h inp pl hold,
-    HasherWF h → h.state ≠ 255#u8 → (hasherBytes h).length + inp.val.length < 2 ^ 64 →
+    HasherWF h → h.state ≠ 512#u16 → (hasherBytes h).length + inp.val.length < 2 ^ 64 →
     ∃ rem h' consumed, rt.gather_part h inp pl hold = ok (rem, h') ∧
       inp.val = consumed ++ rem.val ∧
       (hold = false → rem.val = []) ∧
@@ -246,7 +246,7 @@ def exampleRuntime : IncRuntime where
     if h : st.buf.length ≤ Usize.max then ok (Slice.from st.buf h) else fail .panic
   kernels_on d _ p _ := ok ⟨d.key, d.flags, p⟩
   core_kernels c := ok ⟨c.domain.key, c.domain.flags, c.chunk_state.platform⟩
-  assert_not_poisoned h := if h.state = 255#u8 then fail .panic else ok ()
+  assert_not_poisoned h := if h.state = 512#u16 then fail .panic else ok ()
   hint_buffer_cap _ := ok none
   prefetch_cold _ _ _ := ok ()
   hasher_feed k ch st _ inp := ok ({ ch with key := k.key, flags := k.flags, buf := [] },
@@ -316,8 +316,8 @@ theorem runtime_consistent : ∃ rt : IncRuntime, IncContract rt := by
     have h1 : st.buf.length ≤ Usize.max := by omega
     refine ⟨_, by change (if h : _ then _ else _) = _; rw [dite_eq_left h1], Slice.from_val _ _⟩
   · intro h
-    refine ⟨fun heq => by change (if h.state = 255#u8 then _ else _) = _; simp [heq],
-            fun hne => by change (if h.state = 255#u8 then _ else _) = _; simp [hne]⟩
+    refine ⟨fun heq => by change (if h.state = 512#u16 then _ else _) = _; simp [heq],
+            fun hne => by change (if h.state = 512#u16 then _ else _) = _; simp [hne]⟩
   · intro k ch st initial inp _ _ _ _ _
     exact ⟨_, _, rfl, rfl, rfl, by simp⟩
   · intro c inp _ hwf hlt

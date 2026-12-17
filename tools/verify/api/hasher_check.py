@@ -127,7 +127,7 @@ open Aeneas Aeneas.Std Result hasher_api HasherVerify
         c.val = hintCodeSpec (hint.map UScalar.val) ∧ c.val ≤ 253)
 #check (hasher_state_decode_encode :
     ∀ [HasherRuntime] (ps : incremental.PackedState),
-      (match ps with | .Ready c => c.val ≤ 253 | _ => True) →
+      (match ps with | .Ready c => c.val ≤ 253 | .Finishing c => c.val ≤ 253 | .Poisoned => True) →
       (do let s ← incremental.HasherState.encode ps; incremental.HasherState.decode s) = ok ps)
 #check (check_input_room_ok :
     ∀ [HasherRuntime] (count : U64) (incoming : Usize),
@@ -137,10 +137,18 @@ open Aeneas Aeneas.Std Result hasher_api HasherVerify
       2 ^ 64 ≤ count.val + incoming.val → incremental.check_input_room count incoming = fail .panic)
 #check (mark_finishing_exact :
     ∀ [rt : HasherRuntime], RuntimeContract rt → ∀ (h : incremental.Hasher),
-      (h.state = 255#u8 → incremental.Hasher.mark_finishing h = fail .panic) ∧
-      (h.state ≠ 255#u8 →
+      (h.state = 512#u16 → incremental.Hasher.mark_finishing h = fail .panic) ∧
+      (h.state ≠ 512#u16 →
         incremental.Hasher.mark_finishing h =
-          ok (decide (h.state = 254#u8), { h with state := 254#u8 })))
+          ok (decide ((h.state &&& 256#u16) ≠ 0#u16), { h with state := h.state ||| 256#u16 })))
+#check (clear_finishing_exact :
+    ∀ [rt : HasherRuntime], RuntimeContract rt → ∀ (h : incremental.Hasher),
+      incremental.Hasher.clear_finishing h = ok { h with state := h.state &&& ~~~256#u16 } ∧
+      ((h.state &&& 256#u16) = 0#u16 → h.state ≠ 512#u16 →
+        (do let (was, h1) ← incremental.Hasher.mark_finishing h
+            let h2 ← incremental.Hasher.clear_finishing h1
+            ok (was, h2)) = ok (false, h)) ∧
+      (h.state = 512#u16 → incremental.Hasher.clear_finishing h = ok h))
 #check (hasher_push_exact :
     ∀ [rt : HasherRuntime], RuntimeContract rt →
       ∀ {H : Type} (hi : hasher.Hooks H) (k : hasher.Kernels H)
