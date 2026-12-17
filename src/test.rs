@@ -107,10 +107,12 @@ fn test_x86_assembly_and_ffi_meet_win64_abi_invariants() {
         assert!(txt.contains("extern \"sysv64\""), "{rel} must declare x86-64 kernels with extern \"sysv64\"");
         assert!(!txt.contains("extern \"C\""), "{rel} must not use extern \"C\" for x86-64 SysV kernels");
     }
-    let packed = std::fs::read_to_string(root.join("src/ffi_packed.rs")).unwrap();
-    let ffi_x86_block = packed.split("mod ffi_x86 {").nth(1).expect("mod ffi_x86").split("mod ffi_sme2 {").next().unwrap();
-    assert!(ffi_x86_block.contains("extern \"sysv64\""), "src/ffi_packed.rs mod ffi_x86 must use extern \"sysv64\"");
-    assert!(!ffi_x86_block.contains("extern \"C\""), "src/ffi_packed.rs mod ffi_x86 must not use extern \"C\"");
+    for rel in ["src/ffi_packed.rs", "src/ffi_tweak.rs"] {
+        let txt = std::fs::read_to_string(root.join(rel)).unwrap();
+        let ffi_x86_block = txt.split("mod ffi_x86 {").nth(1).expect("mod ffi_x86").split("mod ffi_sme2 {").next().unwrap();
+        assert!(ffi_x86_block.contains("extern \"sysv64\""), "{rel} mod ffi_x86 must use extern \"sysv64\"");
+        assert!(!ffi_x86_block.contains("extern \"C\""), "{rel} mod ffi_x86 must not use extern \"C\"");
+    }
 
     // Canonical Win64 SEH frame invariant (#668): every non-leaf x86-64 `.S`
     // frame must push callee-saved registers BEFORE `mov rbp, rsp` and restore

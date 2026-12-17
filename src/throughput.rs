@@ -716,7 +716,7 @@ impl TreeHasher {
     /// Apple/AArch64 SME2 hosts. Panics if `inputs.len() != out.len()`.
     pub fn compress_many_32_sequential_trunc16(&self, inputs: &[[u8; 32]], start_counter: u64, out: &mut [[u8; 16]]) {
         let turn = self.turn_if(out.len() >= crate::SME2_SIZED_BATCH);
-        crate::ffi_packed::compress_many_32_seq_on::<16>(inputs, start_counter, self.domain.key(), self.domain.flags(), out, turn.platform());
+        crate::ffi_tweak::compress_many_32_seq_on::<16>(inputs, start_counter, self.domain.key(), self.domain.flags(), out, turn.platform());
     }
 
     /// Compress one fixed single-block (`0..=64` B) `input` at consecutive
@@ -727,7 +727,7 @@ impl TreeHasher {
     /// Apple/AArch64 SME2 hosts. Panics if `input.len() > BLOCK_LEN`.
     pub fn compress_counter_range(&self, input: &[u8], start_counter: u64, out: &mut [[u8; OUT_LEN]]) {
         let turn = self.turn_if(out.len() >= crate::SME2_SIZED_BATCH);
-        crate::ffi_packed::compress_counter_range_on::<OUT_LEN>(input, start_counter, self.domain.key(), self.domain.flags(), out, turn.platform());
+        crate::ffi_tweak::compress_counter_range_on::<OUT_LEN>(input, start_counter, self.domain.key(), self.domain.flags(), out, turn.platform());
     }
 
     /// Evaluate `init.len()` independent 16-byte iterated single-block
@@ -740,7 +740,7 @@ impl TreeHasher {
     /// `base_counters.len() != out.len()`.
     pub fn compress_chains_16_trunc16(&self, init: &[[u8; 16]], base_counters: &[u64], steps: u32, out: &mut [[u8; 16]]) {
         let turn = self.turn_if(out.len() >= crate::SME2_SIZED_BATCH);
-        crate::ffi_packed::compress_chains_16_on(init, base_counters, steps, self.domain.key(), self.domain.flags(), out, turn.platform());
+        crate::ffi_tweak::compress_chains_16_on(init, base_counters, steps, self.domain.key(), self.domain.flags(), out, turn.platform());
     }
 
     /// Evaluate `init.len()` independent 16-byte iterated single-block
@@ -753,7 +753,7 @@ impl TreeHasher {
     /// Apple/AArch64 SME2 hosts. Panics if `init.len() != out.len()`.
     pub fn compress_chains_16_strided_trunc16(&self, init: &[[u8; 16]], start_counter: u64, lane_stride: u32, steps: u32, out: &mut [[u8; 16]]) {
         let turn = self.turn_if(out.len() >= crate::SME2_SIZED_BATCH);
-        crate::ffi_packed::compress_chains_16_strided_on(init, start_counter, lane_stride, steps, self.domain.key(), self.domain.flags(), out, turn.platform());
+        crate::ffi_tweak::compress_chains_16_strided_on(init, start_counter, lane_stride, steps, self.domain.key(), self.domain.flags(), out, turn.platform());
     }
 
     /// Walk a single binary Merkle authentication path of `auth_path.len()`
@@ -768,7 +768,7 @@ impl TreeHasher {
     ///
     /// Respects [`Self::on_this_core`].
     pub fn compress_merkle_path_trunc16(&self, leaf: &[u8; 16], auth_path: &[[u8; 16]], leaf_index: u32, base_counter: u64, level_stride: u64) -> [u8; 16] {
-        crate::ffi_packed::compress_merkle_path_on(
+        crate::ffi_tweak::compress_merkle_path_on(
             leaf,
             auth_path,
             leaf_index,
@@ -811,7 +811,7 @@ impl TreeHasher {
         out: &mut [[u8; 16]],
     ) {
         let turn = self.turn_if(out.len() >= crate::SME2_SIZED_BATCH);
-        crate::ffi_packed::compress_merkle_paths_on(
+        crate::ffi_tweak::compress_merkle_paths_on(
             records,
             record_stride,
             height,

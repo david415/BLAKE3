@@ -253,6 +253,7 @@ mod ffi_output;
 #[path = "ffi_output_aarch64.rs"]
 mod ffi_output;
 mod ffi_packed;
+mod ffi_tweak;
 #[cfg(target_arch = "aarch64")]
 #[path = "ffi_neon_hybrid.rs"]
 mod neon_hybrid;
