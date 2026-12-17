@@ -622,7 +622,9 @@ python3 tools/dependency_policy.py                # cargo-deny + cargo-vet + loc
 
 The tests need [cargo-nextest](https://nexte.st).
 
-The crate is crash-only software: what still exists as a process ends (a
+The crate is [crash-only software](https://www.usenix.org/conference/hotos-ix/crash-only-software)
+(Candea & Fox, HotOS IX 2003, [PDF](https://www.usenix.org/legacy/events/hotos03/tech/full_papers/candea/candea.pdf)):
+what still exists as a process ends (a
 pool's threads, a recycled source, a test's buffers) is no fault, and no
 code frees it for a checker's sake.
 
