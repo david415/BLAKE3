@@ -17,12 +17,12 @@ about a vulnerability today, and the API may still change between minor versions
 
 Speed depends on your machine and on how your program hashes.
 [bench-hashes](https://github.com/servil-software-factory/bench-hashes) measures both on your own
-computer; its published maps cover an [Apple M6](https://servil-software-factory.github.io/bench-hashes/benchmark-results/AppleM6.darwin27/bench-hashes.map.html),
-an [AMD Ryzen 7 9700X](https://servil-software-factory.github.io/bench-hashes/benchmark-results/AMDRyzen79700X8CoreProcessor.linux70043generic/bench-hashes.map.html),
-an [AMD Ryzen 9 3900X on Windows 11](https://servil-software-factory.github.io/bench-hashes/benchmark-results/AMDRyzen93900X12CoreProcessor.windows1126100/bench-hashes.map.html),
-an [AMD EPYC 9255](https://servil-software-factory.github.io/bench-hashes/benchmark-results/AMDEPYC925524CoreProcessor.linux70043generic/bench-hashes.map.html),
-an [AMD EPYC 7443](https://servil-software-factory.github.io/bench-hashes/benchmark-results/AMDEPYC744324CoreProcessor.linux70042generic/bench-hashes.map.html),
-and an [Intel Xeon Gold 6330](https://servil-software-factory.github.io/bench-hashes/benchmark-results/IntelRXeonRGold6330CPU200GHz.linux70043generic/bench-hashes.map.html);
+computer; its published maps cover an [Apple M6](https://servil-software-factory.github.io/bench-hashes/benchmark-results/latest/AppleM6/bench-hashes.map.html),
+an [AMD Ryzen 7 9700X](https://servil-software-factory.github.io/bench-hashes/benchmark-results/latest/AMDRyzen79700X8CoreProcessor/bench-hashes.map.html),
+an [AMD Ryzen 9 3900X on Windows 11](https://servil-software-factory.github.io/bench-hashes/benchmark-results/latest/AMDRyzen93900X12CoreProcessor/bench-hashes.map.html),
+an [AMD EPYC 9255](https://servil-software-factory.github.io/bench-hashes/benchmark-results/latest/AMDEPYC925524CoreProcessor/bench-hashes.map.html),
+an [AMD EPYC 7443](https://servil-software-factory.github.io/bench-hashes/benchmark-results/latest/AMDEPYC744324CoreProcessor/bench-hashes.map.html),
+and an [Intel Xeon Gold 6330](https://servil-software-factory.github.io/bench-hashes/benchmark-results/latest/IntelRXeonRGold6330CPU200GHz/bench-hashes.map.html);
 [an overview](https://servil-software-factory.github.io/bench-hashes/) sets every machine side by side.
 
 For independent third-party benchmarking in djb's eBACS / SUPERCOP harness,
