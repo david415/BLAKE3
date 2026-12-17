@@ -6,7 +6,7 @@ import Root.Join
 import Hot
 import Entry
 import Short
-import Initialize
+import Started
 
 #print axioms Split.left_len
 #print axioms Split.walk
@@ -110,8 +110,11 @@ import Initialize
 #print axioms Launch.record_step
 #print axioms Launch.first
 #print axioms Launch.reused
+#print axioms Launch.deliver
+#print axioms Launch.deliver_at
 #print axioms Launch.too_early
 #print axioms Launch.short
+#print axioms Launch.long
 #print axioms HashRoute.start
 #print axioms OneBlock.load
 #print axioms OneBlock.setup

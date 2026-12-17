@@ -66,7 +66,7 @@ comparisons exercise the host, not a cross target.
 
 ## From initialization to a short hash on Arm64 macOS
 
-[Launch.short](Initialize.lean) checks an explicit sequence: `initialize()`,
+[Launch.short](Started.lean) checks an explicit sequence: `initialize()`,
 `convenience::hash` or `hash_with`, then `Hash::as_bytes`. The message
 and a raw derive-key context may each contain 0–1,024 bytes. The result
 is the same 32 C2SP bytes as above under the ordinary scalar chunk
@@ -81,8 +81,8 @@ extracted Rust. It leaves the six-case self-test's reply arbitrary:
   acquire check of the low byte, and the relaxed read used by hashing.
   With zero in that byte, even if the high byte is nonzero, plain hashing
   fails at the pre-initialization panic before using a worker. Only the
-  two `repr(u8)` tags 6 (NEON) and 7 (SME2) are mapped safely by `Platform::from_code` in
-  this model. It marks any other tag undefined.
+  family's `repr(u8)` tags are mapped safely by `Platform::from_code` in this model: 6 (NEON)
+  and 7 (SME2) here, 3, 4 and 5 on x86-64. It marks any other tag undefined.
 * `Launch.first` checks that the caller claims the barrier **before**
   running the self-test. It sets bit 32 and puts the process ID in the
   low 32 bits. The monitor can stop at the claim or at the self-test
@@ -262,13 +262,56 @@ bundles such as `Serial.Lower` expanded, in two groups:
 On Arm64 with `--arm-chunk`, `Launch.short` is the one result with nothing
 left in the second group: plain `hash` through 1,024 bytes inside the
 cold-start monitor of [Initialize.lean](Initialize.lean), and `hash_with`
-against the specification's output for its mode. `--require-closed` makes the command fail while any result
+against the specification's output for its mode. On x86-64 with
+`--x86-chunk` the same result still assumes `pad_block`, and only for an
+empty or partial last block. `--require-closed` makes the command fail while any result
 has an assumed premise, so today it fails.
 
 The report reads statements, not meanings. It does not say for which inputs
 a theorem applies; read the theorem it names. A premise it does not know is
 an error. It covers the three entry suites, not yet the incremental hasher,
 output reader or stream suites, and nothing about translation, ABI or memory.
+
+## From initialization to a short hash on x86-64
+
+x86-64 runs the same `initialize()`, barrier, publication and
+`Platform::detect` source, and it translates to the same Lean. The driver
+no longer supplies detection as a service: `detect` is extracted, and
+[Publication](Publication.lean) and [Initialize](Initialize.lean) are
+checked for both families. Only the tag table differs.
+The six-case self-test, which is where CPUID is read, stays an arbitrary
+reply, exactly as on Arm64.
+
+[Launch.short](x86/Started.lean) then follows `initialize()`,
+`convenience::hash` or `hash_with` (plain, keyed, or a raw derive-key
+context) and `Hash::as_bytes` for a message and context of 0–1,024 bytes
+each. The platform is whichever one the self-test reported and the code
+published, so the chunk-kernel contract is required of each variant and
+**no detection result is assumed**. `pad_block` is needed only for an
+empty or partial last block. `Launch.too_early` shows that hashing before
+publication panics. The limits of the monitor are those stated for Arm64
+above: one uncontended first caller, the stated OS and atomic replies, and
+no claim about the self-test's own correctness.
+
+## Every length after the observed startup
+
+`Launch.short` stops at 1,024 bytes because it needs only the chunk
+kernel. [Launch.long](Initialize.lean) makes the same statement for
+**every message length** and every mode of `hash_with`, on both families:
+`initialize()`, then `convenience::hash` or `hash_with`, then
+`Hash::as_bytes` give the C2SP bytes.
+
+Its premises are the worker contracts of `Serial.Lower` (and Arm64's
+prefetch reply), stated on `Launch.after r now p`: the runtime as later
+calls see it once platform `p` has been published. On that runtime
+detection is a theorem (`Launch.published`), so the bundle's `ready` field
+is supplied by the proof and **no `Ready` or detection premise is left**.
+The contracts are required for each `p`, since the self-test's reply is
+arbitrary. `--guarantee` lists this bundle as `Serial.Lower after startup`
+and expands it without `Ready`.
+
+This does not make the worker contracts true. It removes startup from the
+list of things a caller of `hash` has to take on trust.
 
 ## Checking the Arm64 macOS chunk call
 
@@ -414,7 +457,7 @@ unsafe effects.
 
 ## x86-64 Rust API, pure-Rust compression, and feature-lattice checks
 
-[x86_check.py](x86_check.py) runs the same offline dual-profile (`dev` and `release`) Charon/Aeneas/Lean 4.36.0 pipeline for x86-64 targets (`x86_64-unknown-linux-gnu` by default, and `x86_64-apple-darwin` for Tier 2 Intel macOS), sharing target-independent Lean modules (including `Walk/`, `Chaining`, `ChunkProgram` and `Entry`) and [certificate.py](certificate.py). It checks **91** source statements per profile, including the [shared entry proofs](#reusing-a-derive-key-context):
+[x86_check.py](x86_check.py) runs the same offline dual-profile (`dev` and `release`) Charon/Aeneas/Lean 4.36.0 pipeline for x86-64 targets (`x86_64-unknown-linux-gnu` by default, and `x86_64-apple-darwin` for Tier 2 Intel macOS), sharing target-independent Lean modules (including `Walk/`, `Chaining`, `ChunkProgram` and `Entry`) and [certificate.py](certificate.py). It checks **107** source statements per profile, including the [shared entry proofs](#reusing-a-derive-key-context):
 
 * **Pure-Rust BLAKE3 compression (zero assembly hypotheses).** [x86/ScalarCompress.lean](x86/ScalarCompress.lean) proves `X86Scalar.compress_eq`: the shipped pure-Rust `Platform::compress_in_place_x86_scalar_le32` (`src/platform.rs`, used on Zen 5 wide AVX-512 CPUs for inputs up to 32 bytes) computes the exact low eight words of C2SP `Blake3.BLAKE3_COMPRESS` across all seven rounds, quarter-round `g`, `MSG_SCHEDULE` permutations, little-endian message/counter decoding, and feed-forward XORs. [x86/Public.lean](x86/Public.lean) lifts this to `OneBlock.zen5_le32_no_asm`: the entire public `TreeHasher::new` → optional `on_this_core` → `compress_at` → `Hash::as_bytes` pipeline for `0..=32`-byte inputs on Zen 5 matches C2SP with **no assembly kernel premise**.
 * **x86-64 dispatch, one-block, stored-root, and concrete serial adapter.** [x86/Kernel.lean](x86/Kernel.lean), [x86/Packed.lean](x86/Packed.lean), [x86/Public.lean](x86/Public.lean), [x86/Root/Parent.lean](x86/Root/Parent.lean), and [x86/Backend.lean](x86/Backend.lean) verify `Platform::compress_in_place` across `SSE41`, `AVX2`, and `AVX512` (under `C1_x86`, backed separately by `prove_x86.py`), `hasher::parent_output` / `Output::root_hash` (both `dev` with `debug_assert_eq!(counter, 0)` and `release`), and **five of seven** `tree::PlatformKernels` methods (`degree` ∈ {4, 8, 32}, `parent_root`, `chunk_root`, unconditional `subtree = None`, and unconditional `children = None`). Only `chunks` and `parents` remain in [Pending](x86/Api/FunsExternal.lean). `Backend.serial` uses the caller proof below when the input fits in one chunk. `HashAll.hash` uses the actual turn and tree adapter.
@@ -650,7 +693,7 @@ Aeneas/Charon and keeps them, the prelude and a clean Cargo cache under
 
 ```sh
 python3 tools/verify/api/run.py                     # one target per driver, dev + release
-python3 tools/verify/api/run.py --suite all-targets # also check x86_64-apple-darwin (91 + 35)
+python3 tools/verify/api/run.py --suite all-targets # also check x86_64-apple-darwin (107 + 35)
 python3 tools/verify/api/run.py --arm-chunk --x86-chunk  # also verify the release kernels (CI, requires Z3)
 python3 tools/verify/api/run.py --suite aarch64     # includes all-length TreeHasher::hash
 python3 tools/verify/api/run.py --suite stdio       # only owning batches and I/O
@@ -667,10 +710,10 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (122 statements, 64 fault controls):
+# AArch64 (125 statements, 64 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
-# x86-64 Linux & Intel macOS, controls on the Linux extraction (91 statements each, 28 fault controls):
+# x86-64 Linux & Intel macOS, controls on the Linux extraction (107 statements each, 35 fault controls):
 python3 -I -B tools/verify/api/x86_check.py "$HOME/tmp/check-x86-linux" x86_64-unknown-linux-gnu
 python3 -I -B tools/verify/api/x86_check.py "$HOME/tmp/check-x86-macos" x86_64-apple-darwin
 python3 -I -B tools/verify/api/x86_controls.py "$HOME/tmp/controls-x86"
@@ -706,9 +749,9 @@ Each command requires a new output directory outside the checkout. The driver bu
 Every suite requires **both** kernel checkers to accept the same bytes and
 records both tool digests. For the two full entry suites, the [term
 audit](certificate.py) checks 33 proof paths and, separately, 39 execution
-paths. Arm adds 35 proof paths and 16 execution paths for the startup
-sequence and checked chunk programs. x86-64 adds 51 and 17 for the
-single-chunk caller, including the filter closure and both lower calls.
+paths. Arm adds 45 proof paths and 16 execution paths for the startup
+sequence and checked chunk programs. x86-64 adds 77 and 32 for the
+same startup sequence and the single-chunk caller, including the filter closure and both lower calls.
 Both proof graphs must reach the checked rows through the chunk contracts.
 The execution paths must reach translated
 definitions without following theorem bodies or calling the specification

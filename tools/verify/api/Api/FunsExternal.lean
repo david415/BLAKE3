@@ -68,6 +68,11 @@ def core.sync.atomic.AtomicU16Align2U16.new (x : U16) : Result Detected := ok �
 def core.sync.atomic.AtomicU64Align8U64.new (x : U64) : Result Barrier := ok ⟨x⟩
 def core.mem.forget {T : Type u} (_ : T) : Result Unit := ok ()
 
+/-- The `repr(u8)` discriminants of the two Arm64 variants. -/
+def platform.Platform.tag : platform.Platform → U8
+  | .NEON => 6#u8
+  | .SME2 => 7#u8
+
 section
 variable [host : Runtime]
 abbrev core.sync.atomic.AtomicU16Align2U16.load := host.startup.read

@@ -12,22 +12,37 @@ abbrev twiceMaxDegree : Usize := 64#usize
 theorem maxDegree_le : maxDegree.val ≤ 128 := by decide
 theorem twiceMaxDegree_eq : twiceMaxDegree.val = 2 * maxDegree.val := by decide
 
+abbrev Order := core.sync.atomic.Ordering
+abbrev Detected := core.sync.atomic.Atomic U16 (core.sync.atomic.private.Align2 U16)
+abbrev Barrier := core.sync.atomic.Atomic U64 (core.sync.atomic.private.Align8 U64)
+abbrev Exchange (T : Type) := T → T → Order → Order → Result (core.result.Result T T)
+
+/-- Atomic and OS observations and the six-case self-test worker. No
+    replacement for initialize, the startup barrier, publication or detect. -/
+structure Startup where
+  read : Detected → Order → Result U16
+  record : Detected → Exchange U16
+  enter : Barrier → Exchange U64
+  finish : Barrier → U64 → Order → Result Unit
+  pid : Result I32
+  wait : U32 → Result I32
+  checks : Result (platform.Platform × Usize)
+
 /-- External observations on x86-64, not statements of correctness.
     Only the SSE4.1 and AVX-512 assembly kernels, the Zen-5 wide-CPU flag,
-    and initialized platform detection live here.
+    and the startup observations live here. `Platform::detect` is translated.
     The pure-Rust `compress_in_place_x86_scalar_le32` compressor is NOT in
     `Runtime`: it is extracted and proved directly against C2SP. -/
 class Runtime where
   sse41 : CV → Block → U8 → U64 → U8 → Result CV
   avx512 : CV → Block → U8 → U64 → U8 → Result CV
   wide : Result Bool
-  detect : Result platform.Platform
+  startup : Startup
 
 variable [host : Runtime]
 abbrev sse41.compress_in_place := host.sse41
 abbrev avx512.compress_in_place := host.avx512
 abbrev platform.wide_avx512 := host.wide
-abbrev platform.Platform.detect := host.detect
 
 /- Additional conversion not yet specialized in the pinned prelude. -/
 def U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from (x : Usize) :=

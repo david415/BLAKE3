@@ -39,7 +39,7 @@ MODULES = ('Api/TypesExternal Api/Types Api/Block Api/Scratch Api/FunsExternal A
            'Checked Dispatch Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
            'Walk/Hash Walk/Model Window Bytes Chaining Key Initial Publication Kernel Encode Packed Public BlockClaims '
            'Root/Place Root/Last Root/Parent Root/Join Hot ChunkInput ChunkProgram ChunkSteps ChunkKernel '
-           'Backend HashRoute HashAll Tweak Route Entry Short Initialize Claims').split()
+           'Backend HashRoute HashAll Tweak Route Entry Short Initialize Started Claims').split()
 # External correctness hypotheses, not ordinary domain conditions on inputs.
 CLAIMS = {'Split.left_len': [], 'Split.walk': [], 'Split.refused': []}
 NATIVE = ('not run here: prove_hybrid.py c1 c1u for scalar kernels, prove_packed_aarch64.py for selected '
@@ -80,8 +80,10 @@ CLAIMS['Serial.local_turn'] = []
 for name in ('short', 'plain_short', 'keyed_short', 'derive_short'):
     CLAIMS['Serial.'+name] = ['Ready', ORDINARY]
 CLAIMS.update({'Launch.'+name: [] for name in ('initial', 'tags', 'replace', 'inspected', 'published', 'premature',
-              'owner_value', 'slow', 'record_step', 'first', 'reused', 'too_early')})
+              'owner_value', 'slow', 'record_step', 'first', 'reused', 'deliver', 'deliver_at', 'too_early')})
 CLAIMS['Launch.short'] = [ORDINARY]
+# The `ready` field of the bundle is supplied by the observed startup.
+CLAIMS['Launch.long'] = ['Serial.Lower after startup', 'Serial.Prefetch']
 CLAIMS.update(block.entry_claims(arm=True))
 REQUIRED = ['Blake3.'+n for n in ('BLAKE3_COMPRESS', 'blake3', 'keyed_hash', 'hash', 'derive_key', 'leftCount', 'tree.go')]
 REQUIRED += block.ENTRY_DEFS + ['Launch.invoke', 'Launch.expected', 'Launch.cold', 'Launch.warm',

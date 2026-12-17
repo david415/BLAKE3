@@ -135,7 +135,8 @@ noncomputable def invoke (r : Runtime) (pid : I32) (before now : U8) (checks : R
 def expected (now : U8) (checks : Result (Platform × Usize)) (seen : U16) (value : List UInt8) :=
   Std.bind checks fun result => if slot now (tag result.1) = seen then ok value else fail .assertionFailure
 
-private theorem deliver (r : Runtime) (pid : I32) (before now : U8) (checks : Result (Platform × Usize))
+/-- A call that is correct on every initialized host is correct after this startup. -/
+theorem deliver (r : Runtime) (pid : I32) (before now : U8) (checks : Result (Platform × Usize))
     (seen : U16) (action : Runtime → Result Hash) (value : List UInt8)
     (correct : ∀ h : Runtime, Ready h → ∃ d, action h = ok d ∧ d.val.map byte = value) :
     invoke r pid before now checks seen action = expected now checks seen value := by
@@ -150,42 +151,49 @@ private theorem deliver (r : Runtime) (pid : I32) (before now : U8) (checks : Re
     simp only [bind_ok,call,Hash.as_bytes,answer]
   · rw [bind_fail]
 
+/-- The runtime as later calls see it once `p` has been published. -/
+abbrev after (r : Runtime) (now : U8) (p : Platform) : Runtime :=
+  {r with startup := warm (slot now (tag p))}
+
+private theorem ready_after (r : Runtime) (now : U8) (p : Platform) : Ready (after r now p) :=
+  ⟨p,published _ now p rfl⟩
+
+/-- `deliver` for a call that is correct on exactly the published runtime. -/
+theorem deliver_at (r : Runtime) (pid : I32) (before now : U8) (checks : Result (Platform × Usize))
+    (seen : U16) (action : Runtime → Result Hash) (value : List UInt8)
+    (correct : ∀ p, ∃ d, action (after r now p) = ok d ∧ d.val.map byte = value) :
+    invoke r pid before now checks seen action = expected now checks seen value := by
+  simp only [invoke,first,bind_ok,Std.bind_assoc,expected]
+  apply congrArg (Std.bind checks)
+  funext result
+  split
+  · subst seen
+    obtain ⟨d,call,answer⟩ := correct result.1
+    unfold after at call
+    simp only [bind_ok,call,Hash.as_bytes,answer]
+  · rw [bind_fail]
+
 open Walk
 variable [pending : Pending] [hot : RootCalls]
 
-/-- Before publication, even a nonzero high byte cannot license hashing.
-    No assumption on any native worker. -/
-theorem too_early (r : Runtime) (hi : U8) (x : Input)
-    (read : r.startup.read ⟨0#u16⟩ .Relaxed = ok (slot hi 0#u8)) :
-    @convenience.hash r pending hot x = fail .panic := by
-  rw [convenience.hash,hash_serial_cold,premature r hi read,bind_fail]
-
-/-- The first call after initialization, without a Ready premise.
-    The raw context and the message may each fill one chunk. -/
-theorem short (r : Runtime) (pid : I32) (before now : U8) (checks : Result (Platform × Usize))
-    (seen : U16) (native : ChunkKernel.Calls hot false) (x : Input) (small : x.val.length ≤ 1024) :
+/-- Every message length after the observed startup. The worker contracts
+    are stated on the published runtime, where detection is a fact: no
+    `Ready` premise is left. Their `ready` field is supplied here. -/
+theorem long (r : Runtime) (pid : I32) (before now : U8) (checks : Result (Platform × Usize)) (seen : U16)
+    (law : ∀ p, Ready (after r now p) → Serial.Lower (after r now p) pending hot)
+    (hint : ∀ p, Serial.Prefetch (after r now p)) (x : Input) :
     invoke r pid before now checks seen (fun h => @convenience.hash h pending hot x) =
       expected now checks seen (Blake3.hash (bytes x.val) 32).data.toList ∧
-    ∀ m : Mode, (match m with | .DeriveKey c => c.val.length ≤ 1024 | _ => True) →
-      invoke r pid before now checks seen (fun h => @convenience.hash_with h pending hot m x) =
-        expected now checks seen (Entry.output m x) := by
+    ∀ m : Mode, invoke r pid before now checks seen (fun h => @convenience.hash_with h pending hot m x) =
+      expected now checks seen (Entry.output m x) := by
   constructor
-  · apply deliver; intro h ready
-    let _ : Runtime := h
-    obtain ⟨d,call,_,value⟩ := Serial.plain_short ready native x small
-    exact ⟨d,call,value⟩
-  · intro m fits
-    apply deliver; intro h ready
-    let _ : Runtime := h
-    cases m with
-    | Plain =>
-      obtain ⟨d,_,call,value⟩ := Serial.plain_short ready native x small
-      exact ⟨d,call,value⟩
-    | Keyed k => exact Serial.keyed_short ready native k x small
-    | DeriveKeyWith ck => exact Entry.with_from (.DeriveKeyWith ck) x (.prepared ck) (Serial.cold ready native x small)
-    | DeriveKey c =>
-      obtain ⟨_,_,_,useKey⟩ := Serial.derive_short ready native c fits
-      obtain ⟨d,call,_,value⟩ := useKey x small
-      exact ⟨d,call,value⟩
+  · apply deliver_at; intro p
+    let _ : Runtime := after r now p
+    obtain ⟨v,call,_,value⟩ := Entry.plain (law p (ready_after r now p)) (hint p) x
+    exact ⟨v,call,value⟩
+  · intro m
+    apply deliver_at; intro p
+    let _ : Runtime := after r now p
+    exact Entry.hash_with (law p (ready_after r now p)) (hint p) m x
 
 end Launch

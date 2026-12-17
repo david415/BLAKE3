@@ -35,13 +35,19 @@ PROOF_PATHS = {
 # theorems about the same operations would also be exportable. Both
 # architectures must use the verified programs.
 SCHEDULE = ('ChunkProgram.checked', 'ChunkProgram.run_standard', 'ChunkProgram.run', 'ChunkProgram.leading')
-ARM_PATHS = {
+# Both families run the same startup code.
+STARTUP_PATHS = {
     'Launch.reused': ('Launch.inspected',),
+    'Launch.first': ('Launch.inspected', 'Launch.slow', 'Launch.record_step', 'Launch.replace'),
+    'Launch.too_early': ('Launch.premature', 'actual_api.convenience.hash'),
+    'Launch.long': ('Launch.invoke', 'Launch.first', 'Launch.published', 'Launch.deliver_at', 'Launch.after',
+                    'Entry.plain', 'Entry.hash_with', 'Blake3.hash',
+                    'actual_api.convenience.hash', 'actual_api.convenience.hash_with'),
+}
+ARM_PATHS = STARTUP_PATHS | {
     'Launch.short': ('Launch.invoke', 'Launch.first', 'Launch.published',
                      'Serial.plain_short', 'Serial.keyed_short', 'Serial.derive_short',
                      'actual_api.convenience.hash', 'actual_api.convenience.hash_with'),
-    'Launch.first': ('Launch.inspected', 'Launch.slow', 'Launch.record_step', 'Launch.replace'),
-    'Launch.too_early': ('Launch.premature', 'actual_api.convenience.hash'),
     'Serial.plain_short': ('Serial.short', 'Blake3.hash'),
     'Serial.keyed_short': ('Serial.short', 'Blake3.keyed_hash'),
     'Serial.derive_short': ('Serial.short', 'Entry.context_from', 'Entry.first', 'Blake3.derive_key'),
@@ -50,7 +56,7 @@ ARM_PATHS = {
     'ChunkKernel.calls_iff': ('ChunkProgram.unique', 'ChunkKernel.agreement'),
     'ChunkKernel.agreement': SCHEDULE,
 }
-ARM_CODE_PATHS = {
+STARTUP_CODE_PATHS = {
     'Launch.invoke': tuple('actual_api.' + n for n in (
         'initialize', 'self_test.ensure', 'platform.is_initialized', 'self_test.ensure_slow_loop.body',
         'self_test.run_checks', 'platform.Platform.record_loop.body', 'platform.with_platform',
@@ -58,6 +64,8 @@ ARM_CODE_PATHS = {
         'core.sync.atomic.AtomicU16Align2U16.compare_exchange_weak', 'Hash.as_bytes')),
     'actual_api.platform.Platform.detect': ('actual_api.platform.not_initialized',
         'actual_api.platform.Platform.from_code', 'actual_api.core.sync.atomic.AtomicU16Align2U16.load'),
+}
+ARM_CODE_PATHS = STARTUP_CODE_PATHS | {
     'actual_api.convenience.hash': ('actual_api.platform.Platform.detect', 'actual_api.hash_serial_cold'),
 }
 KERNELS = 'actual_api.tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.'
@@ -81,8 +89,9 @@ CODE_PATHS = {
 # calls. Require the actual filter closure, not just a model of Option.
 CHUNK = 'actual_api.chunk_root.chunk_root'
 PARTIAL = CHUNK + '_partial'
-X86_CODE_PATHS = {
-    'actual_api.convenience.hash': ('actual_api.hash_serial_cold', KERNELS + 'chunk_root'),
+X86_CODE_PATHS = STARTUP_CODE_PATHS | {
+    'actual_api.convenience.hash': ('actual_api.platform.Platform.detect', 'actual_api.hash_serial_cold',
+                                    KERNELS + 'chunk_root'),
     KERNELS + 'chunk_root': (CHUNK,),
     CHUNK: ('actual_api.core.slice.Slice.as_chunks', 'actual_api.core.slice.Slice.split_last',
             'actual_api.core.option.Option.filter', 'Aeneas.Std.core.slice.Slice.is_empty',
@@ -92,7 +101,11 @@ X86_CODE_PATHS = {
               'actual_api.chunk_root.pad_block', 'actual_api.RootCalls.pad', 'actual_api.chunk_root.call',
               'actual_api.U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from'),
 }
-X86_PATHS = {
+X86_PATHS = STARTUP_PATHS | {
+    # After the observed startup, through the caller results. No detection premise is left to use.
+    'Launch.short': ('Launch.invoke', 'Launch.first', 'Launch.published', 'Launch.deliver',
+                     'X86Chunk.plain', 'X86Chunk.keyed', 'X86Chunk.derive',
+                     'actual_api.convenience.hash', 'actual_api.convenience.hash_with'),
     'X86Chunk.refused': (CHUNK,),
     'X86Chunk.direct': (CHUNK, 'X86Chunk.split', 'actual_api.RootCalls.kernel'),
     'X86Chunk.padded': (CHUNK, PARTIAL, 'X86Chunk.split', 'actual_api.RootCalls.pad', 'actual_api.RootCalls.kernel'),
@@ -154,11 +167,19 @@ def require_paths(names, declarations, bodies, edges, paths, *, code):
     return count
 
 
+def families(claims, definitions):
+    """Which family's extra paths apply. The startup results have the same names in both."""
+    shared = STARTUP_PATHS.keys() | {'Launch.short'}  # includes Launch.long
+    arm = 'ChunkKernel.Calls' in definitions or bool((ARM_PATHS.keys() - shared) & set(claims))
+    x86 = PARTIAL in definitions or any(n.startswith('X86Chunk.') for n in (*claims, *definitions))
+    assert not (arm and x86), 'one export cannot be both families'
+    return arm, x86
+
+
 def inspect(path, claims, definitions):
     names = {0: ''}
     declarations = {}
-    arm = 'ChunkKernel.Calls' in definitions or bool(ARM_PATHS.keys() & set(claims))
-    x86 = PARTIAL in definitions or any(n.startswith('X86Chunk.') for n in (*claims, *definitions))
+    arm, x86 = families(claims, definitions)
     entry = arm or x86 or bool(PROOF_PATHS.keys() & set(claims)) or 'Entry.prepare' in definitions
     bodies = {}
     # At most three outgoing expression edges; -1 empty and -2-i name i.

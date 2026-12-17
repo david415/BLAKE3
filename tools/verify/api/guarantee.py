@@ -35,6 +35,9 @@ PREMISES = {
     # x86/Route.lean: `abbrev Lower := HashAll.Inputs`. The two families share labels, not meanings.
     'Serial.Lower': {'aarch64': (BUNDLE, ('Ready', 'HashAll.Available', 'C1', 'ChunkKernel.Calls false', 'Walk.Batches')),
                      'x86': (BUNDLE, ('HashAll.Inputs',))},
+    # `Launch.long` takes the bundle on the published runtime, where its `ready` field is a theorem.
+    'Serial.Lower after startup': {'aarch64': (BUNDLE, ('HashAll.Available', 'C1', 'ChunkKernel.Calls false', 'Walk.Batches')),
+                                   'x86': (BUNDLE, ('C1_x86', 'Backend.OpenRows'))},
     'HashAll.Inputs': {'aarch64': (BUNDLE, ('Ready', 'ChunkKernel.Calls true', 'HashAll.Pairs', 'C1u',
                                             'HashAll.Available', 'C1', 'Walk.Batches')),
                        'x86': (BUNDLE, ('Ready', 'C1_x86', 'Backend.OpenRows'))},

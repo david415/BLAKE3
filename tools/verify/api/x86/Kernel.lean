@@ -1,5 +1,6 @@
 import ScalarCompress
 import Walk.Steps
+import Publication
 
 /-! x86-64 compression dispatch (`Platform::compress_in_place`).
     - On `SSE41` and `AVX2`, dispatches to `sse41::compress_in_place` (Z3-proved in `prove_x86.py`).
@@ -31,11 +32,11 @@ abbrev exampleHost (p : platform.Platform) (w : Bool := true) : Runtime where
   sse41 cv b n t f := ok (compressed cv b t n.val f.val)
   avx512 cv b n t f := ok (compressed cv b t n.val f.val)
   wide := ok w
-  detect := ok p
+  startup := Launch.warm (Launch.slot 0#u8 (Launch.tag p))
 
 theorem consistent (p : platform.Platform) :
-    C1 (exampleHost p) ∧ (exampleHost p).detect = ok p :=
-  ⟨⟨fun _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl, ⟨true, rfl⟩⟩, rfl⟩
+    C1 (exampleHost p) ∧ @platform.Platform.detect (exampleHost p) = ok p :=
+  ⟨⟨fun _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl, ⟨true, rfl⟩⟩, Launch.published _ 0#u8 p rfl⟩
 
 variable [host : Runtime]
 

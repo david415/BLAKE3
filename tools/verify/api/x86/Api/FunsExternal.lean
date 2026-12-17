@@ -42,6 +42,27 @@ def core.option.Option.filter {T : Type u} {P : Type v} (f : core.ops.function.F
     let keep ← f.call_once p v
     ok (if keep then x else none)
 
+def core.sync.atomic.AtomicU16Align2U16.new (x : U16) : Result Detected := ok ⟨x⟩
+def core.sync.atomic.AtomicU64Align8U64.new (x : U64) : Result Barrier := ok ⟨x⟩
+def core.mem.forget {T : Type u} (_ : T) : Result Unit := ok ()
+
+/-- The `repr(u8)` discriminants of the three x86-64 variants. -/
+def platform.Platform.tag : platform.Platform → U8
+  | .SSE41 => 3#u8
+  | .AVX2 => 4#u8
+  | .AVX512 => 5#u8
+
+section
+variable [host : Runtime]
+abbrev core.sync.atomic.AtomicU16Align2U16.load := host.startup.read
+abbrev core.sync.atomic.AtomicU16Align2U16.compare_exchange_weak := host.startup.record
+abbrev core.sync.atomic.AtomicU64Align8U64.compare_exchange := host.startup.enter
+abbrev core.sync.atomic.AtomicU64Align8U64.store := host.startup.finish
+abbrev self_test.ensure_slow.getpid := host.startup.pid
+abbrev self_test.ensure_slow.usleep := host.startup.wait
+abbrev self_test.run_checks := host.startup.checks
+end
+
 /-- Actual padding and kernel replies. The caller chooses the two inputs
     independently: a slice of full blocks and one separate complete block. -/
 class RootCalls where

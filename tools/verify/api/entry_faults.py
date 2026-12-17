@@ -20,7 +20,8 @@ SHARED = (
 _CLAIM = ('        match INIT_STATE.compare_exchange(expected, running_tag, Acquire, Acquire) {\n'
           '            Ok(_) => {\n'
           '                let failed = Failed;')
-ARM = (
+# Both families run this startup code and share its proofs.
+STARTUP = (
     ('acquire', 'platform.rs', 'is_initialized_word(DETECTED.load(core::sync::atomic::Ordering::Acquire))',
      'is_initialized_word(DETECTED.load(core::sync::atomic::Ordering::Relaxed))', 'dev', 'Publication'),
     ('premature', 'platform.rs', '        match Self::from_code(code) {\n            Some(platform) => platform,\n            None => not_initialized(),\n        }',
@@ -34,6 +35,8 @@ ARM = (
      'with_platform(detected, self as u8), Relaxed, Relaxed)', 'dev', 'Initialize'),
     ('finish', 'self_test.rs', 'INIT_STATE.store(2, Release);',
      'INIT_STATE.store(if cfg!(debug_assertions) { 2 } else { 1 }, Release);', 'release', 'Initialize'),
+)
+ARM = STARTUP + (
     ('turn', 'platform.rs', 'if sme2_sized && matches!(platform,',
      'if !sme2_sized && matches!(platform,', 'dev', 'Route'),
     ('prefetch', 'lib.rs', 'prefetch_cold(input.len(), turn.platform(), false);',
@@ -42,7 +45,7 @@ ARM = (
      'platform, if cfg!(debug_assertions) { input.len() >= SME2_SIZED_LEN } else { input.len() > SME2_SIZED_LEN });',
      'release', 'Route'),
 )
-X86 = (
+X86 = STARTUP + (
     ('worker', 'tree.rs', 'chunk_root::chunk_root(self.platform, input, self.key, self.flags)',
      'chunk_root::chunk_root(self.platform, input, self.key, 0)', 'dev', 'Backend'),
     ('tree', 'throughput.rs',
@@ -54,7 +57,12 @@ X86 = (
 
 def cases(arm):
     prefix = 'arm-entry-' if arm else 'x86-entry-'
-    return [(prefix + tag, *edit) for tag, *edit in SHARED + (ARM if arm else X86)]
+    return [(prefix + tag, *(family(part, arm) for part in edit)) for tag, *edit in SHARED + (ARM if arm else X86)]
+
+
+def family(text, arm):
+    """The startup faults are written for Arm64. Where one names a platform, x86-64 plants its own first variant."""
+    return text if arm else text.replace('Platform::NEON', 'Platform::SSE41').replace('Platform.NEON', 'Platform.SSE41')
 
 
 # Mutant on the left and the original obligation on the right. If the
@@ -92,7 +100,7 @@ GOALS = {
 def require(name, profile, proof_error, errors):
     tag = name.rsplit('-', 1)[1]
     assert profile == ('release' if tag in ('material', 'wide', 'tree', 'mask', 'finish') else 'dev'), name
-    left, right, *required = GOALS[tag]
+    left, right, *required = (family(term, name.startswith('arm-entry-')) for term in GOALS[tag])
     goals = equalities(name, proof_error, errors)
     # Only the three non-plain modes write scratch. Require all three.
     branches = ['keyed', 'prepared', 'context'] if tag == 'scratch' else [None]

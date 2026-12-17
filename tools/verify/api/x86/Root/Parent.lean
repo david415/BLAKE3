@@ -10,9 +10,9 @@ namespace Top
 
 abbrev C1u (host : Runtime) : Prop := C1 host
 
-theorem compatible (p : platform.Platform) : ∃ r, r.detect = ok p ∧ C1 r ∧ C1u r := by
+theorem compatible (p : platform.Platform) : ∃ r, @platform.Platform.detect r = ok p ∧ C1 r ∧ C1u r := by
   have h := (consistent p).1
-  exact ⟨exampleHost p, rfl, h, h⟩
+  exact ⟨exampleHost p, (consistent p).2, h, h⟩
 
 def joined (l r : Digest) : Block := .from (l.val ++ r.val)
   (by rw [List.length_append, l.property, r.property]; rfl)

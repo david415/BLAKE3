@@ -101,10 +101,10 @@ private abbrev exampleRows : Pending where
   parents k := (exampleOps (domain k) (width k.platform)).parents ()
 
 theorem witness (p : platform.Platform) : ∃ (r : Runtime) (b : Pending) (hot : RootCalls),
-    r.detect = ok p ∧ C1 r ∧ ∀ (k : K) (stop : Nat), @OpenRows b hot k stop := by
+    @platform.Platform.detect r = ok p ∧ C1 r ∧ ∀ (k : K) (stop : Nat), @OpenRows b hot k stop := by
   let _ : Pending := exampleRows
   let _ : RootCalls := X86Chunk.exampleCalls
-  refine ⟨exampleHost p, exampleRows, X86Chunk.exampleCalls, rfl, (consistent p).1, ?_⟩
+  refine ⟨exampleHost p, exampleRows, X86Chunk.exampleCalls, (consistent p).2, (consistent p).1, ?_⟩
   intro k stop
   have h := realized (domain k) (width k.platform) stop (degree k).2
   exact ⟨h.chunks, h.parents, fun _ => X86Chunk.realized _ _⟩

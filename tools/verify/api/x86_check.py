@@ -46,9 +46,9 @@ ROOTS = [
     'throughput::Cv::unset', 'throughput::TreeHasher::root_hash', 'hash_serial_on',
     'platform::x86_platform', 'platform::features_of', 'platform::os_saves_avx',
     'platform::cpuid_has_leaf', 'platform::family', 'platform::wide_cpu',
-] + block.ENTRY + ['throughput::TreeHasher::hash']
+] + block.ENTRY + ['throughput::TreeHasher::hash', 'initialize']
 RUNTIME_CUTS = {
-    'platform::_::detect': 'platform.Platform.detect',
+    'self_test::run_checks': 'self_test.run_checks',
     'platform::wide_avx512': 'platform.wide_avx512',
     'sse41::compress_in_place': 'sse41.compress_in_place',
     'avx512::compress_in_place': 'avx512.compress_in_place',
@@ -58,7 +58,7 @@ PENDING = {
     for n in ('chunks', 'parents')
 }
 HOT = {'chunk_root::pad_block': 'chunk_root.pad_block', 'chunk_root::call': 'chunk_root.call'}
-CUTS = RUNTIME_CUTS | PENDING | HOT | {'platform::_::drop': block.DROP}
+CUTS = RUNTIME_CUTS | PENDING | HOT | {'platform::_::drop': block.DROP, 'self_test::_::drop': block.GUARD}
 CHUNKS = block.CHUNKS
 MODELS = block.ENTRY_MODELS | {
     'core.slice.Slice.as_chunks', 'core.slice.Slice.chunks_exact_mut',
@@ -69,16 +69,16 @@ MODELS = block.ENTRY_MODELS | {
     'Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from',
     'core.num.error.TryFromIntError.Insts.CoreFmtDebug.fmt',
     'core.ops.range.RangeInclusive.contains',
-}
+} | block.STARTUP | {block.WORD + 'new', block.LATCH + 'new', 'core.mem.forget'}
 
 # Modules resolved in order from: SPEC, gen (Aeneas output), X86 (x86-specific), or API (shared).
 X86_OWN = {'Api/Block', 'Api/FunsExternal', 'ScalarCompress', 'Kernel', 'Packed', 'Public',
-           'Root/Parent', 'Blocks', 'Single', 'Backend', 'Route', 'Short', 'Features', 'Helpers', 'Claims'}
+           'Root/Parent', 'Blocks', 'Single', 'Backend', 'Route', 'Short', 'Started', 'Features', 'Helpers', 'Claims'}
 MODULES = (
     'Api/TypesExternal Api/Types Api/Block Api/Scratch Api/FunsExternal Api/Funs Signatures Blake3 Theorems '
     'Checked Split Walk/Cut Walk/Chunks Walk/Codec Walk/Contract Walk/Steps Walk/Wide Walk/Children '
-    'Walk/Hash Walk/Model Window Bytes Chaining Key Initial ScalarCompress Kernel Encode Packed Public BlockClaims '
-    'Root/Place Root/Last Root/Parent Root/Join Blocks ChunkProgram ChunkSteps Single Backend Route Entry Short '
+    'Walk/Hash Walk/Model Window Bytes Chaining Key Initial Publication ScalarCompress Kernel Encode Packed Public BlockClaims '
+    'Root/Place Root/Last Root/Parent Root/Join Blocks ChunkProgram ChunkSteps Single Backend Route Entry Short Initialize Started '
     'Features Helpers Claims'
 ).split()
 
@@ -122,17 +122,25 @@ CLAIMS.update({
 })
 CLAIMS.update({'X86Chunk.' + name: ['detected platform', 'X86Chunk.Kernel', 'X86Chunk.Padding if needed']
                for name in ('plain', 'keyed', 'context', 'paired', 'derive')})
+# The startup sequence is the code Arm64 runs. After it, no detection result is assumed.
+CLAIMS.update({'Launch.' + name: [] for name in ('initial', 'tags', 'replace', 'inspected', 'published', 'premature',
+               'owner_value', 'slow', 'record_step', 'first', 'reused', 'deliver', 'deliver_at', 'too_early')})
+CLAIMS['Launch.short'] = ['X86Chunk.Kernel', 'X86Chunk.Padding if needed']
+# The `ready` field of the bundle is supplied by the observed startup.
+CLAIMS['Launch.long'] = ['Serial.Lower after startup']
 REQUIRED = ['Blake3.' + n for n in ('BLAKE3_COMPRESS', 'blake3', 'keyed_hash', 'hash', 'derive_key', 'leftCount', 'tree.go')]
 REQUIRED += block.ENTRY_DEFS + [
     'Blake3.chunkNode', 'Stream.Chunk.chainBlocks', 'X86Chunk.flat', 'X86Chunk.Whole', 'X86Chunk.Fits',
     'X86Chunk.Kernel', 'X86Chunk.compress', 'X86Chunk.Padding', 'X86Chunk.extend', 'X86Chunk.stored',
     'ChunkProgram.programs', 'ChunkProgram.step', 'ChunkProgram.run', 'X86Chunk.target',
     'actual_api.chunk_root.chunk_root', 'actual_api.chunk_root.chunk_root_partial',
+    'Launch.invoke', 'Launch.expected', 'Launch.cold', 'Launch.warm',
+    'actual_api.initialize', 'actual_api.platform.Platform.detect',
 ]
 LOWERINGS = Counter({
-    'U64.sub': 2, 'U32.sub': 5, 'U64.shl': 5, 'U64.mul': 2, 'Usize.mul': 3,
+    'U64.sub': 2, 'U32.sub': 5, 'U64.shl': 6, 'U64.mul': 2, 'Usize.mul': 3,
     'Usize.add': 2, 'U64.add': 4, 'U32.shl': 8, 'U32.shr': 2, 'U32.add': 2,
-    'U64.shr': 2, 'Usize.sub': 1, 'Usize.shl': 1,
+    'U64.shr': 2, 'Usize.sub': 1, 'Usize.shl': 1, 'U16.add': 1,  # startup: the PID tag shift and the published byte
 })
 
 
@@ -199,10 +207,13 @@ def bind(raw, gen, diagnostics, profile, target, original):
     assert crate['runtime_checks'] == dict(ub_checks=dev, overflow_checks=dev, contract_checks=False)
 
     opaque = {d['def_id']: d['lean_name'] for d in tr['functions'] if d['is_opaque'] and d['is_local']}
-    assert set(opaque.values()) == set(CUTS.values()) and len(opaque) == len(CUTS), (set(opaque.values()), set(CUTS.values()))
+    names = set(CUTS.values()) | block.EXTERNS.keys()
+    assert set(opaque.values()) == names and len(opaque) == len(names), (set(opaque.values()), names)
     local = [d for d in crate['fun_decls'] if d and d['item_meta']['is_local']]
-    assert all(d['body'] == 'Opaque' or 'Structured' in d['body'] for d in local)
-    assert set(opaque) == {d['def_id'] for d in local if d['body'] == 'Opaque'}
+    # The two libc calls of the startup wait are unlinked externs, as on Arm64.
+    assert {d['def_id']: d['body'] for d in local if 'Structured' not in d['body']} == {
+        i: {'Extern': {'symbol': block.EXTERNS[name], 'definition': 'Unlinked'}} if name in block.EXTERNS else 'Opaque'
+        for i, name in opaque.items()}
     assert {d['lean_name'] for d in tr['functions'] if d['is_opaque']} == MODELS | set(CUTS.values())
     assert {p.name for p in raw.glob('*.lean')} == {
         'Funs.lean', 'Types.lean', 'FunsExternal_Template.lean', 'TypesExternal_Template.lean'}
@@ -214,17 +225,20 @@ def bind(raw, gen, diagnostics, profile, target, original):
     funs = (raw / 'Funs.lean').read_bytes()
     assert funs.count(b'Iterator.zip.trait_default') == 3
     assert funs.count(b'Zip.Insts.CoreIterTraitsIteratorIteratorPair.next') == 3
-    bound = block.services(funs, arm=False)
+    bound = block.bind_shift(block.services(funs, arm=False), not crate['runtime_checks']['overflow_checks'])
     (gen / 'Api').mkdir()
     (gen / 'Api/Types.lean').write_bytes((raw / 'Types.lean').read_bytes())
     (gen / 'Api/Funs.lean').write_bytes(bound)
 
     template = (raw / 'FunsExternal_Template.lean').read_text()
     (gen / 'Signatures.lean').write_text(block.signatures(template, funs, MODELS, CUTS, PENDING, HOT))
-    drop, = [d for d in tr['functions'] if d['lean_name'] == block.DROP]
-    assert drop['is_local'] and drop['is_opaque'] and drop['lean_file'] == 'FunsExternal_Template.lean'
-    functions = [('actual_api.' if d['is_opaque'] else '') + d['lean_name'] for d in tr['functions'] if d is not drop]
-    return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS, unused=block.DROP,
+    # No implicit destruction. All other symbols must reach the export.
+    drops = [d for d in tr['functions'] if d['lean_name'] in block.DROPS]
+    assert sorted(d['lean_name'] for d in drops) == sorted(block.DROPS)
+    assert all(d['is_local'] and d['is_opaque'] and d['lean_file'] == 'FunsExternal_Template.lean' for d in drops)
+    functions = [('actual_api.' if d['is_opaque'] else '') + d['lean_name'].replace('«initialize»', 'initialize')
+                 for d in tr['functions'] if d['lean_name'] not in block.DROPS]
+    return dict(checks=crate['runtime_checks'], models=sorted(MODELS), roots=ROOTS, unused=sorted(block.DROPS),
                 captured=block.source_files(crate, original, arm=False),
                 cuts=sorted(CUTS.values()), functions=functions, warning='zip',
                 raw={p.name: digest(p) for p in raw.iterdir() if p.is_file()})

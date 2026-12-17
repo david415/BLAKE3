@@ -97,6 +97,21 @@ class GuaranteeTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'New.Premise'):
             guarantee.classify(['C1', 'New.Premise'], 'aarch64', set())
 
+    def test_the_x86_startup_result_assumes_no_detection(self):
+        premises = x86_check.CLAIMS['Launch.short']
+        # With the archive check of the same run nothing is left to assume.
+        self.assertEqual(guarantee.classify(premises, 'x86', {'x86-chunk'}),
+                         ({k: guarantee.PREMISES[k][2] for k in ('X86Chunk.Kernel', 'X86Chunk.Padding')}, {}))
+        self.assertNotIn('detected platform', guarantee.classify(premises, 'x86', set())[1])
+        self.assertEqual(guarantee.classify(check.CLAIMS['Launch.short'], 'aarch64', {'arm-chunk'})[1], {})
+        # `Launch.long` supplies the bundle's `ready` field itself, so the report must not list it.
+        for family, driver, ran in (('aarch64', check, {'arm-chunk'}), ('x86', x86_check, {'x86-chunk'})):
+            checked, assumed = guarantee.classify(driver.CLAIMS['Launch.long'], family, ran)
+            self.assertFalse({'Ready', 'detected platform'} & (checked.keys() | assumed.keys()))
+            before = guarantee.classify(driver.CLAIMS['Entry.plain'], family, ran)
+            self.assertEqual(set(before[1]) - set(assumed), {'Ready'})
+            self.assertEqual(before[0], checked)
+
     def test_every_declared_premise_is_classified_and_bundles_close(self):
         for family, driver in (('aarch64', check), ('x86', x86_check)):
             for claim, premises in driver.CLAIMS.items():

@@ -3,14 +3,13 @@ import Checked
 
 /-! The low byte of DETECTED is either empty or a published repr(u8)
     platform. The high byte is independent of that choice. `Platform::from_code`
-    maps the two valid tags safely without `transmute`. No inter-thread visibility claim. -/
+    maps the family's valid tags safely without `transmute`. No inter-thread visibility claim. -/
 open Aeneas Aeneas.Std Result actual_api Checked OneBlock
 namespace Launch
 abbrev Platform := platform.Platform
 
-def tag : Platform → U8
-  | .NEON => 6#u8
-  | .SME2 => 7#u8
+/-- Each family lists its own `repr(u8)` discriminants in its `Api/FunsExternal.lean`. -/
+abbrev tag : Platform → U8 := platform.Platform.tag
 
 theorem tags (p : Platform) :
     UScalar.cast .U8 (read_discriminant p) = tag p ∧ tag p ≠ 0#u8 ∧

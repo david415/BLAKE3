@@ -15,7 +15,7 @@ variable [host : Runtime] [pending : Pending] [hot : RootCalls]
 
 /-- Even on a pinned receiver there is no separate accelerator or prefetch
     law. No success hypothesis for the worker on the right. -/
-theorem route (s : TreeHasher) (x : Input) (p : platform.Platform) (detected : host.detect = ok p) :
+theorem route (s : TreeHasher) (x : Input) (p : platform.Platform) (detected : platform.Platform.detect = ok p) :
     s.hash x = hash_serial_on x s.domain.key s.domain.flags p := by
   simp only [TreeHasher.hash,TreeHasher.turn,HashRoute.start,bind_ok,TreeHasher.turn_if,
     selected s p detected,platform.Sme2Turn.take,platform.Sme2Turn.impl.platform,
@@ -37,7 +37,7 @@ abbrev Lower := HashAll.Inputs
 def Prefetch (_ : Runtime) : Prop := True
 
 theorem realized (p : platform.Platform) :
-    ∃ h b r, h.detect = ok p ∧ Lower h b r ∧ Prefetch h ∧ HashAll.Inputs h b r := by
+    ∃ h b r, @platform.Platform.detect h = ok p ∧ Lower h b r ∧ Prefetch h ∧ HashAll.Inputs h b r := by
   obtain ⟨h,b,r,det,native,rows⟩ := Backend.witness p
   have laws : Lower h b r := ⟨⟨p,det⟩,native,rows⟩
   exact ⟨h,b,r,det,laws,trivial,laws⟩

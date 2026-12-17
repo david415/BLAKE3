@@ -26,12 +26,12 @@ theorem serial (p : platform.Platform) (x : Input) (cv : CV) (f : U8)
     rw [Backend.chunkArgs,root _ x cv f short law,bind_ok]
   · rw [digest_spec,at_root d x,show count x = 1 by unfold count; omega,leaf d x 0 (count_pos x)]
 
-variable (p : platform.Platform) (det : host.detect = ok p) (kern : Kernel hot p)
+variable (p : platform.Platform) (det : platform.Platform.detect = ok p) (kern : Kernel hot p)
 include det kern
 
 private theorem cold (x : Input) (fit : Fits hot x) : Entry.Exact hash_serial_cold x := by
   intro cv f
-  rw [hash_serial_cold,platform.Platform.detect,det,bind_ok,Serial.route]
+  rw [hash_serial_cold,det,bind_ok,Serial.route]
   exact serial p x cv f fit.1 ⟨kern,fit.2⟩
 
 theorem plain (x : Input) (fit : Fits hot x) :
@@ -49,7 +49,7 @@ theorem context (ctx : Str) (fit : Fits hot ctx) :
       Blake3.blake3 Blake3.IV Blake3.DERIVE_KEY_CONTEXT (bytes ctx.val) 32 := by
   have same : hash_serial = hash_serial_cold := by
     funext x cv f
-    rw [hash_serial,hash_serial_cold,platform.Platform.detect,det,bind_ok,bind_ok,Serial.route,Serial.route]
+    rw [hash_serial,hash_serial_cold,det,bind_ok,bind_ok,Serial.route,Serial.route]
   exact Entry.context_from ctx (same.symm ▸ cold p det kern ctx fit)
 
 /-- Reuse one receiver for all short messages, with either value of

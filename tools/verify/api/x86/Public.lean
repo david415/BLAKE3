@@ -7,15 +7,15 @@ import Initial
 open Aeneas Aeneas.Std Result actual_api actual_api.throughput Checked
 namespace OneBlock
 
-def Ready (host : Runtime) := ∃ p, host.detect = ok p
+def Ready (host : Runtime) := ∃ p, @platform.Platform.detect host = ok p
 variable [host : Runtime]
 
 /-- On x86-64, `own_core()` returns the detected platform unchanged (no shared
     SME2 accelerator). -/
-theorem selected (s : TreeHasher) (p : platform.Platform) (h : host.detect = ok p) :
+theorem selected (s : TreeHasher) (p : platform.Platform) (h : platform.Platform.detect = ok p) :
     s.platform = ok p := by
   cases e : s.on_this_core <;>
-    simp [TreeHasher.platform, platform.Platform.own_core, platform.Platform.detect, h, e]
+    simp [TreeHasher.platform, platform.Platform.own_core, h, e]
 
 omit host in
 private theorem size32 (k : KeyWords) (m : UInt32) (b : ByteArray) (t : UInt64) :
@@ -49,7 +49,7 @@ variable {m : Mode} {k : KeyWords} {f : UInt32}
     `TreeHasher::new -> optional on_this_core -> compress_at -> Hash::as_bytes`
     for ALL `0..=32`-byte inputs and ALL `u64` counters equals C2SP without ANY
     native assembly hypothesis (`C1` is NOT assumed!). -/
-theorem zen5_le32_no_asm (hd : host.detect = ok platform.Platform.AVX512)
+theorem zen5_le32_no_asm (hd : platform.Platform.detect = ok platform.Platform.AVX512)
     (hw : host.wide = ok true) (mode : DomainOf host m k f)
     (own : Bool) (x : S U8) (t : U64) (h : x.val.length ≤ 32) :
     call m own x t = ok (root32 k f (bytes x.val) t.val.toUInt64) := by

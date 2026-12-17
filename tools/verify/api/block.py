@@ -205,13 +205,12 @@ def source_files(crate, original, arm):
 
 
 def storage(raw, tr, *, arm=False):
+    # Arm64 also has the one-byte SME2 turn flag. Both families have the two startup cells.
     names = [SLOT, CHUNKS]
-    if arm:
-        names += ['core.sync.atomic.private.Align' + n for n in ('1', '2', '8')] + ['core.sync.atomic.Atomic']
+    names += ['core.sync.atomic.private.Align' + n for n in (('1', '2', '8') if arm else ('2', '8'))] + ['core.sync.atomic.Atomic']
     assert names == [d['lean_name'] for d in tr['types'] if d['lean_file'] == 'TypesExternal_Template.lean']
     expected = [n + ' (T : Type _) : Type' for n in names]
-    if arm:
-        expected[-1] = names[-1] + ' (T : Type _) (Clause0_Storage : Type _) : Type'
+    expected[-1] = names[-1] + ' (T : Type _) (Clause0_Storage : Type _) : Type'
     template = (raw/'TypesExternal_Template.lean').read_text()
     assert re.findall(r'^axiom (.*)$', template, re.M) == expected
 
@@ -227,10 +226,10 @@ def services(funs, arm):
     assert args not in funs and funs.count(ns) == funs.count(use) == 1
     assert b'actual_api.' not in funs
     bound = funs.replace(ns, ns + host).replace(use, b'actual_api.' + use)
-    if arm:
-        record = 'let (platform, checked) ← self_test.run_checks\n  platform.Platform.record platform'.encode()
-        assert bound.count(record) == 1
-        bound = bound.replace(record, record.replace(b'platform.Platform.', b'actual_api.platform.Platform.'))
+    # Both families translate the startup sequence; the self-test's result shadows `platform`.
+    record = 'let (platform, checked) ← self_test.run_checks\n  platform.Platform.record platform'.encode()
+    assert bound.count(record) == 1
+    bound = bound.replace(record, record.replace(b'platform.Platform.', b'actual_api.platform.Platform.'))
     for name, prefix, count in ((b'hash_serial_from', b'platform.Sme2Turn.', 3 if arm else 2),
                                 (b'Mode.key_and_flags', b'domain.Domain.impl.', 2)):
         header = b'def ' + name + b'\n'

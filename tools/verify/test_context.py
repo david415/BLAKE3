@@ -93,6 +93,46 @@ class ContextTests(unittest.TestCase):
         self.assertTrue({'actual_api.chunk_root.pad_block', 'actual_api.chunk_root.call'} <=
                         set(certificate.X86_CODE_PATHS[partial]))
 
+    def test_x86_startup_is_translated_and_shared_with_arm(self):
+        # Detection is code, not a service. The self-test worker stays a reply, as on Arm64.
+        self.assertIn('initialize', x86_check.ROOTS)
+        self.assertNotIn('platform::_::detect', x86_check.CUTS)
+        self.assertEqual(x86_check.CUTS['self_test::run_checks'], block.CUTS['self_test::run_checks'])
+        self.assertEqual(x86_check.CUTS['self_test::_::drop'], block.GUARD)
+        self.assertTrue(block.STARTUP <= x86_check.MODELS)
+        self.assertNotIn('core.intrinsics.transmute', x86_check.MODELS)
+        for module in ('Publication', 'Initialize', 'Started'):
+            self.assertIn(module, x86_check.MODULES)
+            self.assertIn(module, check.MODULES)
+            self.assertEqual(module in x86_check.X86_OWN, module == 'Started')
+        self.assertLess(x86_check.MODULES.index('Publication'), x86_check.MODULES.index('Kernel'))
+        launch = {n for n in check.CLAIMS if n.startswith('Launch.')}
+        self.assertEqual(launch, {n for n in x86_check.CLAIMS if n.startswith('Launch.')})
+        self.assertEqual(len(launch), 16)
+        self.assertTrue(all(check.CLAIMS[n] == x86_check.CLAIMS[n] == [] for n in launch - {'Launch.short', 'Launch.long'}))
+        # Every length after startup: the worker bundle on the published runtime, and no detection premise.
+        self.assertEqual(check.CLAIMS['Launch.long'], ['Serial.Lower after startup', 'Serial.Prefetch'])
+        self.assertEqual(x86_check.CLAIMS['Launch.long'], ['Serial.Lower after startup'])
+        self.assertTrue({'Launch.deliver_at', 'Launch.after', 'Launch.published', 'Entry.plain', 'Entry.hash_with'}
+                        <= set(certificate.STARTUP_PATHS['Launch.long']))
+        self.assertEqual(x86_check.CLAIMS['Launch.short'], ['X86Chunk.Kernel', 'X86Chunk.Padding if needed'])
+        self.assertTrue({'Launch.invoke', 'actual_api.initialize', 'actual_api.platform.Platform.detect'}
+                        <= set(x86_check.REQUIRED))
+        for paths in (certificate.ARM_PATHS, certificate.X86_PATHS):
+            self.assertTrue(certificate.STARTUP_PATHS.items() <= paths.items())
+            self.assertTrue({'Launch.invoke', 'Launch.first', 'Launch.published'} <= set(paths['Launch.short']))
+        self.assertTrue({'X86Chunk.plain', 'X86Chunk.keyed', 'X86Chunk.derive', 'Launch.deliver'}
+                        <= set(certificate.X86_PATHS['Launch.short']))
+        for code in (certificate.ARM_CODE_PATHS, certificate.X86_CODE_PATHS):
+            self.assertTrue(certificate.STARTUP_CODE_PATHS.items() <= code.items())
+            self.assertIn('actual_api.platform.Platform.detect', code['actual_api.convenience.hash'])
+        # The shared names must not make an x86-64 export look like Arm64, or the reverse.
+        self.assertEqual(certificate.families(x86_check.CLAIMS, x86_check.REQUIRED), (False, True))
+        self.assertEqual(certificate.families(check.CLAIMS, check.REQUIRED), (True, False))
+        self.assertEqual(certificate.families(launch, ['Launch.invoke']), (False, False))
+        with self.assertRaisesRegex(AssertionError, 'both families'):
+            certificate.families({'Serial.short': [], 'X86Chunk.plain': []}, [])
+
     def test_execution_cannot_use_a_chunk_reference_or_witness(self):
         # Reach the required definition *and* a disallowed callee. Do not
         # finish the search early when the required edge is found.
@@ -224,7 +264,11 @@ class ContextTests(unittest.TestCase):
         seen = set()
         for arm, suite in ((True, controls), (False, x86_controls)):
             cases = entry_faults.cases(arm)
-            self.assertEqual(len(cases), 15 if arm else 7)
+            self.assertEqual(len(cases), 15 if arm else 14)
+            # Both families run the seven startup faults. Only the one that plants a platform names its own.
+            startup = [[c[1:] for c in entry_faults.cases(a)[5:12]] for a in (True, False)]
+            self.assertEqual(startup[1], [tuple(entry_faults.family(part, False) for part in c) for c in startup[0]])
+            self.assertEqual([a != b for a, b in zip(*startup)].count(True), 1)
             for case in cases:
                 name, file, old, new, profile, target = case
                 self.assertEqual(suite.CASES.count(case), 1, name)
@@ -233,7 +277,7 @@ class ContextTests(unittest.TestCase):
                 tag = name.rsplit('-', 1)[1]
                 seen.add(tag)
                 line = f'{target}.lean:42:1: error: unsolved goals'
-                lhs, rhs, *ctx = entry_faults.GOALS[tag]
+                lhs, rhs, *ctx = (entry_faults.family(term, arm) for term in entry_faults.GOALS[tag])
                 cases_needed = ['keyed', 'prepared', 'context'] if tag == 'scratch' else ['test']
                 msg = '\n'.join(f'{line}\ncase {case_name}\n' + '\n'.join(ctx) + f'\n⊢ {lhs} =\n  {rhs}'
                                 for case_name in cases_needed)
@@ -355,16 +399,15 @@ class ContextTests(unittest.TestCase):
             other += '  let b ← platform.Sme2Turn.impl.platform turn\n'.encode()
             before = b'namespace actual_api\nplatform.Platform.compress_in_place platform '
             before += b'\n\ndef platform.Sme2Turn.take\n  (platform : platform.Platform) (sme2_sized : Bool) :\n  Result platform.Sme2Turn'
-            if arm:
-                before += (' := do\n  let b ← platform.SME2_BUSY\n\ndef self_test.run : Result Std.Usize := do\n'
-                           '  let (platform, checked) ← self_test.run_checks\n  platform.Platform.record platform\n'
-                           '  ok checked').encode()
+            before += (' := do\n  let b ← platform.SME2_BUSY' if arm else ' := do\n  ok ()').encode()
+            before += ('\n\ndef self_test.run : Result Std.Usize := do\n'
+                       '  let (platform, checked) ← self_test.run_checks\n  platform.Platform.record platform\n'
+                       '  ok checked').encode()
             raw = b'\n\n'.join([before, platform, keys, other])
             bound = block.services(raw, arm)
             self.assertEqual(bound.count(b'variable [host : Runtime]'), 1)
-            self.assertEqual(bound.count(b'actual_api.platform.'), 7 if arm else 4)
-            if arm:
-                self.assertIn(b'actual_api.platform.Platform.record platform', bound)
+            self.assertEqual(bound.count(b'actual_api.platform.'), 7 if arm else 5)
+            self.assertIn(b'actual_api.platform.Platform.record platform', bound)
             self.assertIn(b'Result actual_api.platform.Sme2Turn', bound)
             self.assertEqual(bound.count(b'actual_api.platform.SME2_BUSY'), int(arm))
             self.assertEqual(bound.count(b'actual_api.domain.'), 2)
