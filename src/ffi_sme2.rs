@@ -745,17 +745,9 @@ std::thread_local! {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod tls_scratch {
     use super::SCRATCH;
+    use crate::os::{AtomicPthreadKey, PthreadKey, mmap, munmap, pthread_getspecific, pthread_key_create, pthread_setspecific};
     use core::ffi::{c_int, c_void};
     use core::sync::atomic::{AtomicU8, Ordering};
-
-    #[cfg(target_os = "macos")]
-    type PthreadKey = usize;
-    #[cfg(target_os = "macos")]
-    type AtomicPthreadKey = core::sync::atomic::AtomicUsize;
-    #[cfg(target_os = "linux")]
-    type PthreadKey = u32;
-    #[cfg(target_os = "linux")]
-    type AtomicPthreadKey = core::sync::atomic::AtomicU32;
 
     const PROT_READ_WRITE: c_int = 0x3;
     #[cfg(target_os = "macos")]
@@ -763,22 +755,6 @@ mod tls_scratch {
     #[cfg(target_os = "linux")]
     const MAP_PRIVATE_ANON: c_int = 0x22;
     const MAP_FAILED: *mut c_void = usize::MAX as *mut c_void;
-
-    #[cfg_attr(all(target_os = "linux", target_env = "musl", target_feature = "crt-static"), link(name = "c", kind = "static", modifiers = "-bundle"))]
-    #[cfg_attr(not(all(target_os = "linux", target_env = "musl", target_feature = "crt-static")), link(name = "c"))]
-    unsafe extern "C" {
-        fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
-        fn munmap(addr: *mut c_void, len: usize) -> c_int;
-    }
-
-    #[cfg_attr(all(target_os = "linux", target_env = "musl", target_feature = "crt-static"), link(name = "c", kind = "static", modifiers = "-bundle"))]
-    #[cfg_attr(not(all(target_os = "linux", target_env = "musl", target_feature = "crt-static")), link(name = "c"))]
-    #[cfg_attr(all(target_os = "linux", target_env = "gnu"), link(name = "pthread"))]
-    unsafe extern "C" {
-        fn pthread_key_create(key: *mut PthreadKey, destructor: Option<unsafe extern "C" fn(*mut c_void)>) -> c_int;
-        fn pthread_getspecific(key: PthreadKey) -> *mut c_void;
-        fn pthread_setspecific(key: PthreadKey, value: *const c_void) -> c_int;
-    }
 
     // 0 = uninit, 1 = creating, 2 = ready, 3 = failed.
     static KEY_STATE: AtomicU8 = AtomicU8::new(0);

@@ -365,25 +365,7 @@ pub(crate) fn unsupported(why: core::fmt::Arguments) -> ! {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[cold]
 pub(crate) fn fail_stop_bytes(bytes: &[u8]) -> ! {
-    #[repr(C)]
-    struct PollFd {
-        fd: i32,
-        events: i16,
-        revents: i16,
-    }
-    const POLLOUT: i16 = 0x0004;
-    #[cfg(target_os = "macos")]
-    type Nfds = core::ffi::c_uint;
-    #[cfg(not(target_os = "macos"))]
-    type Nfds = core::ffi::c_ulong;
-    #[cfg_attr(all(target_os = "linux", target_env = "musl", target_feature = "crt-static"), link(name = "c", kind = "static", modifiers = "-bundle"))]
-    #[cfg_attr(not(all(target_os = "linux", target_env = "musl", target_feature = "crt-static")), link(name = "c"))]
-    unsafe extern "C" {
-        fn alarm(seconds: u32) -> u32;
-        fn poll(fds: *mut PollFd, nfds: Nfds, timeout: i32) -> i32;
-        fn write(fd: i32, buf: *const core::ffi::c_void, count: usize) -> isize;
-        fn abort() -> !;
-    }
+    use crate::os::{POLLOUT, PollFd, abort, alarm, poll, write};
     let mut pfd = PollFd { fd: 2, events: POLLOUT, revents: 0 };
     // Sound: valid PollFd pointer and readable byte slice `bytes`; `abort` terminates the process.
     unsafe {

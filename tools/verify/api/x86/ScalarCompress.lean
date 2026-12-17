@@ -66,7 +66,7 @@ private theorem rotr32 (x : Blake3.Word) (n : Nat) (hn : n = 16 ∨ n = 12 ∨ n
 private theorem g_eq (v : Vector Blake3.Word 16) (a b c d : Usize)
     (ha : a.val < 16) (hb : b.val < 16) (hc : c.val < 16) (hd : d.val < 16)
     (mx my : Blake3.Word) :
-    platform.Platform.compress_in_place_x86_scalar_le32.g
+    platform.Platform.compress_x86_scalar_le32_state.g
       (arr16 v) a b c d ⟨mx.toBitVec⟩ ⟨my.toBitVec⟩ =
     ok (arr16 (Blake3.G v ⟨a.val, ha⟩ ⟨b.val, hb⟩ ⟨c.val, hc⟩ ⟨d.val, hd⟩ mx my)) := by
   have r16 (w : Blake3.Word) : core.num.U32.rotate_right ⟨w.toBitVec⟩ 16#u32 = ⟨(Blake3.rotr w 16).toBitVec⟩ :=
@@ -77,7 +77,7 @@ private theorem g_eq (v : Vector Blake3.Word 16) (a b c d : Usize)
     rotr32 w 8 (.inr (.inr (.inl rfl)))
   have r7 (w : Blake3.Word) : core.num.U32.rotate_right ⟨w.toBitVec⟩ 7#u32 = ⟨(Blake3.rotr w 7).toBitVec⟩ :=
     rotr32 w 7 (.inr (.inr (.inr rfl)))
-  unfold platform.Platform.compress_in_place_x86_scalar_le32.g Blake3.G
+  unfold platform.Platform.compress_x86_scalar_le32_state.g Blake3.G
   simp only [Id.run, pure, Std.lift, bind_ok,
     index_arr16 _ _ ha, index_arr16 _ _ hb, index_arr16 _ _ hc, index_arr16 _ _ hd,
     update_arr16 _ _ ha, update_arr16 _ _ hb, update_arr16 _ _ hc, update_arr16 _ _ hd,
@@ -123,7 +123,7 @@ private theorem perm_rows (m : Vector Blake3.Word 16) :
       simp [Function.iterate_succ_apply', perm_eval, Blake3.PERMUTATION])
 
 private theorem round_eq (v m : Vector Blake3.Word 16) (r : Usize) (hr : r.val < 7) :
-    platform.Platform.compress_in_place_x86_scalar_le32.round (arr16 v) (arr16 m) r =
+    platform.Platform.compress_x86_scalar_le32_state.round (arr16 v) (arr16 m) r =
       ok (arr16 (blake3Round v (Blake3.PERMUTE^[r.val] m))) := by
   have hcases : r = 0#usize ∨ r = 1#usize ∨ r = 2#usize ∨ r = 3#usize ∨
       r = 4#usize ∨ r = 5#usize ∨ r = 6#usize := by
@@ -141,50 +141,50 @@ private theorem round_eq (v m : Vector Blake3.Word 16) (r : Usize) (hr : r.val <
       Array.index_usize a i = ok (a.val[i.val]'(by rw [a.property, lit]; exact hi)) :=
     array_idx_16 a i hi
   have sched_row (k : Usize) (hk : k.val < 7) (row : A Usize 16#usize)
-      (hrow : platform.Platform.compress_in_place_x86_scalar_le32.MSG_SCHEDULE.val[k.val]'(by
-        rw [platform.Platform.compress_in_place_x86_scalar_le32.MSG_SCHEDULE.property, lit]; exact hk) = row) :
-      Array.index_usize platform.Platform.compress_in_place_x86_scalar_le32.MSG_SCHEDULE k = ok row := by
+      (hrow : platform.Platform.compress_x86_scalar_le32_state.MSG_SCHEDULE.val[k.val]'(by
+        rw [platform.Platform.compress_x86_scalar_le32_state.MSG_SCHEDULE.property, lit]; exact hk) = row) :
+      Array.index_usize platform.Platform.compress_x86_scalar_le32_state.MSG_SCHEDULE k = ok row := by
     rw [array_idx _ k (by rw [lit]; exact hk), hrow]
   obtain ⟨p1, p2, p3, p4, p5, p6⟩ := perm_rows m
   have step (k : Usize) (hk : k.val < 7) (w : Vector Blake3.Word 16) (hw : Blake3.PERMUTE^[k.val] m = w) :
-      (platform.Platform.compress_in_place_x86_scalar_le32.round (arr16 v) (arr16 m) k =
+      (platform.Platform.compress_x86_scalar_le32_state.round (arr16 v) (arr16 m) k =
         ok (arr16 (blake3Round v w))) →
-      platform.Platform.compress_in_place_x86_scalar_le32.round (arr16 v) (arr16 m) k =
+      platform.Platform.compress_x86_scalar_le32_state.round (arr16 v) (arr16 m) k =
         ok (arr16 (blake3Round v (Blake3.PERMUTE^[k.val] m))) := fun h => hw.symm ▸ h
   rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · apply step 0#usize (by decide) m rfl
-    unfold platform.Platform.compress_in_place_x86_scalar_le32.round
-    rw [sched_row 0#usize (by decide) (Array.make 16#usize [0#usize,1#usize,2#usize,3#usize,4#usize,5#usize,6#usize,7#usize,8#usize,9#usize,10#usize,11#usize,12#usize,13#usize,14#usize,15#usize]) (by unfold platform.Platform.compress_in_place_x86_scalar_le32.MSG_SCHEDULE; rfl)]
+    unfold platform.Platform.compress_x86_scalar_le32_state.round
+    rw [sched_row 0#usize (by decide) (Array.make 16#usize [0#usize,1#usize,2#usize,3#usize,4#usize,5#usize,6#usize,7#usize,8#usize,9#usize,10#usize,11#usize,12#usize,13#usize,14#usize,15#usize]) (by unfold platform.Platform.compress_x86_scalar_le32_state.MSG_SCHEDULE; rfl)]
     simp (disch := (try rw [lit]); decide) only [row_idx, Array.make_val, bind_ok]
     simp (disch := (try rw [lit]); decide) only [index_arr16, g_eq, bind_ok, blake3Round, lit]; rfl
   · apply step 1#usize (by decide) _ p1
-    unfold platform.Platform.compress_in_place_x86_scalar_le32.round
-    rw [sched_row 1#usize (by decide) (Array.make 16#usize [2#usize,6#usize,3#usize,10#usize,7#usize,0#usize,4#usize,13#usize,1#usize,11#usize,12#usize,5#usize,9#usize,14#usize,15#usize,8#usize]) (by unfold platform.Platform.compress_in_place_x86_scalar_le32.MSG_SCHEDULE; rfl)]
+    unfold platform.Platform.compress_x86_scalar_le32_state.round
+    rw [sched_row 1#usize (by decide) (Array.make 16#usize [2#usize,6#usize,3#usize,10#usize,7#usize,0#usize,4#usize,13#usize,1#usize,11#usize,12#usize,5#usize,9#usize,14#usize,15#usize,8#usize]) (by unfold platform.Platform.compress_x86_scalar_le32_state.MSG_SCHEDULE; rfl)]
     simp (disch := (try rw [lit]); decide) only [row_idx, Array.make_val, bind_ok]
     simp (disch := (try rw [lit]); decide) only [index_arr16, g_eq, bind_ok, blake3Round, lit]; rfl
   · apply step 2#usize (by decide) _ p2
-    unfold platform.Platform.compress_in_place_x86_scalar_le32.round
-    rw [sched_row 2#usize (by decide) (Array.make 16#usize [3#usize,4#usize,10#usize,12#usize,13#usize,2#usize,7#usize,14#usize,6#usize,5#usize,9#usize,0#usize,11#usize,15#usize,8#usize,1#usize]) (by unfold platform.Platform.compress_in_place_x86_scalar_le32.MSG_SCHEDULE; rfl)]
+    unfold platform.Platform.compress_x86_scalar_le32_state.round
+    rw [sched_row 2#usize (by decide) (Array.make 16#usize [3#usize,4#usize,10#usize,12#usize,13#usize,2#usize,7#usize,14#usize,6#usize,5#usize,9#usize,0#usize,11#usize,15#usize,8#usize,1#usize]) (by unfold platform.Platform.compress_x86_scalar_le32_state.MSG_SCHEDULE; rfl)]
     simp (disch := (try rw [lit]); decide) only [row_idx, Array.make_val, bind_ok]
     simp (disch := (try rw [lit]); decide) only [index_arr16, g_eq, bind_ok, blake3Round, lit]; rfl
   · apply step 3#usize (by decide) _ p3
-    unfold platform.Platform.compress_in_place_x86_scalar_le32.round
-    rw [sched_row 3#usize (by decide) (Array.make 16#usize [10#usize,7#usize,12#usize,9#usize,14#usize,3#usize,13#usize,15#usize,4#usize,0#usize,11#usize,2#usize,5#usize,8#usize,1#usize,6#usize]) (by unfold platform.Platform.compress_in_place_x86_scalar_le32.MSG_SCHEDULE; rfl)]
+    unfold platform.Platform.compress_x86_scalar_le32_state.round
+    rw [sched_row 3#usize (by decide) (Array.make 16#usize [10#usize,7#usize,12#usize,9#usize,14#usize,3#usize,13#usize,15#usize,4#usize,0#usize,11#usize,2#usize,5#usize,8#usize,1#usize,6#usize]) (by unfold platform.Platform.compress_x86_scalar_le32_state.MSG_SCHEDULE; rfl)]
     simp (disch := (try rw [lit]); decide) only [row_idx, Array.make_val, bind_ok]
     simp (disch := (try rw [lit]); decide) only [index_arr16, g_eq, bind_ok, blake3Round, lit]; rfl
   · apply step 4#usize (by decide) _ p4
-    unfold platform.Platform.compress_in_place_x86_scalar_le32.round
-    rw [sched_row 4#usize (by decide) (Array.make 16#usize [12#usize,13#usize,9#usize,11#usize,15#usize,10#usize,14#usize,8#usize,7#usize,2#usize,5#usize,3#usize,0#usize,1#usize,6#usize,4#usize]) (by unfold platform.Platform.compress_in_place_x86_scalar_le32.MSG_SCHEDULE; rfl)]
+    unfold platform.Platform.compress_x86_scalar_le32_state.round
+    rw [sched_row 4#usize (by decide) (Array.make 16#usize [12#usize,13#usize,9#usize,11#usize,15#usize,10#usize,14#usize,8#usize,7#usize,2#usize,5#usize,3#usize,0#usize,1#usize,6#usize,4#usize]) (by unfold platform.Platform.compress_x86_scalar_le32_state.MSG_SCHEDULE; rfl)]
     simp (disch := (try rw [lit]); decide) only [row_idx, Array.make_val, bind_ok]
     simp (disch := (try rw [lit]); decide) only [index_arr16, g_eq, bind_ok, blake3Round, lit]; rfl
   · apply step 5#usize (by decide) _ p5
-    unfold platform.Platform.compress_in_place_x86_scalar_le32.round
-    rw [sched_row 5#usize (by decide) (Array.make 16#usize [9#usize,14#usize,11#usize,5#usize,8#usize,12#usize,15#usize,1#usize,13#usize,3#usize,0#usize,10#usize,2#usize,6#usize,4#usize,7#usize]) (by unfold platform.Platform.compress_in_place_x86_scalar_le32.MSG_SCHEDULE; rfl)]
+    unfold platform.Platform.compress_x86_scalar_le32_state.round
+    rw [sched_row 5#usize (by decide) (Array.make 16#usize [9#usize,14#usize,11#usize,5#usize,8#usize,12#usize,15#usize,1#usize,13#usize,3#usize,0#usize,10#usize,2#usize,6#usize,4#usize,7#usize]) (by unfold platform.Platform.compress_x86_scalar_le32_state.MSG_SCHEDULE; rfl)]
     simp (disch := (try rw [lit]); decide) only [row_idx, Array.make_val, bind_ok]
     simp (disch := (try rw [lit]); decide) only [index_arr16, g_eq, bind_ok, blake3Round, lit]; rfl
   · apply step 6#usize (by decide) _ p6
-    unfold platform.Platform.compress_in_place_x86_scalar_le32.round
-    rw [sched_row 6#usize (by decide) (Array.make 16#usize [11#usize,15#usize,5#usize,0#usize,1#usize,9#usize,8#usize,6#usize,14#usize,10#usize,2#usize,12#usize,3#usize,4#usize,7#usize,13#usize]) (by unfold platform.Platform.compress_in_place_x86_scalar_le32.MSG_SCHEDULE; rfl)]
+    unfold platform.Platform.compress_x86_scalar_le32_state.round
+    rw [sched_row 6#usize (by decide) (Array.make 16#usize [11#usize,15#usize,5#usize,0#usize,1#usize,9#usize,8#usize,6#usize,14#usize,10#usize,2#usize,12#usize,3#usize,4#usize,7#usize,13#usize]) (by unfold platform.Platform.compress_x86_scalar_le32_state.MSG_SCHEDULE; rfl)]
     simp (disch := (try rw [lit]); decide) only [row_idx, Array.make_val, bind_ok]
     simp (disch := (try rw [lit]); decide) only [index_arr16, g_eq, bind_ok, blake3Round, lit]; rfl
 
@@ -503,7 +503,7 @@ theorem compress_eq (cv : CV) (b : Block) (n : U8) (t : U64) (f : U8)
     rfl
   rw [compress_spec]
   dsimp only
-  unfold platform.Platform.compress_in_place_x86_scalar_le32
+  unfold platform.Platform.compress_in_place_x86_scalar_le32 platform.Platform.compress_x86_scalar_le32_state
   have idx_cv (k : Usize) (hk : k.val < 8) : Array.index_usize cv k = ok (cv.val[k.val]'(by rw [cv.property, lit]; exact hk)) :=
     array_idx cv k (by rw [lit]; exact hk)
   have idx_iv (k : Usize) (hk : k.val < 8) : Array.index_usize IV k = ok (IV.val[k.val]'(by rw [IV.property, lit]; exact hk)) :=
@@ -513,6 +513,8 @@ theorem compress_eq (cv : CV) (b : Block) (n : U8) (t : U64) (f : U8)
     array_idx (core.num.U64.to_le_bytes t) k (by rw [lit]; exact hk)
   have idx_b (k : Usize) (hk : k.val < 64) : Array.index_usize b k = ok (b.val[k.val]'(by rw [b.property, lit]; exact hk)) :=
     array_idx b k (by rw [lit]; exact hk)
+  have idx_m8 (a : A U32 8#usize) (k : Usize) (hk : k.val < 8) : Array.index_usize a k = ok (a.val[k.val]'(by rw [a.property, lit]; exact hk)) :=
+    array_idx a k (by rw [lit]; exact hk)
   simp only [Std.lift, bind_ok, lit,
     idx_cv 0#usize (by decide), idx_cv 1#usize (by decide), idx_cv 2#usize (by decide), idx_cv 3#usize (by decide),
     idx_cv 4#usize (by decide), idx_cv 5#usize (by decide), idx_cv 6#usize (by decide), idx_cv 7#usize (by decide),
@@ -531,6 +533,9 @@ theorem compress_eq (cv : CV) (b : Block) (n : U8) (t : U64) (f : U8)
     show IV.val[1]'(by rw [IV.property, lit]; decide) = 3144134277#u32 by rw [IV]; rfl,
     show IV.val[2]'(by rw [IV.property, lit]; decide) = 1013904242#u32 by rw [IV]; rfl,
     show IV.val[3]'(by rw [IV.property, lit]; decide) = 2773480762#u32 by rw [IV]; rfl,
+    idx_m8 _ 0#usize (by decide), idx_m8 _ 1#usize (by decide), idx_m8 _ 2#usize (by decide), idx_m8 _ 3#usize (by decide),
+    idx_m8 _ 4#usize (by decide), idx_m8 _ 5#usize (by decide), idx_m8 _ 6#usize (by decide), idx_m8 _ 7#usize (by decide),
+    Array.make_val, List.getElem_cons_zero, List.getElem_cons_succ,
     (u64_lo_hi t).1, (u64_lo_hi t).2, hv0_eq, hm_eq]
   rw [round_eq s0 m 0#usize (by rw [lit]; decide)]
   simp only [bind_ok, show blake3Round s0 (Blake3.PERMUTE^[0#usize.val] m) = s1 from rfl]

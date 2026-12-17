@@ -72,6 +72,7 @@ class HotPaths(unittest.TestCase):
         raw = b'\n\n'.join(reads)
         self.assertEqual(block.bind_prefix(raw), raw)
         for bad in (raw + b' ConstRawPtr', raw + b' PrefixPtr', raw.replace(use, b'', 1), raw + use,
+                    raw + b'\n\ndef extra\n  ' + use,
                     raw.replace(use, b'', 1) + b'\n\n' + use, raw.replace(reads[1], reads[0]),
                     raw.replace(b'def one_block_root', b'def hash_one_block_root')):
             with self.subTest(bad=bad), self.assertRaises(AssertionError):

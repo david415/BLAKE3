@@ -204,12 +204,15 @@
 //! heap-allocated batch helpers (`Batch::new`, `Packed<N>`), and
 //! multithreading live in `blake3-servil`.
 //!
-//! It runs on 64-bit little-endian x86-64 (Linux GNU/musl and bare-metal
-//! `x86_64-unknown-none`) and AArch64 (Linux GNU/musl, macOS, and bare-metal
-//! `aarch64-unknown-none`). All kernels are assembled directly by `rustc` via
-//! `core::arch::global_asm!` (no external C compiler or `cc` build dependency
-//! is required). This crate runs its assembly or not at all: for portable Rust
-//! or other targets, use official BLAKE3.
+//! It runs on 64-bit little-endian x86-64 (Linux GNU/musl, macOS, Windows,
+//! and bare-metal `x86_64-unknown-none`), AArch64 (Linux GNU/musl, macOS,
+//! Windows, and bare-metal `aarch64-unknown-none`), and RISC-V 64-bit (Linux
+//! and bare-metal), plus 32-bit Arm Cortex-M (`thumbv8m.main-none-eabi` and
+//! `thumbv8m.main-none-eabihf`, e.g. M33/M52/M55/M85). All kernels are
+//! assembled directly by `rustc` via `core::arch::global_asm!` (no external C
+//! compiler or `cc` build dependency is required). This crate runs its
+//! assembly or not at all: for portable Rust or other targets, use official
+//! BLAKE3.
 //!
 //! [BLAKE3]: https://blake3.io
 
@@ -275,6 +278,8 @@ mod riscv;
 mod sse41;
 
 mod many;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod os;
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod output_common;
 #[cfg(target_arch = "x86_64")]
@@ -852,10 +857,10 @@ fn compress_chunks_parallel(input: &[u8], key: &CVWords, chunk_counter: u64, fla
     assert!(!input.is_empty(), "empty chunks below the root");
     assert!(input.len() <= MAX_SIMD_DEGREE * CHUNK_LEN, "compress_chunks_parallel exceeds MAX_SIMD_DEGREE chunks");
 
-    let mut chunks_exact = input.chunks_exact(CHUNK_LEN);
+    let (whole, partial) = input.as_chunks::<CHUNK_LEN>();
     let mut chunks_array = StackVec::<&[u8; CHUNK_LEN], MAX_SIMD_DEGREE>::new();
-    for chunk in &mut chunks_exact {
-        chunks_array.push(chunk.try_into().unwrap());
+    for chunk in whole {
+        chunks_array.push(chunk);
     }
     // A whole chunk and a partial one, on AVX2 or AVX-512: their first
     // blocks side by side (pair.rs).
@@ -867,17 +872,17 @@ fn compress_chunks_parallel(input: &[u8], key: &CVWords, chunk_counter: u64, fla
     // Whole chunks that leave a lane spare, and a partial one: one pass,
     // the partial chunk in the spare lane.
     #[cfg(target_arch = "x86_64")]
-    if ffi_partial::try_hash_chunks_with_partial(platform, &chunks_array, chunks_exact.remainder(), key, chunk_counter, flags, out) {
+    if ffi_partial::try_hash_chunks_with_partial(platform, &chunks_array, partial, key, chunk_counter, flags, out) {
         return chunks_array.len() + 1;
     }
     // Whole chunks and a partial one, on the NEON hybrids: where a q kernel
     // covers the count, the partial chunk runs on the scalar units beside
     // the whole chunks rather than after them.
     #[cfg(target_arch = "aarch64")]
-    if !chunks_exact.remainder().is_empty() && neon_hybrid::partial_pays(chunks_array.len(), chunks_exact.remainder().len()) && neon_hybrid::sha3_detected() {
+    if !partial.is_empty() && neon_hybrid::partial_pays(chunks_array.len(), partial.len()) && neon_hybrid::sha3_detected() {
         // Sound: `partial_pays` verified the chunk count and `sha3_detected()` verified SHA-3 support; `out` holds enough room for `chunks_array.len() + 1` CVs.
         unsafe {
-            neon_hybrid::hash_chunks_with_partial(&chunks_array, chunks_exact.remainder(), key, chunk_counter, flags, CHUNK_START, CHUNK_END, out);
+            neon_hybrid::hash_chunks_with_partial(&chunks_array, partial, key, chunk_counter, flags, CHUNK_START, CHUNK_END, out);
         }
         return chunks_array.len() + 1;
     }
@@ -886,10 +891,10 @@ fn compress_chunks_parallel(input: &[u8], key: &CVWords, chunk_counter: u64, fla
     // Hash the remaining partial chunk, if there is one. Note that the empty
     // chunk (meaning the empty message) is a different codepath.
     let chunks_so_far = chunks_array.len();
-    if !chunks_exact.remainder().is_empty() {
+    if !partial.is_empty() {
         let counter = chunk_counter + chunks_so_far as u64;
         let mut chunk_state = ChunkState::new(key, counter, flags, platform);
-        chunk_state.update(chunks_exact.remainder());
+        chunk_state.update(partial);
         *<&mut [u8; OUT_LEN]>::try_from(&mut out[chunks_so_far * OUT_LEN..][..OUT_LEN]).unwrap() = chunk_state.output().chaining_value();
         chunks_so_far + 1
     } else {

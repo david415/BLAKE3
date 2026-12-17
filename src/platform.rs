@@ -428,9 +428,14 @@ impl Platform {
         }
     }
 
+    /// Shared pure-Rust 7-round BLAKE3 state compression for zero-tail
+    /// `block_len <= 32` inputs (`m[8..16] == 0`), proved against C2SP
+    /// `Blake3.BLAKE3_COMPRESS` in `tools/verify/api/x86/ScalarCompress.lean`
+    /// with zero assembly hypotheses. Shared between `compress_in_place_x86_scalar_le32`
+    /// and `ffi_tweak::compress_merkle_path_x86_scalar`.
     #[cfg(target_arch = "x86_64")]
-    #[inline(never)]
-    fn compress_in_place_x86_scalar_le32(cv: &mut CVWords, block: &[u8; BLOCK_LEN], block_len: u8, counter: u64, flags: u8) {
+    #[inline(always)]
+    pub(crate) fn compress_x86_scalar_le32_state(cv: &CVWords, m8: &[u32; 8], block_len: u8, counter: u64, flags: u8) -> [u32; 16] {
         const MSG_SCHEDULE: [[usize; 16]; 7] = [
             [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
             [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8],
@@ -482,7 +487,21 @@ impl Platform {
             u32::from(block_len),
             u32::from(flags),
         ];
-        let m = [
+        let m = [m8[0], m8[1], m8[2], m8[3], m8[4], m8[5], m8[6], m8[7], 0, 0, 0, 0, 0, 0, 0, 0];
+        round(&mut s, &m, 0);
+        round(&mut s, &m, 1);
+        round(&mut s, &m, 2);
+        round(&mut s, &m, 3);
+        round(&mut s, &m, 4);
+        round(&mut s, &m, 5);
+        round(&mut s, &m, 6);
+        s
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[inline(never)]
+    fn compress_in_place_x86_scalar_le32(cv: &mut CVWords, block: &[u8; BLOCK_LEN], block_len: u8, counter: u64, flags: u8) {
+        let m8 = [
             u32::from_le_bytes([block[0], block[1], block[2], block[3]]),
             u32::from_le_bytes([block[4], block[5], block[6], block[7]]),
             u32::from_le_bytes([block[8], block[9], block[10], block[11]]),
@@ -491,22 +510,8 @@ impl Platform {
             u32::from_le_bytes([block[20], block[21], block[22], block[23]]),
             u32::from_le_bytes([block[24], block[25], block[26], block[27]]),
             u32::from_le_bytes([block[28], block[29], block[30], block[31]]),
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
         ];
-        round(&mut s, &m, 0);
-        round(&mut s, &m, 1);
-        round(&mut s, &m, 2);
-        round(&mut s, &m, 3);
-        round(&mut s, &m, 4);
-        round(&mut s, &m, 5);
-        round(&mut s, &m, 6);
+        let s = Self::compress_x86_scalar_le32_state(cv, &m8, block_len, counter, flags);
         // Explicit 8-word feed-forward keeps the pure-Rust scalar compressor
         // visible to Charon/Aeneas Lean 4 proofs (identical x86-64 codegen).
         cv[0] = s[0] ^ s[8];
@@ -1124,33 +1129,25 @@ fn sme2_detect_uncached() -> bool {
 
 #[cfg(all(target_arch = "aarch64", target_vendor = "apple"))]
 fn sme2_reported() -> bool {
-    use core::ffi::{c_char, c_int, c_void};
-    #[link(name = "c")]
-    unsafe extern "C" {
-        fn sysctlbyname(name: *const c_char, oldp: *mut c_void, oldlenp: *mut usize, newp: *mut c_void, newlen: usize) -> c_int;
-    }
+    use core::ffi::c_void;
     let mut value: u32 = 0;
     let mut size = core::mem::size_of::<u32>();
     // Sound: `c"hw.optional.arm.FEAT_SME2"` is NUL-terminated, `value` and
     // `size` are live writable stack storage for a 4-byte sysctl query, and
     // `newp` is null with length 0.
-    let rc = unsafe { sysctlbyname(c"hw.optional.arm.FEAT_SME2".as_ptr(), (&raw mut value).cast::<c_void>(), &raw mut size, core::ptr::null_mut(), 0) };
+    let rc =
+        unsafe { crate::os::sysctlbyname(c"hw.optional.arm.FEAT_SME2".as_ptr(), (&raw mut value).cast::<c_void>(), &raw mut size, core::ptr::null_mut(), 0) };
     rc == 0 && value != 0
 }
 
 #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
 fn sme2_reported() -> bool {
     use core::ffi::c_ulong;
-    #[cfg_attr(all(target_env = "musl", target_feature = "crt-static"), link(name = "c", kind = "static", modifiers = "-bundle"))]
-    #[cfg_attr(not(all(target_env = "musl", target_feature = "crt-static")), link(name = "c"))]
-    unsafe extern "C" {
-        fn getauxval(kind: c_ulong) -> c_ulong;
-    }
     // AT_HWCAP2 from <elf.h> and HWCAP2_SME2 from <asm/hwcap.h> (Linux 6.4+).
     const AT_HWCAP2: c_ulong = 26;
     const HWCAP2_SME2: c_ulong = 1 << 37;
     // Sound: `getauxval` reads the immutable auxiliary vector without dereferencing caller pointers.
-    let hwcap2 = unsafe { getauxval(AT_HWCAP2) };
+    let hwcap2 = unsafe { crate::os::getauxval(AT_HWCAP2) };
     hwcap2 & HWCAP2_SME2 != 0
 }
 
@@ -1247,15 +1244,10 @@ fn riscv_rvv_reported() -> (bool, bool) {
 
     // Fallback for pre-6.4 Linux kernels lacking `riscv_hwprobe`: check AT_HWCAP 'V' bit.
     use core::ffi::c_ulong;
-    #[cfg_attr(all(target_env = "musl", target_feature = "crt-static"), link(name = "c", kind = "static", modifiers = "-bundle"))]
-    #[cfg_attr(not(all(target_env = "musl", target_feature = "crt-static")), link(name = "c"))]
-    unsafe extern "C" {
-        fn getauxval(kind: c_ulong) -> c_ulong;
-    }
     const AT_HWCAP: c_ulong = 16;
     const HWCAP_V: c_ulong = 1 << 21;
     // Sound: `getauxval` reads the immutable auxiliary vector without dereferencing caller pointers.
-    let hwcap = unsafe { getauxval(AT_HWCAP) };
+    let hwcap = unsafe { crate::os::getauxval(AT_HWCAP) };
     (hwcap & HWCAP_V != 0, false)
 }
 
@@ -1279,6 +1271,39 @@ mod detected_test {
         assert_eq!(super::with_platform(0x0300, 3), 0x0303);
         assert_eq!(super::with_platform(0x0305, 2), 0x0302, "the platform before goes");
         assert_eq!(super::with_platform(0x02ff, 0x41), 0x0241);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn test_compress_x86_scalar_le32_state_matches_official() {
+        let key: crate::CVWords = [0x1111_2222, 0x3333_4444, 0x5555_6666, 0x7777_8888, 0x9999_aaaa, 0xbbbb_cccc, 0xdddd_eeee, 0xffff_0001];
+        for block_len in [0u8, 1, 15, 16, 31, 32] {
+            let mut block = [0u8; crate::BLOCK_LEN];
+            for (i, b) in block[..usize::from(block_len)].iter_mut().enumerate() {
+                *b = (i.wrapping_mul(53) ^ 0xA7) as u8;
+            }
+            let m8 = [
+                u32::from_le_bytes(block[0..4].try_into().unwrap()),
+                u32::from_le_bytes(block[4..8].try_into().unwrap()),
+                u32::from_le_bytes(block[8..12].try_into().unwrap()),
+                u32::from_le_bytes(block[12..16].try_into().unwrap()),
+                u32::from_le_bytes(block[16..20].try_into().unwrap()),
+                u32::from_le_bytes(block[20..24].try_into().unwrap()),
+                u32::from_le_bytes(block[24..28].try_into().unwrap()),
+                u32::from_le_bytes(block[28..32].try_into().unwrap()),
+            ];
+            for counter in [0u64, 1, 0xFFFF_FFFF, 0x0000_0001_FFFF_FFFE, u64::MAX] {
+                for flags in [0u8, crate::CHUNK_START | crate::CHUNK_END | crate::ROOT | crate::KEYED_HASH] {
+                    let s = super::Platform::compress_x86_scalar_le32_state(&key, &m8, block_len, counter, flags);
+                    let mut got = [0u8; 32];
+                    for i in 0..8 {
+                        got[4 * i..4 * i + 4].copy_from_slice(&(s[i] ^ s[i + 8]).to_le_bytes());
+                    }
+                    let want = crate::test_support::official::compress_xof(&key, &block, block_len, counter, flags);
+                    assert_eq!(got, want[..32], "len={block_len} ctr={counter:#x} flags={flags:#x}");
+                }
+            }
+        }
     }
 
     /// `Platform::from_code` round-trips every discriminant valid on this

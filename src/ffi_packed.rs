@@ -1360,55 +1360,8 @@ pub(crate) mod tests {
     pub(crate) fn ref_compress_at(key: &CVWords, flags: u8, input: &[u8], counter: u64) -> [u8; OUT_LEN] {
         let mut block = [0u8; crate::BLOCK_LEN];
         block[..input.len()].copy_from_slice(input);
-        let mut m = [0u32; 16];
-        for (w, ch) in m.iter_mut().zip(block.chunks_exact(4)) {
-            *w = u32::from_le_bytes(ch.try_into().unwrap());
-        }
-        let mut s = [
-            key[0],
-            key[1],
-            key[2],
-            key[3],
-            key[4],
-            key[5],
-            key[6],
-            key[7],
-            crate::IV[0],
-            crate::IV[1],
-            crate::IV[2],
-            crate::IV[3],
-            counter as u32,
-            (counter >> 32) as u32,
-            u32::try_from(input.len()).unwrap(),
-            u32::from(flags | CHUNK_START | CHUNK_END | ROOT),
-        ];
-        let g = |st: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, mx: u32, my: u32| {
-            st[a] = st[a].wrapping_add(st[b]).wrapping_add(mx);
-            st[d] = (st[d] ^ st[a]).rotate_right(16);
-            st[c] = st[c].wrapping_add(st[d]);
-            st[b] = (st[b] ^ st[c]).rotate_right(12);
-            st[a] = st[a].wrapping_add(st[b]).wrapping_add(my);
-            st[d] = (st[d] ^ st[a]).rotate_right(8);
-            st[c] = st[c].wrapping_add(st[d]);
-            st[b] = (st[b] ^ st[c]).rotate_right(7);
-        };
-        for _ in 0..7 {
-            g(&mut s, 0, 4, 8, 12, m[0], m[1]);
-            g(&mut s, 1, 5, 9, 13, m[2], m[3]);
-            g(&mut s, 2, 6, 10, 14, m[4], m[5]);
-            g(&mut s, 3, 7, 11, 15, m[6], m[7]);
-            g(&mut s, 0, 5, 10, 15, m[8], m[9]);
-            g(&mut s, 1, 6, 11, 12, m[10], m[11]);
-            g(&mut s, 2, 7, 8, 13, m[12], m[13]);
-            g(&mut s, 3, 4, 9, 14, m[14], m[15]);
-            let perm = [m[2], m[6], m[3], m[10], m[7], m[0], m[4], m[13], m[1], m[11], m[12], m[5], m[9], m[14], m[15], m[8]];
-            m = perm;
-        }
-        let mut out = [0u8; OUT_LEN];
-        for i in 0..8 {
-            out[4 * i..4 * i + 4].copy_from_slice(&(s[i] ^ s[i + 8]).to_le_bytes());
-        }
-        out
+        let xof = crate::test_support::official::compress_xof(key, &block, u8::try_from(input.len()).unwrap(), counter, flags | CHUNK_START | CHUNK_END | ROOT);
+        xof[..OUT_LEN].try_into().unwrap()
     }
 
     fn check_tweak_width<const N: usize>() {

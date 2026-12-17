@@ -1103,41 +1103,8 @@ fn compress_merkle_path_x86_scalar(
     base_counter: u64,
     level_stride: u64,
     key: &CVWords,
-    root_flags: u32,
+    root_flags: u8,
 ) -> [u8; 16] {
-    #[inline(always)]
-    fn g(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, x: u32, y: u32) {
-        s[a] = s[a].wrapping_add(s[b]).wrapping_add(x);
-        s[d] = (s[d] ^ s[a]).rotate_right(16);
-        s[c] = s[c].wrapping_add(s[d]);
-        s[b] = (s[b] ^ s[c]).rotate_right(12);
-        s[a] = s[a].wrapping_add(s[b]).wrapping_add(y);
-        s[d] = (s[d] ^ s[a]).rotate_right(8);
-        s[c] = s[c].wrapping_add(s[d]);
-        s[b] = (s[b] ^ s[c]).rotate_right(7);
-    }
-    #[inline(always)]
-    fn round32(s: &mut [u32; 16], m: &[u32; 8], r: usize) {
-        const P: [[u8; 16]; 7] = [
-            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
-            [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8],
-            [3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1],
-            [10, 7, 12, 9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6],
-            [12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3, 0, 1, 6, 4],
-            [9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7],
-            [11, 15, 5, 0, 1, 9, 8, 6, 14, 10, 2, 12, 3, 4, 7, 13],
-        ];
-        let p = P[r];
-        let mw = |k: u8| if k < 8 { m[usize::from(k)] } else { 0 };
-        g(s, 0, 4, 8, 12, mw(p[0]), mw(p[1]));
-        g(s, 1, 5, 9, 13, mw(p[2]), mw(p[3]));
-        g(s, 2, 6, 10, 14, mw(p[4]), mw(p[5]));
-        g(s, 3, 7, 11, 15, mw(p[6]), mw(p[7]));
-        g(s, 0, 5, 10, 15, mw(p[8]), mw(p[9]));
-        g(s, 1, 6, 11, 12, mw(p[10]), mw(p[11]));
-        g(s, 2, 7, 8, 13, mw(p[12]), mw(p[13]));
-        g(s, 3, 4, 9, 14, mw(p[14]), mw(p[15]));
-    }
     let mut node = [
         u32::from_le_bytes([leaf[0], leaf[1], leaf[2], leaf[3]]),
         u32::from_le_bytes([leaf[4], leaf[5], leaf[6], leaf[7]]),
@@ -1161,31 +1128,7 @@ fn compress_merkle_path_x86_scalar(
         idx >>= 1;
         let ctr = level_base.wrapping_add(u64::from(idx));
         level_base = level_base.wrapping_add(level_stride);
-        let mut s = [
-            key[0],
-            key[1],
-            key[2],
-            key[3],
-            key[4],
-            key[5],
-            key[6],
-            key[7],
-            crate::IV[0],
-            crate::IV[1],
-            crate::IV[2],
-            crate::IV[3],
-            u32::try_from(ctr & u64::from(u32::MAX)).expect("masked to u32"),
-            u32::try_from(ctr >> 32).expect("shifted to u32"),
-            32,
-            root_flags,
-        ];
-        round32(&mut s, &m, 0);
-        round32(&mut s, &m, 1);
-        round32(&mut s, &m, 2);
-        round32(&mut s, &m, 3);
-        round32(&mut s, &m, 4);
-        round32(&mut s, &m, 5);
-        round32(&mut s, &m, 6);
+        let s = Platform::compress_x86_scalar_le32_state(key, &m, 32, ctr, root_flags);
         node = [s[0] ^ s[8], s[1] ^ s[9], s[2] ^ s[10], s[3] ^ s[11]];
     }
     let mut out = [0u8; 16];
@@ -1212,7 +1155,7 @@ pub(crate) fn compress_merkle_path_on(
     }
     #[cfg(target_arch = "x86_64")]
     {
-        let root_flags = u32::from(flags | CHUNK_START | CHUNK_END | ROOT);
+        let root_flags = flags | CHUNK_START | CHUNK_END | ROOT;
         if matches!(platform, Platform::AVX512) && crate::platform::wide_avx512() {
             crate::ran_kernel(compress_merkle_path_x86_scalar as *const ());
             return compress_merkle_path_x86_scalar(leaf, auth_path, leaf_index, base_counter, level_stride, key, root_flags);
@@ -1872,6 +1815,19 @@ mod tests {
                         let got = compress_merkle_path_on(&leaf, &auth, idx, base_ctr, stride, &key_words, crate::KEYED_HASH, *platform);
                         let want = ref_path(&leaf, &auth, idx, base_ctr, stride);
                         assert_eq!(got, want, "merkle_path platform={platform:?} h={height} idx={idx} base={base_ctr:#x}");
+                        #[cfg(target_arch = "x86_64")]
+                        {
+                            let got_scalar = compress_merkle_path_x86_scalar(
+                                &leaf,
+                                &auth,
+                                idx,
+                                base_ctr,
+                                stride,
+                                &key_words,
+                                crate::KEYED_HASH | CHUNK_START | CHUNK_END | ROOT,
+                            );
+                            assert_eq!(got_scalar, want, "merkle_path x86_scalar h={height} idx={idx} base={base_ctr:#x}");
+                        }
                     }
                 }
             }
