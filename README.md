@@ -163,6 +163,14 @@ AVX-512 packed batches, for counter tweaks and Merkle paths, and on AMD Zen 5
 and later for 32 chunks or 16 parent nodes at once, the thread pool, the batch calls, the
 Pipeline, the tree API, the proofs, and the tests of the tests.
 
+## Thanks to our contributors
+
+Thank you to the external contributors who sent fixes, caught proof-tooling bugs, or reviewed designs and implementations on BLAKE3-Servil (in addition to the official BLAKE3 authors credited above):
+
+- [@kobizk](https://github.com/kobizk) — `clocks` polling fix (`70ddb676`) and Apple Silicon Metal CPU/GPU hashing ([#170](https://github.com/servil-software-factory/BLAKE3/pull/170)).
+- [@lcp2077](https://github.com/lcp2077) — independent Rust review and `ZAPITRA` audit against the streaming `Pipeline` API ([#356](https://github.com/servil-software-factory/BLAKE3/issues/356)).
+- [@nazar-pc](https://github.com/nazar-pc) — RISC-V proof-tooling bug reports ([#633](https://github.com/servil-software-factory/BLAKE3/issues/633), [#634](https://github.com/servil-software-factory/BLAKE3/issues/634)) and `no_std`, Zve64x, workspace, and portable-fallback reviews ([#595](https://github.com/servil-software-factory/BLAKE3/issues/595), [#661](https://github.com/servil-software-factory/BLAKE3/issues/661), [#662](https://github.com/servil-software-factory/BLAKE3/issues/662)).
+
 ## Contributing and licenses
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to work on this repository.
