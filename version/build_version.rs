@@ -35,10 +35,33 @@ fn git(dir: &Path, args: &[&str], index: Option<&Path>) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
+fn git_bolt_id(bolt_exe: &Path, dir: &Path, rev: &str) -> Option<String> {
+    let out = Command::new(bolt_exe).current_dir(dir).args(["id", rev]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout).lines().last()?.trim().to_owned();
+    Some(line.strip_prefix("b3:").unwrap_or(&line).to_owned())
+}
+
+fn is_crockford52(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() == 52
+        && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'h' | b'j'..=b'k' | b'm'..=b'n' | b'p'..=b't' | b'v'..=b'z'))
+        && matches!(bytes[51], b'0' | b'g')
+}
+
 /// The build version of the version crate at `krate`, whose source version
 /// is `version`, and the paths whose change changes it (for
 /// rerun-if-changed).
 pub fn build_version(krate: &Path, version: &str, scratch: &Path) -> (String, Vec<PathBuf>) {
+    build_version_with(krate, version, scratch, Path::new("git-bolt"))
+}
+
+/// Same as `build_version`, using `bolt_exe` to query `HEAD^`'s canonical
+/// BLAKE3 commit ID for `+b3-<52-crockford>` release commits.
+#[allow(dead_code)]
+pub fn build_version_with(krate: &Path, version: &str, scratch: &Path, bolt_exe: &Path) -> (String, Vec<PathBuf>) {
     let package = || (from_package_info(krate, version), vec![krate.join(".cargo_vcs_info.json")]);
     let Some(dir) = krate.parent() else {
         return package();
@@ -80,7 +103,15 @@ pub fn build_version(krate: &Path, version: &str, scratch: &Path) -> (String, Ve
     let tree = prepared.and_then(|_| git(dir, &["add", "-A", "--", ".", &exclude], Some(&index))).and_then(|_| git(dir, &["write-tree"], Some(&index)));
     let _ = std::fs::remove_file(&index);
     let clean = tree.as_deref() == Some(head_tree);
-    let release = version.split_once('+').is_some_and(|(_, named)| named.len() == 40 && git(dir, &["rev-parse", "HEAD^"], None).as_deref() == Some(named));
+    let release = version.split_once('+').is_some_and(|(_, named)| {
+        if named.len() == 40 {
+            git(dir, &["rev-parse", "HEAD^"], None).as_deref() == Some(named)
+        } else if let Some(b3) = named.strip_prefix("b3-") {
+            is_crockford52(b3) && git_bolt_id(bolt_exe, dir, "HEAD^").as_deref() == Some(b3)
+        } else {
+            false
+        }
+    });
     let name = match (clean, release) {
         (true, true) => version.to_owned(),
         (true, false) => format!("{version}.{commit}"),

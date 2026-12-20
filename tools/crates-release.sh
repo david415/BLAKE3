@@ -39,9 +39,17 @@ case "${1:-}" in
 esac
 commit=$(git rev-parse HEAD)
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
-if [ -z "$relock" ] && [ "${version#*+}" != "$(git rev-parse HEAD^)" ] && [ "${RELEASE_ANY_COMMIT:-${B3SUM_RELEASE_ANY_COMMIT:-}}" != 1 ]; then
-	echo "crates-release: HEAD is no version commit (python3 tools/gen-ver.py X.Y.Z makes one)" >&2
-	exit 1
+if [ -z "$relock" ] && [ "${RELEASE_ANY_COMMIT:-${B3SUM_RELEASE_ANY_COMMIT:-}}" != 1 ]; then
+	case "$version" in
+	*+dev)
+		echo "crates-release: HEAD is no version commit (python3 tools/gen-ver.py X.Y.Z makes one)" >&2
+		exit 1
+		;;
+	esac
+	if ! python3 "$root/tools/gen-ver.py" --check >/dev/null 2>&1; then
+		echo "crates-release: HEAD is no version commit (python3 tools/gen-ver.py X.Y.Z makes one)" >&2
+		exit 1
+	fi
 fi
 have="rustc $(rustc -V | cut -d' ' -f2)"
 want=$(grep '^rustc ' tools/release.toolchain)

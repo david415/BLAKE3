@@ -49,11 +49,14 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import blake3_ref  # noqa: E402
+import release_artifacts  # noqa: E402
 
 CRATES_ORDER = ("blake3-servil-version", "blake3-servil-core", "blake3-servil")
 MANIFESTS = ("Cargo.toml", "version/Cargo.toml", "threads/Cargo.toml")
-VERSION_RE = re.compile(r'^version\s*=\s*"(\d+\.\d+\.\d+)\+([0-9a-f]{40})"\s*$', re.M)
+CROCKFORD_52 = release_artifacts.CROCKFORD_52
+VERSION_RE = re.compile(rf'^version\s*=\s*"(\d+\.\d+\.\d+)\+(b3-{CROCKFORD_52}|[0-9a-f]{{40}})"\s*$', re.M)
 FORBIDDEN_TRUST_RE = re.compile(r"(?<![A-Za-z])(?:trust|trusted|untrusted|trustworthy)(?![A-Za-z])", re.IGNORECASE)
+BOLT_B3_RE = re.compile(rf"^(?:b3:)?({CROCKFORD_52})$")
 BOLT_ID_RE = re.compile(r"^[0-9a-f]{64}$")
 SIDECAR_LINE_RE = re.compile(r"^([0-9a-f]{64})  ([^\n]+)$")
 
@@ -63,24 +66,35 @@ def run(cmd: list[str], *, cwd: Path | None = None, check: bool = True, env: dic
 
 
 def parse_version_commit(cargo_toml: str) -> tuple[str, str]:
-    """Return `(base_xyz, parent_sha)` from a stamped version commit's Cargo.toml."""
+    """Return `(base_xyz, parent_meta)` from a stamped version commit's Cargo.toml
+    (`b3-<52-crockford>` or legacy `<40-hex>`)."""
     m = VERSION_RE.search(cargo_toml)
     if not m:
-        raise ValueError("Cargo.toml does not hold a stamped release version X.Y.Z+<40-hex>")
+        raise ValueError("Cargo.toml does not hold a stamped release version X.Y.Z+(b3-<52-crockford>|<40-hex>)")
     return m.group(1), m.group(2)
 
 
-def verify_manifest_versions(manifests: dict[str, str], expected_parent: str) -> tuple[str, str]:
-    """Verify all three published manifests agree on `X.Y.Z+<expected_parent>`."""
+def verify_manifest_versions(
+    manifests: dict[str, str],
+    expected_parent: str,
+    expected_parent_b3: str | None = None,
+) -> tuple[str, str]:
+    """Verify all three published manifests agree on `X.Y.Z+b3-<parent-b3>` or legacy `X.Y.Z+<parent-sha>`."""
     expected_full = None
     expected_base = None
     for path in MANIFESTS:
         if path not in manifests:
             raise ValueError(f"missing manifest: {path}")
-        base, sha = parse_version_commit(manifests[path])
-        if sha != expected_parent:
-            raise ValueError(f"{path} parent {sha} != git parent {expected_parent}")
-        full = f"{base}+{sha}"
+        base, meta = parse_version_commit(manifests[path])
+        if meta.startswith("b3-"):
+            if expected_parent_b3 is None:
+                raise ValueError(f"{path} carries BLAKE3 parent {meta} but expected_parent_b3 was not supplied")
+            want_meta = f"b3-{expected_parent_b3}"
+            if meta != want_meta:
+                raise ValueError(f"{path} parent {meta} != git-bolt parent {want_meta}")
+        elif meta != expected_parent:
+            raise ValueError(f"{path} parent {meta} != git parent {expected_parent}")
+        full = f"{base}+{meta}"
         if expected_full is None:
             expected_full, expected_base = full, base
         elif full != expected_full:
@@ -112,9 +126,12 @@ def extract_changelog_section(changelog: str, full_ver: str) -> str:
 
 
 def digest_bound_tag(base_ver: str, bolt_id: str) -> str:
-    if not BOLT_ID_RE.match(bolt_id):
-        raise ValueError(f"invalid 64-hex git-bolt ID: {bolt_id!r}")
-    return f"v{base_ver}+blake3-{bolt_id}"
+    mb3 = BOLT_B3_RE.match(bolt_id)
+    if mb3:
+        return f"v{base_ver}+b3-{mb3.group(1)}"
+    if BOLT_ID_RE.match(bolt_id):
+        return f"v{base_ver}+blake3-{bolt_id}"
+    raise ValueError(f"invalid git-bolt ID (expected 52-char Crockford or 64-hex): {bolt_id!r}")
 
 
 def release_tag_url(org: str, repo: str, tag: str) -> str:
@@ -429,10 +446,38 @@ def main(argv: list[str] | None = None) -> int:
     parent = run(["git", "rev-parse", f"{commit}^"], cwd=root).stdout.strip()
 
     manifests = {m: run(["git", "show", f"{commit}:{m}"], cwd=root).stdout for m in MANIFESTS}
-    base_ver, full_ver = verify_manifest_versions(manifests, parent)
+    _base_peek, meta_peek = parse_version_commit(manifests["Cargo.toml"])
+    parent_b3 = None
+    if meta_peek.startswith("b3-"):
+        try:
+            parent_b3 = release_artifacts.bolt_b3_id(str(root), parent)
+        except release_artifacts.NotARelease as e:
+            sys.exit(f"release_publish: failed to verify parent commit canonical BLAKE3 ID: {e}")
+    base_ver, full_ver = verify_manifest_versions(manifests, parent, expected_parent_b3=parent_b3)
 
-    bolt_id = run(["git", "bolt", "id", commit], cwd=root).stdout.strip().splitlines()[-1].strip()
-    tag = digest_bound_tag(base_ver, bolt_id)
+    # Preserve an existing verified legacy +blake3-<64-hex> tag on legacy +<40-hex>
+    # releases; otherwise always publish the canonical git-bolt 5.0 +b3-<52-crockford> tag.
+    tag = None
+    if not meta_peek.startswith("b3-"):
+        local_tags = run(["git", "tag", "--points-at", commit], cwd=root).stdout.split()
+        hex_tags = [
+            t for t in local_tags
+            if (m := release_artifacts.TAG_DIGEST_BOUND_HEX.fullmatch(t)) and m.group(1) == base_ver
+        ]
+        if hex_tags:
+            hex_tag = hex_tags[0]
+            expected_hex = release_artifacts.TAG_DIGEST_BOUND_HEX.fullmatch(hex_tag).group(2)
+            try:
+                release_artifacts.bolt_commit_id(str(root), commit, expect=expected_hex)
+            except release_artifacts.NotARelease as e:
+                sys.exit(f"release_publish: existing tag {hex_tag} failed git-bolt verification: {e}")
+            tag = hex_tag
+    if tag is None:
+        try:
+            bolt_id = release_artifacts.bolt_b3_id(str(root), commit)
+        except release_artifacts.NotARelease as e:
+            sys.exit(f"release_publish: failed to compute canonical git-bolt ID for {commit}: {e}")
+        tag = digest_bound_tag(base_ver, bolt_id)
     tag_url = release_tag_url(args.org, args.repo, tag)
 
     changelog = run(["git", "show", f"{commit}:CHANGELOG.md"], cwd=root).stdout

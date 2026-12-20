@@ -79,13 +79,14 @@ def edit(path, pattern, replacement):
         f.write(text)
 
 
-RELEASE = re.compile(r"([0-9]+\.[0-9]+\.[0-9]+)\+([0-9a-f]{40}|dev)")
+CROCKFORD_52 = release_artifacts.CROCKFORD_52
+RELEASE = re.compile(rf"([0-9]+\.[0-9]+\.[0-9]+)\+(b3-{CROCKFORD_52}|[0-9a-f]{{40}}|dev)")
 # The notes' title as a stamp can replace it: the version is the whole
 # token up to a space, a comma or the line's end, in ASCII digits (the
 # release check reads bytes; Python's \d and \s also take other scripts'
 # digits and spaces). The check and the stamp read the title by this one
 # pattern: where they differed, a stamp replaced more than the check saw.
-TITLED = r"# blake3-servil [0-9]+\.[0-9]+\.[0-9]+\+(?:[0-9a-f]{40}|dev)"
+TITLED = rf"# blake3-servil [0-9]+\.[0-9]+\.[0-9]+\+(?:b3-{CROCKFORD_52}|[0-9a-f]{{40}}|dev)"
 TITLE = re.compile(TITLED + r"(?:[ \t,].*)?")
 
 
@@ -268,9 +269,18 @@ os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if sys.argv[1:] == ["--check"]:
     release, named = current()
     check_copies(f"{release}+{named}")
-    if named != "dev" and git("rev-parse", "HEAD^") != named:
-        sys.exit(f"the version {release}+{named[:12]} names a release's code, and this commit is past that release's: "
-                 f"set {release}+dev (python3 tools/gen-ver.py --dev)")
+    if named != "dev":
+        if named.startswith("b3-"):
+            try:
+                parent_b3 = release_artifacts.bolt_b3_id(os.getcwd(), "HEAD^")
+            except release_artifacts.NotARelease as e:
+                sys.exit(f"the version {release}+{named[:15]} requires verifying HEAD^ with git-bolt: {e}")
+            if named != f"b3-{parent_b3}":
+                sys.exit(f"the version {release}+{named[:15]} names a release's code, and this commit is past that release's: "
+                         f"set {release}+dev (python3 tools/gen-ver.py --dev)")
+        elif git("rev-parse", "HEAD^") != named:
+            sys.exit(f"the version {release}+{named[:12]} names a release's code, and this commit is past that release's: "
+                     f"set {release}+dev (python3 tools/gen-ver.py --dev)")
     sys.exit(0)
 if sys.argv[1:] == ["--dev"]:
     if git("status", "--porcelain"):
@@ -300,7 +310,15 @@ tags = [number(t[1:]) for t in git("tag", "-l", "v*").split() if re.fullmatch(r"
 if tags and number(version) <= max(tags):
     sys.exit(f"{version} is not newer than the latest tag, v{'.'.join(map(str, max(tags)))}")
 
-full = f"{version}+{git('rev-parse', 'HEAD')}"
+parent_sha = git("rev-parse", "HEAD")
+if allow_sha1_tag:
+    full = f"{version}+{parent_sha}"
+else:
+    try:
+        parent_b3 = release_artifacts.bolt_b3_id(os.getcwd(), parent_sha)
+    except release_artifacts.NotARelease as e:
+        sys.exit(f"failed to compute parent commit canonical BLAKE3 ID: {e}")
+    full = f"{version}+b3-{parent_b3}"
 # The repository's address for the dependency lines printed at the end:
 # the one the core crate's manifest publishes. (It was this clone's
 # remote, and a remote's URL can hold a credential, which the lines then
@@ -320,15 +338,15 @@ parent, stamp, snapshot = stamped(full, f"Version {full}")
 # else. A stamp can write more than that where a tool it runs rewrites a
 # whole file (such as Cargo updating a lockfile), and
 # the release check then refused a tag that already stood. By SSF policy,
-# release tags always carry the commit's canonical git-bolt BLAKE3 hash
-# (vX.Y.Z+blake3-<64-hex>) unless --allow-sha1-tag is explicitly passed.
+# release tags always carry the commit's canonical git-bolt 256-bit BLAKE3 ID
+# (vX.Y.Z+b3-<52-crockford>) unless --allow-sha1-tag is explicitly passed.
 tag = None
 try:
     if allow_sha1_tag:
         tag = f"v{full}"
     else:
-        bolt_id = release_artifacts.bolt_commit_id(os.getcwd(), stamp)
-        tag = f"v{version}+blake3-{bolt_id}"
+        bolt_b3 = release_artifacts.bolt_b3_id(os.getcwd(), stamp)
+        tag = f"v{version}+b3-{bolt_b3}"
     release_artifacts.Release(tag, repo=os.getcwd(), commit=stamp)
     git("tag", "-a", tag, stamp, "-m", f"Release {full}")
 except BaseException as refused:

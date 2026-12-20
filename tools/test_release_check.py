@@ -1330,6 +1330,41 @@ class ReleaseHygiene(unittest.TestCase):
             self.assertIs(ok, False)
             self.assertIn("disagrees with git-bolt id", msg)
 
+        # v5 +b3-<52-crockford> tag and bolt-links blake3-v3 header verified & mismatch rejected.
+        b3 = "0123456789abcdefghjkmnpqrstvwxyz0123456789abcdefghj0"
+        raw_v3 = (
+            f"tree {'1' * 40}\nparent {'2' * 40}\n"
+            f"bolt-links blake3-v3 sha1 t={'1' * 40}:{'a' * 64} p={'2' * 40}:{'b' * 64}\n\nVersion\n"
+        )
+        with patch.object(check, "git", self._fake_git(self._files(), raw_v3, [f"v0.21.0+b3-{b3}"])), \
+             patch.object(check.release_artifacts, "bolt_commit_id", return_value=b3), \
+             patch.object(check.release_artifacts, "bolt_b3_id", return_value=b3):
+            self.assertEqual(check.bolt_integrity_result(HEAD), (True, ""))
+        with patch.object(check, "git", self._fake_git(self._files(), raw_v3, [f"v0.21.0+b3-{'0' * 52}"])), \
+             patch.object(check.release_artifacts, "bolt_commit_id", return_value=b3), \
+             patch.object(check.release_artifacts, "bolt_b3_id", return_value=b3):
+            ok, msg = check.bolt_integrity_result(HEAD)
+            self.assertIs(ok, False)
+            self.assertIn("disagrees with git-bolt id", msg)
+        ver_b3 = f"0.21.0+b3-{b3}"
+        b3_files = self._files(ver=ver_b3)
+        with patch.object(check, "git", self._fake_git(b3_files)):
+            self.assertEqual(check.version_parity_result(HEAD), (True, ""))
+
+        # Multi-tag selection in artifacts_result must pick the tag matching Cargo.toml's semver,
+        # never an unrelated version's tag that also points at the commit.
+        other_tag = f"v0.20.0+b3-{'0' * 52}"
+        right_tag = f"v0.21.0+b3-{b3}"
+        captured = []
+        def fake_release(tag, _root, _commit):
+            captured.append(tag)
+            raise check.release_artifacts.NotARelease("stop after tag selection")
+        with patch.object(check, "version_at", return_value=ver_b3), \
+             patch.object(check, "git", return_value=f"{other_tag}\n{right_tag}\n"), \
+             patch.object(check.release_artifacts, "Release", side_effect=fake_release):
+            check.artifacts_result(HEAD)
+        self.assertEqual(captured, [right_tag])
+
         # Absent git-bolt fails closed instead of silently skipping verification.
         with patch.object(check, "git", self._fake_git(self._files(), raw_ok, [f"v0.15.0+blake3-{bid}"])), \
              patch.object(check.release_artifacts.shutil, "which", return_value=None):
@@ -1357,7 +1392,13 @@ class ReleaseHygiene(unittest.TestCase):
     def test_named_previous_accepts_digest_bound_tag_on_real_repo(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            env = dict(os.environ, GIT_AUTHOR_DATE="2020-01-01T00:00:00+00:00", GIT_COMMITTER_DATE="2020-01-01T00:00:00+00:00")
+            env = dict(
+                os.environ,
+                GIT_AUTHOR_DATE="2020-01-01T00:00:00+00:00",
+                GIT_COMMITTER_DATE="2020-01-01T00:00:00+00:00",
+                GIT_CONFIG_GLOBAL="/dev/null",
+                GIT_CONFIG_NOSYSTEM="1",
+            )
             def rgit(*args):
                 return subprocess.check_output(["git", "-C", str(repo), *args], text=True, env=env, stderr=subprocess.PIPE).strip()
             rgit("init", "-q", "--initial-branch=main")

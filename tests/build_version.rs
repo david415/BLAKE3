@@ -170,6 +170,61 @@ fn a_package_is_named_from_its_vcs_info() {
     std::fs::write(r.0.join(".cargo_vcs_info.json"), format!("{{\"git\":{{\"sha1\":\"{sha}\"}}}}")).unwrap();
     assert_eq!(name(&r.0, "0.8.0+dev"), format!("0.8.0+dev.{sha}"));
     assert_eq!(name(&r.0, &format!("0.8.0+{sha}")), format!("0.8.0+{sha}"), "a clean release package");
+    let b3 = "0".repeat(52);
+    assert_eq!(name(&r.0, &format!("0.8.0+b3-{b3}")), format!("0.8.0+b3-{b3}"), "a clean BLAKE3-bound release package");
+}
+
+#[test]
+fn a_blake3_bound_release_commit_is_named_by_its_version_alone() {
+    let r = repo("release-b3");
+    let _code = git(&r.0, &["rev-parse", "HEAD"]);
+    std::fs::write(r.0.join("Cargo.toml"), "version").unwrap();
+    git(&r.0, &["add", "Cargo.toml"]);
+    git(&r.0, &["commit", "-q", "-m", "release"]);
+    let stamp = git(&r.0, &["rev-parse", "HEAD"]);
+
+    // Without a matching git-bolt ID for HEAD^, an unverified +b3- build appends the commit.
+    let bogus = format!("0.8.0+b3-{}", "z".repeat(51) + "0");
+    assert_eq!(name(&r.0, &bogus), format!("{bogus}.{stamp}"));
+
+    // With a git-bolt executable that resolves HEAD^ to `fake_id` (and fails for other revs),
+    // the clean release commit is named by its version alone, while its parent is not.
+    // Place the executable stub under CARGO_TARGET_TMPDIR rather than /dev/shm (which is
+    // mounted `noexec` inside Docker/CI containers).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let code = _code;
+        let fake_id = "0123456789abcdefghjkmnpqrstvwxyz0123456789abcdefghj0";
+        let version = format!("0.8.0+b3-{fake_id}");
+        let stub_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("blake3-servil-bolt-stub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&stub_dir);
+        std::fs::create_dir_all(&stub_dir).unwrap();
+        let stub = stub_dir.join("git-bolt");
+        std::fs::write(
+            &stub,
+            format!(
+                "#!/bin/sh\n\
+                 if [ \"$1\" = id ] && [ \"$(git rev-parse --verify \"$2\" 2>/dev/null)\" = \"{code}\" ]; then\n\
+                   echo \"b3:{fake_id}\"\n\
+                   exit 0\n\
+                 fi\n\
+                 exit 1\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let scratch = r.0.with_extension("scratch-b3");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let krate = r.0.join("version");
+        std::fs::create_dir_all(&krate).unwrap();
+        assert_eq!(build_version::build_version_with(&krate, &version, &scratch, &stub).0, version);
+        // On the code commit itself, HEAD^ does not exist so git-bolt does not match.
+        git(&r.0, &["checkout", "-q", "--detach", &code]);
+        assert_eq!(build_version::build_version_with(&krate, &version, &scratch, &stub).0, format!("{version}.{code}"));
+        std::fs::remove_dir_all(&scratch).unwrap();
+        std::fs::remove_dir_all(&stub_dir).unwrap();
+    }
 }
 
 #[test]

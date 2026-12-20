@@ -79,7 +79,8 @@ class Repository(unittest.TestCase):
         self.release = ra.Release(self.tag, self.repo)
 
     def git(self, *args):
-        return subprocess.run(["git", "-C", self.repo, *args], check=True, capture_output=True, text=True).stdout.strip()
+        env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        return subprocess.run(["git", "-C", self.repo, *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
 
     def write(self, path, text):
         full = os.path.join(self.repo, path)
@@ -775,7 +776,7 @@ class CommandLine(Repository):
 
     def test_a_tag_that_is_no_releases_stops_saying_so(self):
         code, _ = self.run_main("v0.3.0", "some-file")
-        self.assertEqual(code, "release_artifacts: v0.3.0 is no release tag (vX.Y.Z+blake3-<64 hex> or vX.Y.Z+<the code commit's 40 hex digits>)")
+        self.assertEqual(code, "release_artifacts: v0.3.0 is no release tag (vX.Y.Z+b3-<52-crockford>, vX.Y.Z+blake3-<64 hex>, or vX.Y.Z+<the code commit's 40 hex digits>)")
 
     def test_the_token_goes_to_githubs_api_and_nowhere_else(self):
         """The address was searched for the API's name: a path or a longer
@@ -823,12 +824,12 @@ class CommandLine(Repository):
     def test_a_tag_with_a_zero_before_a_digit_is_no_release_tag(self):
         tag = "v01.0.0+" + "a" * 40
         code, _ = self.run_main(tag, "some-file")
-        self.assertEqual(code, f"release_artifacts: {tag} is no release tag (vX.Y.Z+blake3-<64 hex> or vX.Y.Z+<the code commit's 40 hex digits>)")
+        self.assertEqual(code, f"release_artifacts: {tag} is no release tag (vX.Y.Z+b3-<52-crockford>, vX.Y.Z+blake3-<64 hex>, or vX.Y.Z+<the code commit's 40 hex digits>)")
 
     def test_a_tag_whose_version_is_in_another_scripts_digits_is_no_release_tag(self):
         tag = "v\u0660.\u0663.\u0660+" + "a" * 40
         code, _ = self.run_main(tag, "some-file")
-        self.assertEqual(code, f"release_artifacts: {tag} is no release tag (vX.Y.Z+blake3-<64 hex> or vX.Y.Z+<the code commit's 40 hex digits>)")
+        self.assertEqual(code, f"release_artifacts: {tag} is no release tag (vX.Y.Z+b3-<52-crockford>, vX.Y.Z+blake3-<64 hex>, or vX.Y.Z+<the code commit's 40 hex digits>)")
 
 
 class Image(unittest.TestCase):
@@ -965,11 +966,27 @@ class DigestBoundTags(Repository):
         self.assertIsNone(ra.bolt_headers_problems(self._raw_commit_with_bolt()))
         # Missing headers (plain commit).
         plain = "tree " + "1" * 40 + "\nparent " + "2" * 40 + "\n\nVersion 0.3.0\n"
-        self.assertIn("expected 1 bolt-tree", ra.bolt_headers_problems(plain))
+        self.assertIn("expected 1 bolt-tree or bolt-links", ra.bolt_headers_problems(plain))
         # Forged bolt headers placed inside the commit message body (LF and CRLF).
         for sep in ("\n\n", "\r\n\r\n"):
             forged = f"tree {'1' * 40}\r\nparent {'2' * 40}{sep}bolt-tree blake3 {'1' * 40} {'a' * 64}\r\nbolt-parent blake3 {'b' * 64}\r\n"
-            self.assertIn("expected 1 bolt-tree", ra.bolt_headers_problems(forged))
+            self.assertIn("expected 1 bolt-tree or bolt-links", ra.bolt_headers_problems(forged))
+        # Modern bolt-links blake3-v3 headers (git-bolt 4.x/5.x): valid accepted, mismatches rejected.
+        v3_ok = (
+            f"tree {'1' * 40}\nparent {'2' * 40}\n"
+            f"bolt-links blake3-v3 sha1 t={'1' * 40}:{'a' * 64} p={'2' * 40}:{'b' * 64}\n\nMsg\n"
+        )
+        self.assertIsNone(ra.bolt_headers_problems(v3_ok))
+        v3_bad_tree = (
+            f"tree {'1' * 40}\nparent {'2' * 40}\n"
+            f"bolt-links blake3-v3 sha1 t={'9' * 40}:{'a' * 64} p={'2' * 40}:{'b' * 64}\n\nMsg\n"
+        )
+        self.assertIn("bolt-links tree OID", ra.bolt_headers_problems(v3_bad_tree))
+        v3_bad_parent = (
+            f"tree {'1' * 40}\nparent {'2' * 40}\n"
+            f"bolt-links blake3-v3 sha1 t={'1' * 40}:{'a' * 64} p={'9' * 40}:{'b' * 64}\n\nMsg\n"
+        )
+        self.assertIn("bolt-links parents", ra.bolt_headers_problems(v3_bad_parent))
         # Missing tree header, duplicate tree header, or bolt-tree before disagreeing tree.
         no_tree = f"parent {'2' * 40}\nbolt-tree blake3 {'1' * 40} {'a' * 64}\nbolt-parent blake3 {'b' * 64}\n\nMsg\n"
         self.assertIn("expected 1 tree", ra.bolt_headers_problems(no_tree))
@@ -1048,6 +1065,59 @@ class DigestBoundTags(Repository):
             with self.assertRaisesRegex(ra.NotARelease, "invalid git-bolt headers"):
                 ra.Release(bound_tag, self.repo)
 
+    def test_v5_b3_crockford_tag_and_blake3_bound_crate_version(self):
+        # Independent Crockford Base32 encoding vectors (no shared oracle).
+        self.assertEqual(ra.hex64_to_crockford52("00" * 32), "0" * 52)
+        self.assertEqual(ra.hex64_to_crockford52("ff" * 32), "z" * 51 + "g")
+        self.assertEqual(ra.hex64_to_crockford52("00" * 31 + "01"), "0" * 51 + "g")
+        self.assertEqual(
+            ra.hex64_to_crockford52("80" + "00" * 31),
+            "g" + "0" * 51,
+        )
+        # Legacy H1-only git-bolt (prints 64-hex, fails --v3) must fail closed in bolt_b3_id.
+        with patch.object(ra, "bolt_commit_id", return_value="a" * 64), \
+             patch.object(ra.shutil, "which", return_value="/bin/git-bolt"), \
+             patch.object(ra.subprocess, "run", return_value=subprocess.CompletedProcess([], 2, b"", b"unknown --v3")):
+            with self.assertRaisesRegex(ra.NotARelease, "upgrade to git-bolt 5.0"):
+                ra.bolt_b3_id(self.repo, self.commit)
+
+        parent_b3 = "0123456789abcdefghjkmnpqrstvwxyz0123456789abcdefghj0"
+        stamp_b3 = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzg"
+        self.git("checkout", "-q", "--detach", self.code)
+        ver_b3 = f"0.4.0+b3-{parent_b3}"
+        for manifest in ("Cargo.toml", "sub/Cargo.toml", "b3sum/Cargo.toml"):
+            self.write(manifest, self.read(manifest).replace("0.3.0+dev", ver_b3))
+        self.git("commit", "-qam", f"Version {ver_b3}")
+        stamp_commit = self.git("rev-parse", "HEAD")
+        tree_oid = self.git("rev-parse", f"{stamp_commit}^{{tree}}")
+        b3_tag = f"v0.4.0+b3-{stamp_b3}"
+        self.git("tag", b3_tag, stamp_commit)
+        raw_v3 = (
+            f"tree {tree_oid}\nparent {self.code}\n"
+            f"bolt-links blake3-v3 sha1 t={tree_oid}:{'a' * 64} p={self.code}:{'b' * 64}\n\nVersion\n"
+        )
+        real_git = ra.Release.git
+
+        def fake_git(rel_self, *args):
+            if args[:2] == ("cat-file", "-p"):
+                return raw_v3
+            return real_git(rel_self, *args)
+
+        def fake_b3(_repo, rev):
+            return stamp_b3 if rev == stamp_commit else parent_b3
+
+        with patch.object(ra.Release, "git", fake_git), patch.object(ra, "bolt_b3_id", side_effect=fake_b3):
+            rel = ra.Release(b3_tag, self.repo)
+            self.assertEqual(rel.version, ver_b3)
+            self.assertEqual(rel.digest_bound, stamp_b3)
+            self.assertEqual(rel.code, self.code)
+
+        # Wrong parent b3 ID in Cargo.toml must be rejected.
+        with patch.object(ra.Release, "git", fake_git), \
+             patch.object(ra, "bolt_b3_id", side_effect=lambda _r, rev: stamp_b3 if rev == stamp_commit else "0" * 52):
+            with self.assertRaisesRegex(ra.NotARelease, "Cargo.toml expects parent b3-"):
+                ra.Release(b3_tag, self.repo)
+
 
 class ReleaseArtifactsWorkflow(unittest.TestCase):
     """Guard `.github/workflows/release-artifacts.yml` against digest-bound tag regressions."""
@@ -1065,13 +1135,17 @@ class ReleaseArtifactsWorkflow(unittest.TestCase):
         self.assertTrue(raw_pat.startswith("^") and raw_pat.endswith("$"), f"TAG regex must be anchored: {raw_pat!r}")
         pat = re.compile(raw_pat)
 
-        # Must accept both digest-bound (+blake3-<64 hex>) and legacy (+<40 hex>) release tags.
+        # Must accept +b3-<52-crockford>, legacy +blake3-<64 hex>, and legacy +<40 hex> release tags.
+        self.assertIsNotNone(pat.search("v0.21.0+b3-" + "0" * 51 + "g"))
         self.assertIsNotNone(pat.search(f"v0.14.0+blake3-{'a' * 64}"))
         self.assertIsNotNone(pat.search(f"v0.12.0+{'b' * 40}"))
 
         # Must reject malformed or refspec-injecting tags before `git fetch`.
         for bad in (
             "v0.14.0",
+            "v0.21.0+b3-short",
+            "v0.21.0+b3-" + "0" * 51 + "z",  # last char must be 0 or g
+            "v0.21.0+b3-" + "i" * 51 + "0",  # 'i' excluded from Crockford Base32
             "v0.14.0+blake3-short",
             f"v0.14.0+blake3-{'A' * 64}",
             f"v01.14.0+blake3-{'a' * 64}",

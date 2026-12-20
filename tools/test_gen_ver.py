@@ -12,8 +12,15 @@ import sys
 import tempfile
 import unittest
 
+import release_artifacts as ra
+
 SCRIPT = Path(__file__).with_name("gen-ver.py")
 DEV = "0.8.0+dev"
+B3_RE = ra.CROCKFORD_52
+
+
+def stub_b3(sha: str) -> str:
+    return ra.hex64_to_crockford52(hashlib.sha256(("bolt:" + sha).encode()).hexdigest())
 MANIFESTS = {
     "version/Cargo.toml": ("blake3-servil-version", ""),
     "Cargo.toml": ("blake3-servil-core", 'blake3-servil-version = { version = "=0.8.0+dev", path = "version" }'),
@@ -61,6 +68,13 @@ class Versions(unittest.TestCase):
         self.stub_bolt.write_text(
             f"#!{sys.executable}\n"
             "import hashlib, subprocess, sys\n"
+            'ALPH = "0123456789abcdefghjkmnpqrstvwxyz"\n'
+            "def to_b3(h):\n"
+            '    v = int.from_bytes(bytes.fromhex(h), "big") << 4\n'
+            "    out = []\n"
+            "    for _ in range(52):\n"
+            "        out.append(ALPH[v & 31]); v >>= 5\n"
+            '    return "".join(reversed(out))\n'
             "args = sys.argv[1:]\n"
             "cmd, rev = args[0], args[1]\n"
             'sha = subprocess.check_output(["git", "rev-parse", "--verify", rev + "^{commit}"], text=True).strip()\n'
@@ -68,7 +82,7 @@ class Versions(unittest.TestCase):
             'if "bolt-tree blake3 " not in raw.split("\\n\\n", 1)[0]:\n'
             '    sys.stderr.write("error: unstamped commit\\n")\n'
             "    sys.exit(1)\n"
-            'bid = hashlib.sha256(("bolt:" + sha).encode()).hexdigest()\n'
+            'bid = to_b3(hashlib.sha256(("bolt:" + sha).encode()).hexdigest())\n'
             'if cmd == "id": print(bid); sys.exit(0)\n'
             'if cmd in ("check", "verify"): print("OK", rev, bid); sys.exit(0)\n'
             "sys.exit(2)\n"
@@ -134,11 +148,11 @@ class Versions(unittest.TestCase):
     def test_release_and_dev_update_every_copy_and_lock(self):
         self.stamp("--check")
         parent = self.git("rev-parse", "HEAD")
-        full = "99.1.2+" + parent
+        full = f"99.1.2+b3-{stub_b3(parent)}"
         output = self.stamp("99.1.2")
         version_commit = self.git("rev-parse", "HEAD")
-        expected_bid = hashlib.sha256(("bolt:" + version_commit).encode()).hexdigest()
-        expected_tag = f"v99.1.2+blake3-{expected_bid}"
+        expected_b3 = stub_b3(version_commit)
+        expected_tag = f"v99.1.2+b3-{expected_b3}"
         self.assertEqual(self.git("rev-parse", "HEAD^"), parent)
         self.assertEqual(self.git("rev-parse", expected_tag + "^{commit}"), version_commit)
         self.assertEqual(self.git("cat-file", "-t", "refs/tags/" + expected_tag), "tag")
@@ -166,13 +180,13 @@ class Versions(unittest.TestCase):
     def test_the_release_check_takes_the_version_commit_gen_ver_makes(self):
         # The two tools agree on what a version commit is: the stamp
         # check of the release's artifacts finds nothing in the commit
-        # gen-ver makes, from a title in either form it can replace.
+        # gen-ver makes, from a title in any form it can replace.
         import importlib.util
 
         spec = importlib.util.spec_from_file_location("release_artifacts", SCRIPT.with_name("release_artifacts.py"))
         release_artifacts = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(release_artifacts)
-        for title in ("0.8.0+dev", "0.8.0+" + "a" * 40):
+        for title in ("0.8.0+dev", "0.8.0+" + "a" * 40, "0.8.0+b3-" + "0" * 52):
             with self.subTest(title=title):
                 (self.root / "CHANGELOG.md").write_text(f"# blake3-servil {title}, against official BLAKE3\n")
                 self.git("commit", "-qam", "the notes' title", "--allow-empty")
@@ -180,7 +194,7 @@ class Versions(unittest.TestCase):
                 number = "99.1." + str(len(title))
                 out = self.stamp(number)
                 tag = out.splitlines()[0].strip()
-                self.assertRegex(tag, rf"^v{number}\+blake3-[0-9a-f]{{64}}$")
+                self.assertRegex(tag, rf"^v{number}\+b3-{B3_RE}$")
                 orig_path = os.environ["PATH"]
                 os.environ["PATH"] = f"{self.bolt_bin}{os.pathsep}{orig_path}"
                 try:
@@ -228,7 +242,7 @@ class Versions(unittest.TestCase):
         self.git("commit", "-qam", "a title that ends with its version")
         self.stamp("0.9.0")
         title, rest = notes.read_text().split("\n", 1)
-        self.assertRegex(title, r"^# blake3-servil 0\.9\.0\+[0-9a-f]{40}$")
+        self.assertRegex(title, rf"^# blake3-servil 0\.9\.0\+b3-{B3_RE}$")
         self.assertEqual(rest, "\nFaster,\nand the same hashes.\n")
 
     def test_the_check_and_the_stamp_end_the_title_where_a_line_feed_does(self):
@@ -253,7 +267,7 @@ class Versions(unittest.TestCase):
         self.git("commit", "-qam", "notes with carriage returns")
         self.stamp("0.9.0")
         title, rest = notes.read_bytes().split(b"\n", 1)
-        self.assertRegex(title, rb"^# blake3-servil 0\.9\.0\+[0-9a-f]{40}, against official BLAKE3\r$")
+        self.assertRegex(title, rf"^# blake3-servil 0\.9\.0\+b3-{B3_RE}, against official BLAKE3\r$".encode())
         self.assertEqual(rest, b"\r\nFaster.\r\n")
         # With nothing after the version but the carriage return, the title
         # is not one the pattern knows, and nothing is stamped.
@@ -315,7 +329,7 @@ class Versions(unittest.TestCase):
             out = self.stamp("0.9.0", succeeds=False, path=bin)
             self.assertIn("is left where it is: the branch has moved on", out)
             self.assertEqual(self.git("log", "-1", "--format=%s"), "their commit")
-            self.assertEqual(self.git("log", "-1", "--format=%s", "HEAD^"), f"Version 0.9.0+{head}")
+            self.assertEqual(self.git("log", "-1", "--format=%s", "HEAD^"), f"Version 0.9.0+b3-{stub_b3(head)}")
             self.assertEqual(self.git("rev-parse", "HEAD^^"), head)
             self.assertEqual(self.git("tag", "-l"), "")
             self.assertEqual(self.git("status", "--porcelain", "--untracked-files=no"), "")
@@ -475,8 +489,22 @@ class Versions(unittest.TestCase):
             bad_bolt.write_text("#!/bin/sh\necho 'git-bolt: check failed' >&2\nexit 1\n")
             bad_bolt.chmod(0o755)
             out = self.stamp("99.3.0", succeeds=False, path=bin)
-            self.assertIn("the stamp is undone: no tag is made", out)
             self.assertIn("git-bolt check failed", out)
+            self.assertEqual(self.git("rev-parse", "HEAD"), head)
+            self.assertEqual(self.git("tag", "-l"), "")
+            self.assertEqual(self.files(), before)
+        # Failing git-bolt on the newly stamped commit (after parent succeeded) rolls back cleanly.
+        with tempfile.TemporaryDirectory() as bin:
+            fail_on_stamp = Path(bin) / "git-bolt"
+            fail_on_stamp.write_text(
+                f"#!/bin/sh\n"
+                f'if [ "$2" = "{head}" ]; then exec "{self.stub_bolt}" "$@"; fi\n'
+                "echo 'git-bolt: post-stamp check failed' >&2\nexit 1\n"
+            )
+            fail_on_stamp.chmod(0o755)
+            out = self.stamp("99.3.1", succeeds=False, path=bin)
+            self.assertIn("the stamp is undone: no tag is made", out)
+            self.assertIn("post-stamp check failed", out)
             self.assertEqual(self.git("rev-parse", "HEAD"), head)
             self.assertEqual(self.git("tag", "-l"), "")
             self.assertEqual(self.files(), before)

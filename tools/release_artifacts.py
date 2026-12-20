@@ -112,30 +112,49 @@ CRATE_DIRS = ("version", "", "threads", "b3sum")
 B3SUM_TARGETS = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
 # A version as tools/gen-ver.py writes one: a release's, or the
 # development line's.
-STAMP = re.compile(rb"\d+\.\d+\.\d+\+(?:[0-9a-f]{40}|dev)")
+CROCKFORD_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
+CROCKFORD_52 = r"[0-9a-hjkmnp-tv-z]{51}[0g]"
+STAMP = re.compile(rb"\d+\.\d+\.\d+\+(?:b3-[0-9a-hjkmnp-tv-z]{51}[0g]|[0-9a-f]{40}|dev)")
 TAG_LEGACY = re.compile(r"v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\+([0-9a-f]{40})")
-TAG_DIGEST_BOUND = re.compile(r"v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\+blake3-([0-9a-f]{64})")
+TAG_DIGEST_BOUND_B3 = re.compile(rf"v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\+b3-({CROCKFORD_52})")
+TAG_DIGEST_BOUND_HEX = re.compile(r"v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\+blake3-([0-9a-f]{64})")
+TAG_DIGEST_BOUND = re.compile(rf"v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\+(?:b3-({CROCKFORD_52})|blake3-([0-9a-f]{{64}}))")
 TREE_HEADER_RE = re.compile(r"^tree ([0-9a-f]{40}|[0-9a-f]{64})$")
 PARENT_HEADER_RE = re.compile(r"^parent ([0-9a-f]{40}|[0-9a-f]{64})$")
 BOLT_TREE_RE = re.compile(r"^bolt-tree blake3 ([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{64})$")
 BOLT_PARENT_RE = re.compile(r"^bolt-parent blake3 ([0-9a-f]{64})$")
+BOLT_LINKS_RE = re.compile(r"^bolt-links blake3-v3 (sha1|sha256) (.+)$")
+BOLT_LINK_TREE_RE = re.compile(r"^t=([0-9a-f]{40}|[0-9a-f]{64}):([0-9a-f]{64})$")
+BOLT_LINK_PARENT_RE = re.compile(r"^p=([0-9a-f]{40}|[0-9a-f]{64}):([0-9a-f]{64})$")
 LIBRARY = re.compile(r"\.(so|a|dylib)(\.[0-9.]+)?$")
 # Cargo's own files in a .crate: not the commit's.
 CARGOS = (".cargo_vcs_info.json", "Cargo.toml", "Cargo.lock")
 
 
+def hex64_to_crockford52(hex64):
+    """Encode a 64-hex (32-byte) digest into canonical 52-char Crockford Base32."""
+    val = int.from_bytes(bytes.fromhex(hex64), "big") << 4
+    chars = []
+    for _ in range(52):
+        chars.append(CROCKFORD_ALPHABET[val & 0x1F])
+        val >>= 5
+    return "".join(reversed(chars))
+
+
 def bolt_headers_problems(raw_commit):
     """Verify the raw `git cat-file -p <commit>` header block (strictly before
     the first blank line separating headers from commit body, handling both LF
-    and CRLF) carries exactly one `tree` header, one matching
-    `bolt-tree blake3 <tree-oid> <64-hex>` header, and one
-    `bolt-parent blake3 <64-hex>` per `parent` header."""
+    and CRLF) carries exactly one `tree` header and valid `git-bolt` carrying
+    headers — either modern `bolt-links blake3-v3 <alg> t=<tree>:<b3> [p=<p>:<b3>...]`
+    (git-bolt 4.x/5.x) or legacy `bolt-tree blake3 <tree> <b3>` + one
+    `bolt-parent blake3 <b3>` per parent (git-bolt 1.x–3.x)."""
     normalized = raw_commit.replace("\r\n", "\n")
     header_block = normalized.split("\n\n", 1)[0]
     tree_oids = []
-    parents = 0
+    parent_oids = []
     bolt_tree_oids = []
     bolt_parents = 0
+    bolt_links_records = []
     for line in header_block.splitlines():
         if line.startswith("tree "):
             m = TREE_HEADER_RE.fullmatch(line)
@@ -143,9 +162,10 @@ def bolt_headers_problems(raw_commit):
                 return f"malformed tree header {line!r}"
             tree_oids.append(m.group(1))
         elif line.startswith("parent "):
-            if not PARENT_HEADER_RE.fullmatch(line):
+            m = PARENT_HEADER_RE.fullmatch(line)
+            if not m:
                 return f"malformed parent header {line!r}"
-            parents += 1
+            parent_oids.append(m.group(1))
         elif line.startswith("bolt-tree "):
             m = BOLT_TREE_RE.fullmatch(line)
             if not m:
@@ -155,26 +175,58 @@ def bolt_headers_problems(raw_commit):
             if not BOLT_PARENT_RE.fullmatch(line):
                 return f"malformed git-bolt header {line!r}"
             bolt_parents += 1
+        elif line.startswith("bolt-links "):
+            m = BOLT_LINKS_RE.fullmatch(line)
+            if not m:
+                return f"malformed git-bolt header {line!r}"
+            alg, rest = m.group(1), m.group(2)
+            tokens = rest.split(" ")
+            tm = BOLT_LINK_TREE_RE.fullmatch(tokens[0]) if tokens else None
+            if not tm:
+                return f"malformed git-bolt header {line!r}"
+            rec_parents = []
+            for tok in tokens[1:]:
+                pm = BOLT_LINK_PARENT_RE.fullmatch(tok)
+                if not pm:
+                    return f"malformed git-bolt header {line!r}"
+                rec_parents.append(pm.group(1))
+            bolt_links_records.append((alg, tm.group(1), rec_parents))
     if len(tree_oids) != 1:
         return f"expected 1 tree header, found {len(tree_oids)}"
+    tree_oid = tree_oids[0]
+    if bolt_links_records:
+        want_alg = "sha256" if len(tree_oid) == 64 else "sha1"
+        matched = [rec for rec in bolt_links_records if rec[0] == want_alg]
+        if not matched:
+            return f"bolt-links has no {want_alg} record for commit tree {tree_oid}"
+        for _alg, rec_tree, rec_parents in matched:
+            if rec_tree != tree_oid:
+                return f"bolt-links tree OID {rec_tree} disagrees with commit tree {tree_oid}"
+            if rec_parents != parent_oids:
+                return f"bolt-links parents {rec_parents} disagree with commit parents {parent_oids}"
+        return None
     if len(bolt_tree_oids) != 1:
-        return f"expected 1 bolt-tree header, found {len(bolt_tree_oids)}"
-    if bolt_tree_oids[0] != tree_oids[0]:
-        return f"bolt-tree OID {bolt_tree_oids[0]} disagrees with commit tree {tree_oids[0]}"
-    if bolt_parents != parents:
-        return f"expected {parents} bolt-parent header(s) to match {parents} parent(s), found {bolt_parents}"
+        return f"expected 1 bolt-tree or bolt-links header, found {len(bolt_tree_oids)}"
+    if bolt_tree_oids[0] != tree_oid:
+        return f"bolt-tree OID {bolt_tree_oids[0]} disagrees with commit tree {tree_oid}"
+    if bolt_parents != len(parent_oids):
+        return f"expected {len(parent_oids)} bolt-parent header(s) to match {len(parent_oids)} parent(s), found {bolt_parents}"
     return None
 
 
-def bolt_commit_id(repo, commit):
-    """Verify `commit` via `git-bolt check` and return its canonical 64-hex
-    BLAKE3 ID. Raises NotARelease if `git-bolt` is missing, cannot start, or
-    rejects `commit` (fail-closed, safe against arbitrary non-UTF-8 output)."""
+def bolt_commit_id(repo, commit, expect=None):
+    """Verify `commit` via `git-bolt check` (and `--expect` when given) and
+    return its canonical BLAKE3 ID — 52-char Crockford Base32 on git-bolt 5.x,
+    or 64-hex on legacy git-bolt 1.x–4.x. Raises NotARelease if `git-bolt` is
+    missing, cannot start, or rejects `commit` (fail-closed)."""
     exe = shutil.which("git-bolt")
     if not exe:
         raise NotARelease("git-bolt is not on PATH; cannot verify digest-bound tag or carrying commit")
+    cmd = [exe, "check", commit]
+    if expect is not None:
+        cmd.extend(["--expect", expect])
     try:
-        chk = subprocess.run([exe, "check", commit], cwd=repo, capture_output=True)
+        chk = subprocess.run(cmd, cwd=repo, capture_output=True)
     except OSError as e:
         raise NotARelease(f"failed to run git-bolt check for {commit}: {e}") from e
     if chk.returncode != 0:
@@ -189,10 +241,38 @@ def bolt_commit_id(repo, commit):
         raise NotARelease(f"git-bolt id failed for {commit}: {msg[0] if msg else out.returncode}")
     raw_lines = out.stdout.strip().splitlines()
     bid_bytes = raw_lines[-1].strip() if raw_lines else b""
-    if not re.fullmatch(rb"[0-9a-f]{64}", bid_bytes):
-        shown_bid = bid_bytes.decode("utf-8", errors="replace")
-        raise NotARelease(f"unexpected git-bolt id output for {commit}: {shown_bid!r}")
-    return bid_bytes.decode("ascii")
+    if bid_bytes.startswith(b"b3:"):
+        bid_bytes = bid_bytes[3:]
+    if re.fullmatch(CROCKFORD_52.encode("ascii"), bid_bytes) or re.fullmatch(rb"[0-9a-f]{64}", bid_bytes):
+        return bid_bytes.decode("ascii")
+    shown_bid = bid_bytes.decode("utf-8", errors="replace")
+    raise NotARelease(f"unexpected git-bolt id output for {commit}: {shown_bid!r}")
+
+
+def bolt_b3_id(repo, commit):
+    """Verify `commit` via `git-bolt` and return its canonical 52-char Crockford
+    Base32 BLAKE3 H3 ID. Fails closed unless `git-bolt id` emits 52-char Crockford
+    (git-bolt 5.0+) or `git-bolt id --v3` emits `blake3-v3:<64-hex>` (git-bolt 4.x);
+    never silently encodes a legacy H1 64-hex ID as H3."""
+    bid = bolt_commit_id(repo, commit)
+    if re.fullmatch(CROCKFORD_52, bid):
+        return bid
+    exe = shutil.which("git-bolt")
+    if not exe:
+        raise NotARelease("git-bolt is not on PATH; cannot compute canonical b3 ID")
+    try:
+        out = subprocess.run([exe, "id", "--v3", commit], cwd=repo, capture_output=True)
+    except OSError as e:
+        raise NotARelease(f"failed to run git-bolt id --v3 for {commit}: {e}") from e
+    if out.returncode == 0:
+        raw_lines = out.stdout.strip().splitlines()
+        v3_bytes = raw_lines[-1].strip() if raw_lines else b""
+        m = re.fullmatch(rb"(?:blake3-v3:)?([0-9a-f]{64})", v3_bytes)
+        if m:
+            return hex64_to_crockford52(m.group(1).decode("ascii"))
+    raise NotARelease(
+        f"git-bolt did not return a canonical 52-char Crockford H3 ID for {commit} (upgrade to git-bolt 5.0+)"
+    )
 
 
 class NotARelease(Exception):
@@ -211,10 +291,11 @@ class Release:
         self.tag, self.repo = tag, repo or ROOT
         self.digest_bound = None
         legacy = TAG_LEGACY.fullmatch(tag)
-        bound = TAG_DIGEST_BOUND.fullmatch(tag)
-        if not legacy and not bound:
+        bound_b3 = TAG_DIGEST_BOUND_B3.fullmatch(tag)
+        bound_hex = TAG_DIGEST_BOUND_HEX.fullmatch(tag)
+        if not legacy and not bound_b3 and not bound_hex:
             raise NotARelease(
-                f"{tag} is no release tag (vX.Y.Z+blake3-<64 hex> or vX.Y.Z+<the code commit's 40 hex digits>)"
+                f"{tag} is no release tag (vX.Y.Z+b3-<52-crockford>, vX.Y.Z+blake3-<64 hex>, or vX.Y.Z+<the code commit's 40 hex digits>)"
             )
         if commit is None:
             commit = self.found(tag + "^{commit}")
@@ -225,14 +306,26 @@ class Release:
             self.version = tag[1:]
             code_sha = legacy.group(2)
         else:
-            semver, self.digest_bound = bound.group(1), bound.group(2)
+            semver = bound_b3.group(1) if bound_b3 else bound_hex.group(1)
+            self.digest_bound = bound_b3.group(2) if bound_b3 else bound_hex.group(2)
             raw_commit = self.git("cat-file", "-p", commit)
             hdr_err = bolt_headers_problems(raw_commit)
             if hdr_err:
                 raise NotARelease(f"{tag} names commit {commit} with invalid git-bolt headers: {hdr_err}")
-            bid = bolt_commit_id(self.repo, commit)
-            if bid != self.digest_bound:
-                raise NotARelease(f"{tag} expects git-bolt BLAKE3 {self.digest_bound}, but commit {commit} has {bid}")
+            if bound_b3:
+                bid = bolt_b3_id(self.repo, commit)
+                if bid != self.digest_bound:
+                    raise NotARelease(f"{tag} expects git-bolt BLAKE3 {self.digest_bound}, but commit {commit} has {bid}")
+            else:
+                # Historical +blake3-<64-hex> tags: verify via git-bolt check --expect when
+                # running git-bolt 5.x (whose `id` prints 52-char Crockford), or compare
+                # directly when git-bolt/stub prints 64-hex.
+                bid = bolt_commit_id(self.repo, commit)
+                if re.fullmatch(r"[0-9a-f]{64}", bid):
+                    if bid != self.digest_bound:
+                        raise NotARelease(f"{tag} expects git-bolt BLAKE3 {self.digest_bound}, but commit {commit} has {bid}")
+                else:
+                    bolt_commit_id(self.repo, commit, expect=self.digest_bound)
             manifest = self.file("Cargo.toml")
             if manifest is None:
                 raise NotARelease(f"{tag} names commit {commit} with no Cargo.toml")
@@ -244,11 +337,24 @@ class Release:
             cargo_ver = pkg.get("version") if isinstance(pkg, dict) else None
             if not isinstance(cargo_ver, str):
                 raise NotARelease(f"{tag} names commit {commit} whose Cargo.toml has no string package.version")
-            vm = re.fullmatch(re.escape(semver) + r"\+([0-9a-f]{40})", cargo_ver)
-            if not vm:
-                raise NotARelease(f"{tag} expects Cargo.toml version {semver}+<40 hex>, found {cargo_ver!r}")
+            vm_b3 = re.fullmatch(re.escape(semver) + rf"\+b3-({CROCKFORD_52})", cargo_ver)
+            vm_hex = re.fullmatch(re.escape(semver) + r"\+([0-9a-f]{40})", cargo_ver)
+            if not vm_b3 and not vm_hex:
+                raise NotARelease(f"{tag} expects Cargo.toml version {semver}+b3-<52-crockford> or {semver}+<40 hex>, found {cargo_ver!r}")
             self.version = cargo_ver
-            code_sha = vm.group(1)
+            if vm_b3:
+                parent_sha = self.found(commit + "^")
+                if parent_sha is None:
+                    raise NotARelease(f"{tag} names commit {commit}, which has no parent: not a version commit")
+                parent_b3 = bolt_b3_id(self.repo, parent_sha)
+                if parent_b3 != vm_b3.group(1):
+                    raise NotARelease(
+                        f"{tag} names commit {commit} whose Cargo.toml expects parent b3-{vm_b3.group(1)}, "
+                        f"but parent {parent_sha} has b3-{parent_b3}: not a version commit"
+                    )
+                code_sha = parent_sha
+            else:
+                code_sha = vm_hex.group(1)
         if self.found(commit + "^") != code_sha:
             raise NotARelease(f"{tag} names commit {commit}, whose parent is not {code_sha}: not a version commit")
         self.code = code_sha

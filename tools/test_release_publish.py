@@ -42,7 +42,27 @@ class TestReleasePublish(unittest.TestCase):
         with self.assertRaises(ValueError):
             release_publish.verify_manifest_versions(good, "b" * 40)
 
+        # BLAKE3-bound +b3-<52-crockford> parent version verified & mismatch rejected
+        b3 = "0123456789abcdefghjkmnpqrstvwxyz0123456789abcdefghj0"
+        full_b3 = f"0.21.0+b3-{b3}"
+        good_b3 = {m: f'[package]\nversion = "{full_b3}"\n' for m in release_publish.MANIFESTS}
+        self.assertEqual(
+            release_publish.verify_manifest_versions(good_b3, sha, expected_parent_b3=b3),
+            ("0.21.0", full_b3),
+        )
+        with self.assertRaises(ValueError):
+            release_publish.verify_manifest_versions(good_b3, sha, expected_parent_b3="0" * 52)
+        with self.assertRaises(ValueError):
+            release_publish.verify_manifest_versions(good_b3, sha, expected_parent_b3=None)
+
     def test_digest_bound_tag_and_url_encoding(self) -> None:
+        b3 = "0123456789abcdefghjkmnpqrstvwxyz0123456789abcdefghj0"
+        tag_v5 = release_publish.digest_bound_tag("0.21.0", f"b3:{b3}")
+        self.assertEqual(tag_v5, f"v0.21.0+b3-{b3}")
+        self.assertEqual(
+            release_publish.release_tag_url("servil-software-factory", "BLAKE3", tag_v5),
+            f"https://github.com/servil-software-factory/BLAKE3/releases/tag/v0.21.0%2Bb3-{b3}",
+        )
         tag = release_publish.digest_bound_tag("0.18.0", "f" * 64)
         self.assertEqual(tag, "v0.18.0+blake3-" + ("f" * 64))
         url = release_publish.release_tag_url("servil-software-factory", "BLAKE3", tag)

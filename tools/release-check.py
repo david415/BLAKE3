@@ -386,7 +386,18 @@ def artifacts_result(commit, run=None):
     `run`: the commit's dispatched CI run, where it has completed. Each
     expected artifact must match both CI builders byte for byte."""
     try:
-        release = release_artifacts.Release("v" + version_at(commit), ROOT, commit)
+        ver = version_at(commit)
+        if "+b3-" in ver:
+            semver = ver.split("+", 1)[0]
+            tags = git("tag", "--points-at", commit).split()
+            bound = next(
+                (t for t in tags if (m := release_artifacts.TAG_DIGEST_BOUND_B3.fullmatch(t)) and m.group(1) == semver),
+                None,
+            )
+            tag_name = bound or f"v{semver}+b3-{release_artifacts.bolt_b3_id(ROOT, commit)}"
+        else:
+            tag_name = "v" + ver
+        release = release_artifacts.Release(tag_name, ROOT, commit)
     except release_artifacts.NotARelease as e:
         return False, f"{e} (python3 tools/gen-ver.py X.Y.Z makes a version commit)"
     dist = os.path.join(ROOT, "dist")
@@ -778,9 +789,10 @@ def readme_charts_result(commit):
 # while avoiding false positives on words like `distrust` / `entrust`.
 FORBIDDEN_TERMINOLOGY = re.compile(r"(?<![A-Za-z])(?:trust|trusted|untrusted|trustworthy)(?![A-Za-z])", re.I)
 SHIPPED_DOCS = ("README.md", "QUALITY.md", "CHANGELOG.md", "CONTRIBUTING.md", "docs/quality-manual.md")
-VERSION_RE = re.compile(r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\+(?:[0-9a-f]{40}|dev)$")
+CROCKFORD_52 = release_artifacts.CROCKFORD_52
+VERSION_RE = re.compile(rf"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\+(?:b3-{CROCKFORD_52}|[0-9a-f]{{40}}|dev)$")
 CHANGELOG_HEADING_RE = re.compile(
-    r"^# blake3-servil ((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\+(?:[0-9a-f]{40}|dev))(?:[ \t,].*)?$"
+    rf"^# blake3-servil ((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\+(?:b3-{CROCKFORD_52}|[0-9a-f]{{40}}|dev))(?:[ \t,].*)?$"
 )
 PARITY_PACKAGES = (
     ("blake3-servil-core", "Cargo.toml"),
@@ -936,9 +948,25 @@ def bolt_integrity_result(commit):
     except release_artifacts.NotARelease as e:
         return False, str(e)
     for tag in tags:
-        m = release_artifacts.TAG_DIGEST_BOUND.fullmatch(tag)
-        if m and m.group(2) != bid:
-            return False, f"digest-bound tag {tag} disagrees with git-bolt id {bid}"
+        mb3 = release_artifacts.TAG_DIGEST_BOUND_B3.fullmatch(tag)
+        if mb3:
+            try:
+                b3_id = release_artifacts.bolt_b3_id(ROOT, commit)
+            except release_artifacts.NotARelease as e:
+                return False, str(e)
+            if mb3.group(2) != b3_id:
+                return False, f"digest-bound tag {tag} disagrees with git-bolt id {b3_id}"
+            continue
+        mhex = release_artifacts.TAG_DIGEST_BOUND_HEX.fullmatch(tag)
+        if mhex:
+            if re.fullmatch(r"[0-9a-f]{64}", bid):
+                if mhex.group(2) != bid:
+                    return False, f"digest-bound tag {tag} disagrees with git-bolt id {bid}"
+            else:
+                try:
+                    release_artifacts.bolt_commit_id(ROOT, commit, expect=mhex.group(2))
+                except release_artifacts.NotARelease as e:
+                    return False, f"digest-bound tag {tag} disagrees with git-bolt id: {e}"
     return True, ""
 
 
