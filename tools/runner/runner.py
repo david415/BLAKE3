@@ -1205,7 +1205,7 @@ def main():
         exchange.refresh()
         pending = exchange.pending()
         if not pending:
-            time.sleep(30 if exchange.shared else 2)
+            exchange.wait()
             continue
         out = exchange.claim(pending[0])
         if out is None:

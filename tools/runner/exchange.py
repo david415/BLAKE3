@@ -19,6 +19,9 @@ up to a size), and nothing a job built or fetched (any folder holding a
 disk in the same folder.
 """
 import json
+import os
+import select
+import signal
 import subprocess
 import sys
 import time
@@ -53,6 +56,26 @@ def publishable(out):
     return files
 
 
+def job_of(folder):
+    """The job a results folder is for ("" if it names none). The folder is
+    called JOB.TIME-MACHINE, and a job's name may itself hold a dot."""
+    return folder.name.rpartition(".")[0]
+
+
+def changes(folder):
+    """A queue that has an event once something in `folder` changed, or the
+    runner was told to stop. Only macOS and BSD have one; else None."""
+    if not hasattr(select, "kqueue"):
+        return None
+    queue = select.kqueue()
+    queue.control([
+        select.kevent(os.open(folder, os.O_RDONLY), select.KQ_FILTER_VNODE,
+                      select.KQ_EV_ADD | select.KQ_EV_CLEAR, select.KQ_NOTE_WRITE),
+        *(select.kevent(s, select.KQ_FILTER_SIGNAL, select.KQ_EV_ADD) for s in (signal.SIGINT, signal.SIGTERM)),
+    ], 0)
+    return queue
+
+
 class Exchange:
     def __init__(self, path, machine):
         self.path = Path(path)
@@ -62,6 +85,8 @@ class Exchange:
         self.machine = machine
         assert machine and all(c.isalnum() or c in "-_" for c in machine), "a machine name is letters, digits, - and _"
         self.shared = (self.path / ".git").exists()
+        # From before the first look for jobs, so that none is missed.
+        self.changes = None if self.shared else changes(self.jobs)
 
     def git(self, *args, check=True):
         return subprocess.run(["git", *args], cwd=self.path, capture_output=True, text=True, check=check)
@@ -76,7 +101,18 @@ class Exchange:
 
     def pending(self):
         """Job files no results folder names, oldest name first."""
-        return sorted(p for p in self.jobs.glob("*.json") if not any(self.results.glob(f"{p.stem}.*")))
+        taken = {job_of(folder) for folder in self.results.iterdir()}
+        return sorted(p for p in self.jobs.glob("*.json") if p.stem not in taken)
+
+    def wait(self):
+        """Until a job may have come. What else is timed on the machine shares
+        it with this process, so an idle runner sleeps instead of looking
+        again and again. It still looks once a minute: a folder served by
+        another machine may not tell of its changes."""
+        if self.changes is None:
+            time.sleep(30 if self.shared else 2)
+        elif self.changes.control([], 1, 60):
+            time.sleep(0.1)  # a job file copied into place is whole a moment after it appears
 
     def claim(self, job):
         """A results folder for `job`, pushed; None when another runner
@@ -92,7 +128,7 @@ class Exchange:
             if self.git("push", "--quiet", check=False).returncode == 0:
                 return out
             self.git("pull", "--rebase", "--quiet", check=False)
-            others = [d for d in self.results.glob(f"{job.stem}.*") if d != out]
+            others = [d for d in self.results.iterdir() if job_of(d) == job.stem and d != out]
             if others:
                 self.git("rm", "-r", "--quiet", str(out))
                 self.git("commit", "--quiet", "-m", f"{self.machine} withdraws its claim on {job.name}: {others[0].name} has it")

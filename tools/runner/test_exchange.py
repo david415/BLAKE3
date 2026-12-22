@@ -2,8 +2,13 @@
 pushed back. Two clones of one bare repository stand for two machines,
 mac-a and mac-b."""
 import json
+import os
+import select
+import signal
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -111,6 +116,54 @@ class SharedExchange(unittest.TestCase):
         self.assertTrue((out / "claimed.json").exists())
         ex.publish(out, "nothing to push")
         self.assertEqual(ex.pending(), [])
+
+
+class PrivateExchange(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "jobs").mkdir()
+        (self.root / "results").mkdir()
+        self.exchange = Exchange(self.root, "local")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def queue(self, name):
+        (self.root / "jobs" / name).write_text("{}")
+
+    def names(self):
+        return [p.name for p in self.exchange.pending()]
+
+    def test_results_belong_to_the_job_they_name_and_to_no_other(self):
+        for name in ("a.json", "a.b.json", "c.json"):
+            self.queue(name)
+        (self.root / "results/a.b.20261222T000000Z-local").mkdir()
+        (self.root / "results/c").mkdir()  # names no job
+        self.assertEqual(self.names(), ["a.json", "c.json"])
+
+    @unittest.skipUnless(hasattr(select, "kqueue"), "this system has no kqueue")
+    def test_an_idle_runner_sleeps_until_a_job_comes_or_it_is_told_to_stop(self):
+        # The wait ends by itself after a minute, so far less shows what ended it.
+        def waited():
+            start = time.monotonic()
+            self.exchange.wait()
+            return time.monotonic() - start
+
+        self.queue("before.json")  # between the last look and the wait
+        self.assertLess(waited(), 30)
+        self.assertEqual(self.names(), ["before.json"])
+        threading.Timer(0.3, self.queue, ["during.json"]).start()
+        self.assertGreater(waited(), 0.2, "nothing had changed since the last wait")
+        self.assertEqual(self.names(), ["before.json", "during.json"])
+        told = []
+        old = signal.signal(signal.SIGTERM, lambda *_: told.append(True))
+        try:
+            threading.Timer(0.3, os.kill, [os.getpid(), signal.SIGTERM]).start()
+            self.assertLess(waited(), 30)
+        finally:
+            signal.signal(signal.SIGTERM, old)
+        self.assertEqual(told, [True])
 
 
 class Publishable(unittest.TestCase):
