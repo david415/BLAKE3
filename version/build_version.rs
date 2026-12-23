@@ -48,7 +48,7 @@ fn is_crockford52(s: &str) -> bool {
     let bytes = s.as_bytes();
     bytes.len() == 52
         && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'h' | b'j'..=b'k' | b'm'..=b'n' | b'p'..=b't' | b'v'..=b'z'))
-        && matches!(bytes[51], b'0' | b'g')
+        && matches!(bytes[51], b'0' | b'1' | b'g' | b'h')
 }
 
 /// The build version of the version crate at `krate`, whose source version

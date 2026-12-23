@@ -195,35 +195,44 @@ fn a_blake3_bound_release_commit_is_named_by_its_version_alone() {
     {
         use std::os::unix::fs::PermissionsExt;
         let code = _code;
-        let fake_id = "0123456789abcdefghjkmnpqrstvwxyz0123456789abcdefghj0";
-        let version = format!("0.8.0+b3-{fake_id}");
-        let stub_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("blake3-servil-bolt-stub-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&stub_dir);
-        std::fs::create_dir_all(&stub_dir).unwrap();
-        let stub = stub_dir.join("git-bolt");
-        std::fs::write(
-            &stub,
-            format!(
-                "#!/bin/sh\n\
-                 if [ \"$1\" = id ] && [ \"$(git rev-parse --verify \"$2\" 2>/dev/null)\" = \"{code}\" ]; then\n\
-                   echo \"b3:{fake_id}\"\n\
-                   exit 0\n\
-                 fi\n\
-                 exit 1\n"
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let scratch = r.0.with_extension("scratch-b3");
-        std::fs::create_dir_all(&scratch).unwrap();
-        let krate = r.0.join("version");
-        std::fs::create_dir_all(&krate).unwrap();
-        assert_eq!(build_version::build_version_with(&krate, &version, &scratch, &stub).0, version);
-        // On the code commit itself, HEAD^ does not exist so git-bolt does not match.
-        git(&r.0, &["checkout", "-q", "--detach", &code]);
-        assert_eq!(build_version::build_version_with(&krate, &version, &scratch, &stub).0, format!("{version}.{code}"));
-        std::fs::remove_dir_all(&scratch).unwrap();
-        std::fs::remove_dir_all(&stub_dir).unwrap();
+        for fake_id in [
+            "0123456789abcdefghjkmnpqrstvwxyz0123456789abcdefghj1", // git-bolt 6 b31
+            "0123456789abcdefghjkmnpqrstvwxyz0123456789abcdefghj0", // legacy git-bolt 5
+        ] {
+            let version = format!("0.8.0+b3-{fake_id}");
+            let stub_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("blake3-servil-bolt-stub-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&stub_dir);
+            std::fs::create_dir_all(&stub_dir).unwrap();
+            let stub = stub_dir.join("git-bolt");
+            std::fs::write(
+                &stub,
+                format!(
+                    "#!/bin/sh\n\
+                     if [ \"$1\" = id ] && [ \"$(git rev-parse --verify \"$2\" 2>/dev/null)\" = \"{code}\" ]; then\n\
+                       echo \"b3:{fake_id}\"\n\
+                       exit 0\n\
+                     fi\n\
+                     exit 1\n"
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let scratch = r.0.with_extension("scratch-b3");
+            let _ = std::fs::remove_dir_all(&scratch);
+            std::fs::create_dir_all(&scratch).unwrap();
+            let krate = r.0.join("version");
+            std::fs::create_dir_all(&krate).unwrap();
+            assert_eq!(build_version::build_version_with(&krate, &version, &scratch, &stub).0, version);
+            // Invalid trailing Crockford bit (e.g. '2') must never match a release version.
+            let bad_tail = format!("0.8.0+b3-{}2", &fake_id[..51]);
+            assert_eq!(build_version::build_version_with(&krate, &bad_tail, &scratch, &stub).0, format!("{bad_tail}.{stamp}"));
+            // On the code commit itself, HEAD^ does not exist so git-bolt does not match.
+            git(&r.0, &["checkout", "-q", "--detach", &code]);
+            assert_eq!(build_version::build_version_with(&krate, &version, &scratch, &stub).0, format!("{version}.{code}"));
+            git(&r.0, &["checkout", "-q", "--detach", &stamp]);
+            std::fs::remove_dir_all(&scratch).unwrap();
+            std::fs::remove_dir_all(&stub_dir).unwrap();
+        }
     }
 }
 

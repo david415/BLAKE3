@@ -971,7 +971,25 @@ class DigestBoundTags(Repository):
         for sep in ("\n\n", "\r\n\r\n"):
             forged = f"tree {'1' * 40}\r\nparent {'2' * 40}{sep}bolt-tree blake3 {'1' * 40} {'a' * 64}\r\nbolt-parent blake3 {'b' * 64}\r\n"
             self.assertIn("expected 1 bolt-tree or bolt-links", ra.bolt_headers_problems(forged))
-        # Modern bolt-links blake3-v3 headers (git-bolt 4.x/5.x): valid accepted, mismatches rejected.
+        # Modern bolt-links b31 headers (git-bolt 6.x): valid accepted, malformed/mismatches rejected.
+        b31_tree = "a" * 51 + "1"
+        b31_par = "b" * 51 + "h"
+        b31_ok = (
+            f"tree {'1' * 40}\nparent {'2' * 40}\n"
+            f"bolt-links b31 sha1 t={'1' * 40}:{b31_tree} p={'2' * 40}:{b31_par}\n\nMsg\n"
+        )
+        self.assertIsNone(ra.bolt_headers_problems(b31_ok))
+        b31_bad_tail = (
+            f"tree {'1' * 40}\nparent {'2' * 40}\n"
+            f"bolt-links b31 sha1 t={'1' * 40}:{'a' * 51}0 p={'2' * 40}:{b31_par}\n\nMsg\n"
+        )
+        self.assertIn("malformed git-bolt header", ra.bolt_headers_problems(b31_bad_tail))
+        b31_bad_tree = (
+            f"tree {'1' * 40}\nparent {'2' * 40}\n"
+            f"bolt-links b31 sha1 t={'9' * 40}:{b31_tree} p={'2' * 40}:{b31_par}\n\nMsg\n"
+        )
+        self.assertIn("bolt-links tree OID", ra.bolt_headers_problems(b31_bad_tree))
+        # Legacy bolt-links blake3-v3 headers (git-bolt 4.x/5.x): valid accepted, mismatches rejected.
         v3_ok = (
             f"tree {'1' * 40}\nparent {'2' * 40}\n"
             f"bolt-links blake3-v3 sha1 t={'1' * 40}:{'a' * 64} p={'2' * 40}:{'b' * 64}\n\nMsg\n"
@@ -1112,6 +1130,42 @@ class DigestBoundTags(Repository):
             self.assertEqual(rel.digest_bound, stamp_b3)
             self.assertEqual(rel.code, self.code)
 
+        # git-bolt 6 b31 ([1h]) release tags and parent Cargo.toml versions work end-to-end.
+        b31_parent = "0123456789abcdefghjkmnpqrstvwxyz0123456789abcdefghj1"
+        b31_stamp = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzh"
+        self.git("checkout", "-q", "--detach", self.code)
+        ver_b31 = f"0.5.0+b3-{b31_parent}"
+        for manifest in ("Cargo.toml", "sub/Cargo.toml", "b3sum/Cargo.toml"):
+            self.write(manifest, self.read(manifest).replace("0.3.0+dev", ver_b31))
+        self.git("commit", "-qam", f"Version {ver_b31}")
+        stamp6_commit = self.git("rev-parse", "HEAD")
+        tree6_oid = self.git("rev-parse", f"{stamp6_commit}^{{tree}}")
+        b31_tag = f"v0.5.0+b3-{b31_stamp}"
+        self.git("tag", b31_tag, stamp6_commit)
+        raw_b31 = (
+            f"tree {tree6_oid}\nparent {self.code}\n"
+            f"bolt-links b31 sha1 t={tree6_oid}:{'a' * 51}1 p={self.code}:{'b' * 51}h\n\nVersion\n"
+        )
+        with patch.object(ra.Release, "git", lambda rel_self, *args: raw_b31 if args[:2] == ("cat-file", "-p") else real_git(rel_self, *args)), \
+             patch.object(ra, "bolt_b3_id", side_effect=lambda _r, rev: b31_stamp if rev == stamp6_commit else b31_parent):
+            rel6 = ra.Release(b31_tag, self.repo)
+            self.assertEqual(rel6.version, ver_b31)
+            self.assertEqual(rel6.digest_bound, b31_stamp)
+            self.assertEqual(rel6.code, self.code)
+
+        # Historical v5 [0g] release tag verified cleanly under git-bolt 6 (whose `id` prints [1h]) via check --expect!
+        checked_expects = []
+        def fake_commit_id(_repo, rev, expect=None):
+            if expect is not None:
+                checked_expects.append((rev, expect))
+            return b31_stamp
+        with patch.object(ra.Release, "git", fake_git), \
+             patch.object(ra, "bolt_b3_id", return_value=b31_stamp), \
+             patch.object(ra, "bolt_commit_id", side_effect=fake_commit_id):
+            rel_v5_under_v6 = ra.Release(b3_tag, self.repo)
+            self.assertEqual(rel_v5_under_v6.digest_bound, stamp_b3)
+        self.assertEqual(checked_expects, [(stamp_commit, stamp_b3), (self.code, parent_b3)])
+
         # Wrong parent b3 ID in Cargo.toml must be rejected.
         with patch.object(ra.Release, "git", fake_git), \
              patch.object(ra, "bolt_b3_id", side_effect=lambda _r, rev: stamp_b3 if rev == stamp_commit else "0" * 52):
@@ -1135,7 +1189,9 @@ class ReleaseArtifactsWorkflow(unittest.TestCase):
         self.assertTrue(raw_pat.startswith("^") and raw_pat.endswith("$"), f"TAG regex must be anchored: {raw_pat!r}")
         pat = re.compile(raw_pat)
 
-        # Must accept +b3-<52-crockford>, legacy +blake3-<64 hex>, and legacy +<40 hex> release tags.
+        # Must accept b31 ([1h]), legacy v5 ([0g]), legacy +blake3-<64 hex>, and legacy +<40 hex> release tags.
+        self.assertIsNotNone(pat.search("v0.21.0+b3-" + "0" * 51 + "1"))
+        self.assertIsNotNone(pat.search("v0.21.0+b3-" + "0" * 51 + "h"))
         self.assertIsNotNone(pat.search("v0.21.0+b3-" + "0" * 51 + "g"))
         self.assertIsNotNone(pat.search(f"v0.14.0+blake3-{'a' * 64}"))
         self.assertIsNotNone(pat.search(f"v0.12.0+{'b' * 40}"))
@@ -1144,7 +1200,8 @@ class ReleaseArtifactsWorkflow(unittest.TestCase):
         for bad in (
             "v0.14.0",
             "v0.21.0+b3-short",
-            "v0.21.0+b3-" + "0" * 51 + "z",  # last char must be 0 or g
+            "v0.21.0+b3-" + "0" * 51 + "z",  # last char must be 0, 1, g, or h
+            "v0.21.0+b3-" + "0" * 51 + "2",  # last char must be 0, 1, g, or h
             "v0.21.0+b3-" + "i" * 51 + "0",  # 'i' excluded from Crockford Base32
             "v0.14.0+blake3-short",
             f"v0.14.0+blake3-{'A' * 64}",

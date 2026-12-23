@@ -27,8 +27,8 @@ permissions:
   contents: read
 
 env:
-  GIT_BOLT_RELEASE_URL: https://github.com/servil-software-factory/git-bolt/releases/download/v5.0.0%2Bb3-4m2mcjkcrk169vkjkcy2m3n0fx6n8pj6xvy2bvhwjtmz6b4q33v0/git-bolt-x86_64-unknown-linux-gnu
-  GIT_BOLT_SHA256: 25b8b74c1433f58bf15efdf4e89ec0a9f158f96a442479c2463f440be6de6476
+  GIT_BOLT_RELEASE_URL: https://github.com/servil-software-factory/git-bolt/releases/download/v6.1.0%2Bb3-3enznhvxfgcv3zge9jq2406sm8p9wrs0bkar4pyzad6hxxywatzh/git-bolt-x86_64-unknown-linux-gnu
+  GIT_BOLT_SHA256: 9d23db9fa44307c7872ca63eb99cf4873fecf4bddf5119a3a8c44a4c64f8e6c3
 
 jobs:
   verify-tag:
@@ -65,7 +65,7 @@ jobs:
         TAG: ${{ github.event.release.tag_name || inputs.tag }}
       run: |
         set -euo pipefail
-        if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\+(b3-[0-9a-hjkmnp-tv-z]{51}[0g]|blake3-[0-9a-f]{64}|[0-9a-f]{40})$ ]]; then
+        if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\+(b3-[0-9a-hjkmnp-tv-z]{51}[01gh]|blake3-[0-9a-f]{64}|[0-9a-f]{40})$ ]]; then
           echo "not a release tag (vX.Y.Z+b3-<52-crockford>, vX.Y.Z+blake3-<64 hex>, or vX.Y.Z+<40 hex>): $TAG" >&2
           exit 1
         fi
@@ -76,7 +76,7 @@ jobs:
           echo "tag $TAG commit $commit is not in origin/main's history" >&2
           exit 1
         fi
-        if [[ "$TAG" =~ \+b3-([0-9a-hjkmnp-tv-z]{51}[0g])$ ]]; then
+        if [[ "$TAG" =~ \+b3-([0-9a-hjkmnp-tv-z]{51}[01gh])$ ]]; then
           expected_b3="${BASH_REMATCH[1]}"
           git-bolt check "$commit" --expect "$expected_b3" --strict --no-shallow
         elif [[ "$TAG" =~ \+blake3-([0-9a-f]{64})$ ]]; then

@@ -1330,6 +1330,23 @@ class ReleaseHygiene(unittest.TestCase):
             self.assertIs(ok, False)
             self.assertIn("disagrees with git-bolt id", msg)
 
+        # git-bolt 6 b31 +b3-<52-crockford> tag and bolt-links b31 header verified & mismatch rejected.
+        b31 = "0123456789abcdefghjkmnpqrstvwxyz0123456789abcdefghj1"
+        raw_b31 = (
+            f"tree {'1' * 40}\nparent {'2' * 40}\n"
+            f"bolt-links b31 sha1 t={'1' * 40}:{'a' * 51}1 p={'2' * 40}:{'b' * 51}h\n\nVersion\n"
+        )
+        with patch.object(check, "git", self._fake_git(self._files(), raw_b31, [f"v0.21.0+b3-{b31}"])), \
+             patch.object(check.release_artifacts, "bolt_commit_id", return_value=b31), \
+             patch.object(check.release_artifacts, "bolt_b3_id", return_value=b31):
+            self.assertEqual(check.bolt_integrity_result(HEAD), (True, ""))
+        with patch.object(check, "git", self._fake_git(self._files(), raw_b31, [f"v0.21.0+b3-{'0' * 51}h"])), \
+             patch.object(check.release_artifacts, "bolt_commit_id", return_value=b31), \
+             patch.object(check.release_artifacts, "bolt_b3_id", return_value=b31):
+            ok, msg = check.bolt_integrity_result(HEAD)
+            self.assertIs(ok, False)
+            self.assertIn("disagrees with git-bolt id", msg)
+
         # v5 +b3-<52-crockford> tag and bolt-links blake3-v3 header verified & mismatch rejected.
         b3 = "0123456789abcdefghjkmnpqrstvwxyz0123456789abcdefghj0"
         raw_v3 = (
