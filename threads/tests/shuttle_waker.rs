@@ -6,7 +6,28 @@
 #![cfg(shuttle)]
 
 mod waker_sync {
-    pub use shuttle::sync::atomic::{AtomicBool, AtomicUsize, Ordering, fence};
+    use shuttle::sync::atomic::{AtomicBool, AtomicUsize, Ordering, fence};
+
+    pub struct SeqAtomicUsize(AtomicUsize);
+    impl SeqAtomicUsize {
+        pub fn new(v: usize) -> Self {
+            Self(AtomicUsize::new(v))
+        }
+        pub fn load(&self) -> usize {
+            self.0.load(Ordering::SeqCst)
+        }
+        pub fn store(&self, v: usize) {
+            self.0.store(v, Ordering::SeqCst);
+        }
+        pub fn compare_exchange(&self, cur: usize, new: usize) -> Result<usize, usize> {
+            self.0.compare_exchange(cur, new, Ordering::SeqCst, Ordering::SeqCst)
+        }
+    }
+
+    pub fn seq_fence() {
+        fence(Ordering::SeqCst);
+    }
+
     pub struct UnsafeCell<T> {
         busy: AtomicBool,
         inner: core::cell::UnsafeCell<T>,

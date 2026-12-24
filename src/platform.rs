@@ -173,8 +173,9 @@ impl Drop for Sme2Turn {
 
 /// What this process has detected. The low byte: the platform `initialize`
 /// detected, as its discriminant (3 and up), or 0 before it has run. High
-/// byte (bits 8..15): on AArch64 Linux, bits 8 and 9 cache whether the cores
-/// are Apple's (`neon_hybrid::apple_cores`); on x86-64, bits 8..15 cache the
+/// byte (bits 8..15): on AArch64 Apple/Linux, bits 8..9 cache whether the
+/// cores are Apple's (`neon_hybrid::apple_cores`) and bits 10..11 cache
+/// `FEAT_SHA3` (`neon_hybrid::sha3_detected`); on x86-64, bits 8..15 cache the
 /// CPUID/XCR0 feature flags (`x86_bits`). One word, private to this module so
 /// no other module can corrupt the low byte that licenses unsafe instructions,
 /// while keeping platform and auxiliary flags on one cache line (#395).
@@ -182,7 +183,7 @@ static DETECTED: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::
 
 /// Read the high-byte auxiliary cache bits (`bits 8..15`) of `DETECTED`
 /// without exposing the low platform byte.
-#[cfg(all(target_arch = "aarch64", target_os = "linux"))]
+#[cfg(all(target_arch = "aarch64", any(target_vendor = "apple", target_os = "linux")))]
 #[inline]
 pub(crate) fn high_bits() -> u16 {
     DETECTED.load(core::sync::atomic::Ordering::Relaxed) & 0xff00
@@ -190,7 +191,7 @@ pub(crate) fn high_bits() -> u16 {
 
 /// Set auxiliary cache bits inside the high byte (`bits 8..15`) of `DETECTED`
 /// without ever touching the low platform byte that licenses unsafe kernels.
-#[cfg(all(target_arch = "aarch64", target_os = "linux"))]
+#[cfg(all(target_arch = "aarch64", any(target_vendor = "apple", target_os = "linux")))]
 #[inline]
 pub(crate) fn set_high_bits(bits: u16) {
     assert_eq!(bits & 0x00ff, 0, "high-byte cache write must not touch low platform byte");
@@ -1270,6 +1271,7 @@ mod detected_test {
         assert_eq!(super::with_platform(0, 3), 3);
         assert_eq!(super::with_platform(0x0300, 3), 0x0303);
         assert_eq!(super::with_platform(0x0305, 2), 0x0302, "the platform before goes");
+        assert_eq!(super::with_platform(0x0f00, 2), 0x0f02, "AArch64 apple_cores + FEAT_SHA3 cache bits stay");
         assert_eq!(super::with_platform(0x02ff, 0x41), 0x0241);
     }
 

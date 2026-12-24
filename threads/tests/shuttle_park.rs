@@ -18,8 +18,34 @@
 
 /// Shuttle's primitives, under the names src/park.rs imports them by.
 mod park_sync {
-    pub use shuttle::sync::atomic::{AtomicU64, Ordering, fence};
+    use shuttle::sync::atomic::{AtomicU64, Ordering, fence};
     pub use shuttle::thread;
+
+    pub struct SeqAtomicU64(AtomicU64);
+    impl SeqAtomicU64 {
+        pub fn new(v: u64) -> Self {
+            Self(AtomicU64::new(v))
+        }
+        pub fn load(&self) -> u64 {
+            self.0.load(Ordering::SeqCst)
+        }
+        pub fn swap(&self, v: u64) -> u64 {
+            self.0.swap(v, Ordering::SeqCst)
+        }
+        pub fn fetch_or(&self, v: u64) -> u64 {
+            self.0.fetch_or(v, Ordering::SeqCst)
+        }
+        pub fn fetch_and(&self, v: u64) -> u64 {
+            self.0.fetch_and(v, Ordering::SeqCst)
+        }
+        pub fn compare_exchange(&self, cur: u64, new: u64) -> Result<u64, u64> {
+            self.0.compare_exchange(cur, new, Ordering::SeqCst, Ordering::SeqCst)
+        }
+    }
+
+    pub fn seq_fence() {
+        fence(Ordering::SeqCst);
+    }
 
     /// A once-set cell, as std's OnceLock (which Shuttle lacks): set once,
     /// read many; behind Shuttle's Mutex so the model sees the handoff.

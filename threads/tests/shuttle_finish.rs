@@ -20,8 +20,32 @@
 /// Shuttle's primitives, under the name src/finish.rs imports them by.
 mod finish_sync {
     pub use shuttle::sync::Mutex;
-    pub use shuttle::sync::atomic::{AtomicUsize, Ordering};
+    pub use shuttle::sync::atomic::AtomicUsize;
+    use shuttle::sync::atomic::Ordering;
     pub use shuttle::thread;
+
+    pub struct SeqAtomicUsize(AtomicUsize);
+    impl SeqAtomicUsize {
+        pub fn new(v: usize) -> Self {
+            Self(AtomicUsize::new(v))
+        }
+        pub fn load(&self) -> usize {
+            self.0.load(Ordering::SeqCst)
+        }
+        pub fn fetch_add(&self, v: usize) -> usize {
+            self.0.fetch_add(v, Ordering::SeqCst)
+        }
+        pub fn fetch_or(&self, v: usize) -> usize {
+            self.0.fetch_or(v, Ordering::SeqCst)
+        }
+        pub fn fetch_and(&self, v: usize) -> usize {
+            self.0.fetch_and(v, Ordering::SeqCst)
+        }
+    }
+
+    pub fn load_seqcst(a: &AtomicUsize) -> usize {
+        a.load(Ordering::SeqCst)
+    }
 }
 
 #[path = "../src/aligned.rs"]

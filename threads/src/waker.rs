@@ -9,7 +9,7 @@
 //! atomics and `UnsafeCell` (`waker_sync`), checking both causal race-freedom
 //! on the stored `Waker` and freedom from lost wakes.
 
-use super::waker_sync::{AtomicUsize, Ordering, UnsafeCell, fence, spin, with_mut};
+use super::waker_sync::{SeqAtomicUsize, UnsafeCell, seq_fence, spin, with_mut};
 use core::task::{Context, Waker};
 
 const IDLE: usize = 0;
@@ -30,7 +30,7 @@ impl Drop for EndOnUnwind {
 }
 
 pub(crate) struct WakerSlot {
-    state: Line<AtomicUsize>,
+    state: Line<SeqAtomicUsize>,
     waker: UnsafeCell<Option<Waker>>,
 }
 
@@ -50,7 +50,7 @@ const _: fn() = || {
 
 impl WakerSlot {
     pub(crate) fn new() -> Self {
-        WakerSlot { state: Line(AtomicUsize::new(IDLE)), waker: UnsafeCell::new(None) }
+        WakerSlot { state: Line(SeqAtomicUsize::new(IDLE)), waker: UnsafeCell::new(None) }
     }
 
     /// Publish interest before the caller rechecks the completion predicate.
@@ -61,7 +61,7 @@ impl WakerSlot {
         let old = self.install_waker(cx);
         // The completion re-check may load with Acquire (RCpc
         // on Arm). It must not move before publishing the waiter.
-        fence(Ordering::SeqCst);
+        seq_fence();
         drop(old);
     }
 
@@ -69,24 +69,24 @@ impl WakerSlot {
     fn install_waker(&self, cx: &Context<'_>) -> Option<Waker> {
         // Fast path: if already REGISTERED with a waker that `will_wake` the
         // caller's, keep it without cloning or running user code under WRITING.
-        if self.state.0.compare_exchange(REGISTERED, WRITING, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        if self.state.0.compare_exchange(REGISTERED, WRITING).is_ok() {
             // Sound: WRITING is held exclusively; `Waker::will_wake` compares
             // raw data/vtable pointers and invokes no user code.
             let same = unsafe { with_mut(&self.waker, |slot| slot.as_ref().is_some_and(|w| w.will_wake(cx.waker()))) };
-            self.state.0.store(REGISTERED, Ordering::SeqCst);
+            self.state.0.store(REGISTERED);
             if same {
                 return None;
             }
         }
         let next = cx.waker().clone();
         loop {
-            let s = self.state.0.load(Ordering::SeqCst);
-            if (s == IDLE || s == REGISTERED) && self.state.0.compare_exchange(s, WRITING, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+            let s = self.state.0.load();
+            if (s == IDLE || s == REGISTERED) && self.state.0.compare_exchange(s, WRITING).is_ok() {
                 // Sound: this thread's compare-and-swap made the state
                 // WRITING, and no other touches the cell until the store
                 // below ends that.
                 let old = unsafe { with_mut(&self.waker, |slot| slot.replace(next)) };
-                self.state.0.store(REGISTERED, Ordering::SeqCst);
+                self.state.0.store(REGISTERED);
                 return old;
             }
             spin();
@@ -95,15 +95,15 @@ impl WakerSlot {
 
     pub(crate) fn clear(&self) {
         loop {
-            let s = self.state.0.load(Ordering::SeqCst);
+            let s = self.state.0.load();
             if s == IDLE {
                 return;
             }
-            if s == REGISTERED && self.state.0.compare_exchange(REGISTERED, WRITING, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+            if s == REGISTERED && self.state.0.compare_exchange(REGISTERED, WRITING).is_ok() {
                 // Sound: as in `register`: WRITING is this thread's, until
                 // the store below.
                 let old = unsafe { with_mut(&self.waker, Option::take) };
-                self.state.0.store(IDLE, Ordering::SeqCst);
+                self.state.0.store(IDLE);
                 drop(old);
                 return;
             }
@@ -113,7 +113,7 @@ impl WakerSlot {
 
     #[inline(always)]
     pub(crate) fn notify_after_seqcst(&self) {
-        if self.state.0.load(Ordering::SeqCst) == REGISTERED {
+        if self.state.0.load() == REGISTERED {
             self.wake_slow();
         }
     }
@@ -121,12 +121,12 @@ impl WakerSlot {
     #[cold]
     #[inline(never)]
     fn wake_slow(&self) {
-        if self.state.0.compare_exchange(REGISTERED, WAKING, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        if self.state.0.compare_exchange(REGISTERED, WAKING).is_ok() {
             // Sound: this thread's compare-and-swap made the state
             // WAKING, which keeps `register` and `clear` out of the cell
             // (they spin) until the store below.
             let waker = unsafe { with_mut(&self.waker, Option::take) };
-            self.state.0.store(IDLE, Ordering::SeqCst);
+            self.state.0.store(IDLE);
             if let Some(w) = waker {
                 // The waker is the program's code, and it runs here in the
                 // middle of whatever gave the notice: a worker's task, or

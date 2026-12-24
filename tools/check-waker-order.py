@@ -24,7 +24,18 @@ PROBE = """
 mod aligned;
 mod waker_sync {
     pub use core::cell::UnsafeCell;
-    pub use core::sync::atomic::{AtomicUsize, Ordering, fence};
+    use core::sync::atomic::{AtomicUsize, Ordering, fence};
+
+    pub struct SeqAtomicUsize(AtomicUsize);
+    impl SeqAtomicUsize {
+        #[inline(always)] pub fn new(v: usize) -> Self { Self(AtomicUsize::new(v)) }
+        #[inline(always)] pub fn load(&self) -> usize { self.0.load(Ordering::SeqCst) }
+        #[inline(always)] pub fn store(&self, v: usize) { self.0.store(v, Ordering::SeqCst); }
+        #[inline(always)] pub fn compare_exchange(&self, cur: usize, new: usize) -> Result<usize, usize> {
+            self.0.compare_exchange(cur, new, Ordering::SeqCst, Ordering::SeqCst)
+        }
+    }
+    #[inline(always)] pub fn seq_fence() { fence(Ordering::SeqCst); }
     #[inline(always)]
     pub fn spin() { core::hint::spin_loop(); }
     #[inline(always)]
@@ -35,8 +46,21 @@ mod waker_sync {
 mod waker;
 mod park_sync {
     pub use std::sync::OnceLock;
-    pub use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering, fence};
+    use std::sync::atomic::{AtomicU64, Ordering, fence};
     pub use std::thread;
+
+    pub struct SeqAtomicU64(AtomicU64);
+    impl SeqAtomicU64 {
+        #[inline(always)] pub fn new(v: u64) -> Self { Self(AtomicU64::new(v)) }
+        #[inline(always)] pub fn load(&self) -> u64 { self.0.load(Ordering::SeqCst) }
+        #[inline(always)] pub fn swap(&self, v: u64) -> u64 { self.0.swap(v, Ordering::SeqCst) }
+        #[inline(always)] pub fn fetch_or(&self, v: u64) -> u64 { self.0.fetch_or(v, Ordering::SeqCst) }
+        #[inline(always)] pub fn fetch_and(&self, v: u64) -> u64 { self.0.fetch_and(v, Ordering::SeqCst) }
+        #[inline(always)] pub fn compare_exchange(&self, cur: u64, new: u64) -> Result<u64, u64> {
+            self.0.compare_exchange(cur, new, Ordering::SeqCst, Ordering::SeqCst)
+        }
+    }
+    #[inline(always)] pub fn seq_fence() { fence(Ordering::SeqCst); }
 }
 mod park;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -743,8 +767,10 @@ def main():
         sources["probe.rs"] = probe
         obj = compile_probe(sources, directory)
         for name, checks in paths.items():
-            prefix = "core::sync::atomic::" if name == "probe.rs" else ""
-            fence = prefix + "fence(Ordering::SeqCst);"
+            if name in ("park.rs", "waker.rs"):
+                fence = "seq_fence();"
+            else:
+                fence = "core::sync::atomic::fence(Ordering::SeqCst);"
             if sources[name].count(fence) != 1:
                 raise SystemExit(f"sleep ordering: expected one SeqCst fence in {name}")
             unfenced = compile_probe({**sources, name: sources[name].replace(fence, "")}, directory)

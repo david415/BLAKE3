@@ -14,7 +14,7 @@
 //! and does not park, or a publisher that must wake a worker sees its bit.
 //! Shuttle checks the handshake under SC, not the weaker load order on Arm.
 
-use super::park_sync::{AtomicU64, OnceLock, Ordering, fence, thread};
+use super::park_sync::{OnceLock, SeqAtomicU64, seq_fence, thread};
 
 use super::aligned::Aligned128 as Line;
 
@@ -25,7 +25,7 @@ pub(crate) struct Park {
     /// own bit before it parks; a waker clears one (fetch_and), which makes
     /// it the one to unpark that worker. Each worker parks on its own
     /// thread's token (std's park), so no two share a lock or a futex word.
-    parked: Box<[Line<AtomicU64>]>,
+    parked: Box<[Line<SeqAtomicU64>]>,
     /// Each worker's thread, set as it starts.
     handles: Box<[OnceLock<thread::Thread>]>,
     /// Wakes still owed, packed as `(generation: u32) << 32 | (count: u32)`:
@@ -33,7 +33,7 @@ pub(crate) struct Park {
     /// Every publisher addition increments `generation` so an empty-scan
     /// clear from an earlier generation cannot wipe out freshly published
     /// debt via ABA.
-    owed: AtomicU64,
+    owed: SeqAtomicU64,
     /// The most wakes any one waker makes (FANOUT; a test may choose).
     fanout: usize,
     /// Set once the workers have places (machines with more than one
@@ -65,9 +65,9 @@ impl Park {
     pub(crate) fn new(workers: usize, fanout: usize) -> Park {
         assert!(fanout >= 1, "a waker makes at least one wake");
         Park {
-            parked: (0..workers.div_ceil(64).max(1)).map(|_| Line(AtomicU64::new(0))).collect(),
+            parked: (0..workers.div_ceil(64).max(1)).map(|_| Line(SeqAtomicU64::new(0))).collect(),
             handles: (0..workers).map(|_| OnceLock::new()).collect(),
-            owed: AtomicU64::new(0),
+            owed: SeqAtomicU64::new(0),
             fanout,
             near: OnceLock::new(),
         }
@@ -79,13 +79,13 @@ impl Park {
     }
 
     /// Worker `me`'s word and its bit in it.
-    fn place(&self, me: usize) -> (&AtomicU64, u64) {
+    fn place(&self, me: usize) -> (&SeqAtomicU64, u64) {
         (&self.parked[me / 64], 1u64.wrapping_shl(u32::try_from(me).expect("worker index fits in u32")))
     }
 
     /// How many workers are parked.
     pub(crate) fn parked_count(&self) -> usize {
-        self.parked.iter().map(|w| w.load(Ordering::SeqCst).count_ones() as usize).sum()
+        self.parked.iter().map(|w| w.load().count_ones() as usize).sum()
     }
 
     /// Wake one parked worker, if any: whether one was. With none parked,
@@ -111,7 +111,7 @@ impl Park {
         for (word, handles) in self.parked.iter().zip(self.handles.chunks(64)) {
             // Every bit taken at once: this thread is then the one to
             // unpark each of those workers.
-            let bits = word.swap(0, Ordering::SeqCst);
+            let bits = word.swap(0);
             for (worker, handle) in handles.iter().enumerate() {
                 if bits >> worker & 1 == 1 {
                     handle.get().expect("a parked worker has set its thread").unpark();
@@ -135,7 +135,7 @@ impl Park {
         let Some(mine) = places.get(here()) else {
             return false;
         };
-        if self.parked.iter().zip(mine.iter()).any(|(word, &mask)| mask != 0 && (word.load(Ordering::SeqCst) & mask) != mask) {
+        if self.parked.iter().zip(mine.iter()).any(|(word, &mask)| mask != 0 && (word.load() & mask) != mask) {
             return false;
         }
         self.wake_one_of(Some(mine))
@@ -161,10 +161,10 @@ impl Park {
     fn wake_one_of(&self, among: Option<&[u64]>) -> bool {
         for (i, (word, handles)) in self.parked.iter().zip(self.handles.chunks(64)).enumerate() {
             let mask = among.map_or(u64::MAX, |m| m[i]);
-            let mut bits = word.load(Ordering::SeqCst) & mask;
+            let mut bits = word.load() & mask;
             while bits != 0 {
                 let bit = 1u64 << bits.trailing_zeros();
-                let before = word.fetch_and(!bit, Ordering::SeqCst);
+                let before = word.fetch_and(!bit);
                 if before & bit != 0 {
                     handles[bit.trailing_zeros() as usize].get().expect("a parked worker has set its thread").unpark();
                     return true;
@@ -188,10 +188,10 @@ impl Park {
         if later > 0 {
             let add = later.min(u32::MAX as usize) as u64;
             loop {
-                let cur = self.owed.load(Ordering::SeqCst);
+                let cur = self.owed.load();
                 let next_gen = (cur >> 32).wrapping_add(1);
                 let next_count = (cur & OWED_COUNT_MASK).saturating_add(add).min(OWED_COUNT_MASK);
-                if self.owed.compare_exchange(cur, (next_gen << 32) | next_count, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                if self.owed.compare_exchange(cur, (next_gen << 32) | next_count).is_ok() {
                     break;
                 }
             }
@@ -207,9 +207,9 @@ impl Park {
     /// wakes owed ([`Park::pay_owed`]).
     pub(crate) fn park_unless(&self, me: usize, visible: impl Fn() -> bool) -> bool {
         let (word, bit) = self.place(me);
-        word.fetch_or(bit, Ordering::SeqCst);
+        word.fetch_or(bit);
         // An acquire-only visibility check does not order the parked bit.
-        fence(Ordering::SeqCst);
+        seq_fence();
         if visible() {
             // Ours to clear, unless a waker cleared it first: then its wake
             // was spent on a worker that was leaving anyway (its unpark
@@ -218,13 +218,13 @@ impl Park {
             // on, and return as woken so the caller pays what a woken
             // worker owes. Dropping it left a parked worker unwoken with
             // work published: Shuttle found both schedules (October 23).
-            if word.fetch_and(!bit, Ordering::SeqCst) & bit == 0 {
+            if word.fetch_and(!bit) & bit == 0 {
                 self.wake_one();
                 return true;
             }
             return false;
         }
-        while word.load(Ordering::SeqCst) & bit != 0 {
+        while word.load() & bit != 0 {
             thread::park();
         }
         true
@@ -235,13 +235,13 @@ impl Park {
     pub(crate) fn pay_owed(&self) -> usize {
         let mut made = 0;
         while made < self.fanout {
-            let cur = self.owed.load(Ordering::SeqCst);
+            let cur = self.owed.load();
             let count = cur & OWED_COUNT_MASK;
             if count == 0 {
                 break;
             }
             let next = cur - 1;
-            if self.owed.compare_exchange(cur, next, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            if self.owed.compare_exchange(cur, next).is_err() {
                 continue;
             }
             if !self.wake_one() {
@@ -249,7 +249,7 @@ impl Park {
                 // decremented: any concurrent publisher bumps the upper 32-bit
                 // generation, preventing ABA from wiping fresh fan-out debt.
                 let cleared = next & !OWED_COUNT_MASK;
-                let _ = self.owed.compare_exchange(next, cleared, Ordering::SeqCst, Ordering::SeqCst);
+                let _ = self.owed.compare_exchange(next, cleared);
                 break;
             }
             made += 1;
@@ -259,7 +259,7 @@ impl Park {
 
     #[cfg(all(test, not(shuttle)))]
     fn owed_count(&self) -> usize {
-        (self.owed.load(Ordering::SeqCst) & OWED_COUNT_MASK) as usize
+        (self.owed.load() & OWED_COUNT_MASK) as usize
     }
 }
 
@@ -268,8 +268,6 @@ pub(crate) mod test {
     #[cfg(not(shuttle))]
     use super::Park;
     use super::split;
-    #[cfg(not(shuttle))]
-    use std::sync::atomic::Ordering;
 
     /// A park of `workers` slots, every slot this thread's (an unpark of
     /// the test's own thread leaves a token and nothing more), with the
@@ -284,7 +282,7 @@ pub(crate) mod test {
         }
         for &me in parked {
             let (word, bit) = park.place(me);
-            word.fetch_or(bit, Ordering::SeqCst);
+            word.fetch_or(bit);
         }
         park
     }
@@ -303,7 +301,7 @@ pub(crate) mod test {
     #[test]
     #[cfg(not(shuttle))]
     fn a_waker_wakes_its_place_then_its_socket_then_any() {
-        let parked = |park: &Park| (0..6).filter(|&w| park.parked[0].load(Ordering::SeqCst) >> w & 1 == 1).collect::<Vec<_>>();
+        let parked = |park: &Park| (0..6).filter(|&w| park.parked[0].load() >> w & 1 == 1).collect::<Vec<_>>();
         let with_places = || {
             let park = park_with(6, 4, &[0, 1, 2, 3, 4, 5]);
             let places: Box<[Box<[u64]>]> = [0b000011u64, 0b001100, 0b110000].iter().map(|&w| vec![w].into_boxed_slice()).collect();
@@ -352,7 +350,7 @@ pub(crate) mod test {
     #[test]
     #[cfg(not(shuttle))]
     fn wake_if_place_asleep_wakes_only_when_own_place_is_all_parked() {
-        let parked_in = |park: &Park, n: usize| (0..n).filter(|&w| (park.parked[w / 64].load(Ordering::SeqCst) >> (w % 64)) & 1 == 1).collect::<Vec<_>>();
+        let parked_in = |park: &Park, n: usize| (0..n).filter(|&w| (park.parked[w / 64].load() >> (w % 64)) & 1 == 1).collect::<Vec<_>>();
         // Without places, wakes nobody even when all workers are parked.
         let no_places = park_with(3, 4, &[0, 1, 2]);
         assert!(!no_places.wake_if_place_asleep());
@@ -446,24 +444,24 @@ pub(crate) mod test {
         assert_eq!(park.wake_for(100), 2);
         assert_eq!((park.parked_count(), park.owed_count()), (0, 0));
         // Owed wakes with no one parked are dropped, preserving generation.
-        let before_gen = park.owed.load(Ordering::SeqCst) >> 32;
-        park.owed.store((before_gen << 32) | 3, Ordering::SeqCst);
+        let before_gen = park.owed.load() >> 32;
+        park.owed.store((before_gen << 32) | 3);
         assert_eq!(park.pay_owed(), 0);
         assert_eq!(park.owed_count(), 0);
-        assert_eq!(park.owed.load(Ordering::SeqCst) >> 32, before_gen);
+        assert_eq!(park.owed.load() >> 32, before_gen);
         // Fresh publisher additions bump the generation so an empty-scan clear
         // carrying an older generation with the same numeric count cannot ABA-clear it.
         let park = park_with(8, 2, &[0, 1, 2, 3, 4, 5, 6, 7]);
-        let gen0 = park.owed.load(Ordering::SeqCst) >> 32;
+        let gen0 = park.owed.load() >> 32;
         assert_eq!(park.wake_for(5), 2);
         assert_eq!(park.owed_count(), 3);
-        let gen1 = park.owed.load(Ordering::SeqCst) >> 32;
+        let gen1 = park.owed.load() >> 32;
         assert_eq!(gen1, gen0.wrapping_add(1));
         // A second publisher addition on the same Park bumps gen1 -> gen2
         // (proving high-32 generation bits are read with `>> 32`, not `<< 32`).
         assert_eq!(park.wake_for(8), 2);
         assert_eq!(park.owed_count(), 7);
-        let gen2 = park.owed.load(Ordering::SeqCst) >> 32;
+        let gen2 = park.owed.load() >> 32;
         assert_eq!(gen2, gen1.wrapping_add(1));
         // Exactly the fan-out wanted of as many parked: all now, none owed.
         let park = park_with(4, 4, &[0, 1, 2, 3]);

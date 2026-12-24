@@ -304,24 +304,132 @@ mod action_ring;
 mod aligned;
 /// The primitives src/finish.rs runs on: the standard library's here, and
 /// Shuttle's in tests/shuttle_finish.rs, which compiles that file beside its own
-/// `finish_sync`.
+/// `finish_sync`. Exposes `SeqAtomicUsize` (no `Ordering` import) so every atomic
+/// operation inside `finish.rs` is `SeqCst` at compile time.
 mod finish_sync {
     pub use std::sync::Mutex;
-    pub use std::sync::atomic::{AtomicUsize, Ordering};
+    pub use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
     pub use std::thread;
+
+    pub struct SeqAtomicUsize(AtomicUsize);
+    impl SeqAtomicUsize {
+        #[inline(always)]
+        pub fn new(v: usize) -> Self {
+            Self(AtomicUsize::new(v))
+        }
+        #[inline(always)]
+        pub fn load(&self) -> usize {
+            self.0.load(Ordering::SeqCst)
+        }
+        #[cfg(test)]
+        #[inline(always)]
+        pub fn store(&self, v: usize) {
+            self.0.store(v, Ordering::SeqCst);
+        }
+        #[inline(always)]
+        pub fn fetch_add(&self, v: usize) -> usize {
+            self.0.fetch_add(v, Ordering::SeqCst)
+        }
+        #[inline(always)]
+        pub fn fetch_or(&self, v: usize) -> usize {
+            self.0.fetch_or(v, Ordering::SeqCst)
+        }
+        #[inline(always)]
+        pub fn fetch_and(&self, v: usize) -> usize {
+            self.0.fetch_and(v, Ordering::SeqCst)
+        }
+    }
+
+    #[inline(always)]
+    pub fn load_seqcst(a: &AtomicUsize) -> usize {
+        a.load(Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    #[inline(always)]
+    pub fn store_seqcst(a: &AtomicUsize, v: usize) {
+        a.store(v, Ordering::SeqCst);
+    }
 }
 mod finish;
 /// The primitives src/park.rs runs on: the standard library's here, and
 /// Shuttle's in tests/shuttle_park.rs, which compiles that file beside its
-/// own `park_sync`.
+/// own `park_sync`. Exposes `SeqAtomicU64` + `seq_fence()` (no `Ordering`
+/// import) so every atomic operation inside `park.rs` is `SeqCst` at compile time.
 mod park_sync {
     pub use std::sync::OnceLock;
-    pub use std::sync::atomic::{AtomicU64, Ordering, fence};
+    use std::sync::atomic::{AtomicU64, Ordering, fence};
     pub use std::thread;
+
+    pub struct SeqAtomicU64(AtomicU64);
+    impl SeqAtomicU64 {
+        #[inline(always)]
+        pub fn new(v: u64) -> Self {
+            Self(AtomicU64::new(v))
+        }
+        #[inline(always)]
+        pub fn load(&self) -> u64 {
+            self.0.load(Ordering::SeqCst)
+        }
+        #[cfg(test)]
+        #[inline(always)]
+        pub fn store(&self, v: u64) {
+            self.0.store(v, Ordering::SeqCst);
+        }
+        #[cfg(any(target_os = "linux", test))]
+        #[inline(always)]
+        pub fn swap(&self, v: u64) -> u64 {
+            self.0.swap(v, Ordering::SeqCst)
+        }
+        #[inline(always)]
+        pub fn fetch_or(&self, v: u64) -> u64 {
+            self.0.fetch_or(v, Ordering::SeqCst)
+        }
+        #[inline(always)]
+        pub fn fetch_and(&self, v: u64) -> u64 {
+            self.0.fetch_and(v, Ordering::SeqCst)
+        }
+        #[inline(always)]
+        pub fn compare_exchange(&self, cur: u64, new: u64) -> Result<u64, u64> {
+            self.0.compare_exchange(cur, new, Ordering::SeqCst, Ordering::SeqCst)
+        }
+    }
+
+    #[inline(always)]
+    pub fn seq_fence() {
+        fence(Ordering::SeqCst);
+    }
 }
 mod waker_sync {
     pub use core::cell::UnsafeCell;
-    pub use std::sync::atomic::{AtomicUsize, Ordering, fence};
+    use std::sync::atomic::{AtomicUsize, Ordering, fence};
+
+    pub struct SeqAtomicUsize(AtomicUsize);
+    impl SeqAtomicUsize {
+        #[inline(always)]
+        pub fn new(v: usize) -> Self {
+            Self(AtomicUsize::new(v))
+        }
+        #[inline(always)]
+        pub fn load(&self) -> usize {
+            self.0.load(Ordering::SeqCst)
+        }
+        #[inline(always)]
+        pub fn store(&self, v: usize) {
+            self.0.store(v, Ordering::SeqCst);
+        }
+        #[inline(always)]
+        pub fn compare_exchange(&self, cur: usize, new: usize) -> Result<usize, usize> {
+            self.0.compare_exchange(cur, new, Ordering::SeqCst, Ordering::SeqCst)
+        }
+    }
+
+    #[inline(always)]
+    pub fn seq_fence() {
+        fence(Ordering::SeqCst);
+    }
+
     #[inline(always)]
     pub fn spin() {
         core::hint::spin_loop();
