@@ -190,7 +190,7 @@ Disassembly of section {section}:
                 prove_x86.main()
             self.assertEqual(exit_code.exception.code, 0)
             self.assertCountEqual([c.args[1:] for c in prove.call_args_list],
-                                  [(isa, count) for isa in ('sse41', 'avx512') for count in range(16)])
+                                  [(isa, count) for isa in ('sse41', 'avx2', 'avx512') for count in range(16)])
 
     def test_x86_prover_executes_the_actual_archive_member(self):
         # No lookup in a second .so and no way to run off the end into padding.
@@ -503,3 +503,142 @@ Idx Name    Size     VMA              Type
             with self.subTest(broken=broken[-120:]), self.assertRaises((AssertionError, KeyError)):
                 with patch.object(chunk, 'run', tool(False, table, broken)):
                     chunk.x86_compress_image(Path('tools'), 'kernel.o', name, True)
+
+    def test_arm_branching_b1_shim_and_faults(self):
+        # Exact release shape of `hash_chunk_with::<false>` dispatching to b1_32 / b1 / c1.
+        asm = '''mov x8, x5
+mov x9, x2
+ldr x5, [sp, #0x8]
+ldrb w10, [sp]
+cmp w10, #0xa
+ccmp w7, #0x1, #0x0, eq
+ccmp x8, #0x0, #0x0, eq
+ccmp x1, #0x1, #0x0, eq
+b.ne 0x40
+cmp w3, #0x20
+b.ne 0x6c
+mov w2, w6
+mov x0, x9
+mov x1, x4
+mov x3, x5
+b 0x3c
+mov w11, w6
+mov w12, w7
+orr x11, x11, x12, lsl #8
+orr x10, x11, x10, lsl #16
+mov w11, w3
+orr x10, x10, x11, lsl #24
+mov x2, x4
+mov x3, x8
+mov x4, x10
+mov x6, x9
+b 0x68
+mov w2, w3
+mov w3, w6
+mov x0, x9
+mov x1, x4
+mov x4, x5'''
+        code = instructions(asm)
+        targets = {0x3c: '_blake3_servil_hybrid_b1_32', 0x68: '_blake3_servil_hybrid_c1', 0x80: '_blake3_servil_hybrid_b1'}
+        chunk.handoff(code, kernel='_blake3_servil_hybrid_c1', tail_targets=targets)
+        # Dropping the `n == 32` check routes non-32-byte inputs into b1_32 and must fail.
+        bad = dict(code)
+        bad[0x28] = ('b.ne', ['0x30'])
+        with self.assertRaises(AssertionError):
+            chunk.handoff(bad, kernel='_blake3_servil_hybrid_c1', tail_targets=targets)
+        # Dropping `blocks == 1` routes multi-block chunks into the b1 branch and must fail.
+        bad = dict(code)
+        bad[0x1c] = ('ccmp', ['x1', '#0x1', '#0x4', 'eq'])
+        with self.assertRaises((AssertionError, chunk.arm.Unproved, chunk.arm.Undecided)):
+            chunk.handoff(bad, kernel='_blake3_servil_hybrid_c1', tail_targets=targets)
+        # Passing dirty upper bits of flags into b1_32 (`mov x2, x6` instead of `mov w2, w6`) must fail.
+        bad = dict(code)
+        bad[0x2c] = ('mov', ['x2', 'x6'])
+        with self.assertRaisesRegex(AssertionError, 'arguments differ'):
+            chunk.handoff(bad, kernel='_blake3_servil_hybrid_c1', tail_targets=targets)
+        # Swapping `last_len` and `flags` on b1 must fail.
+        bad = dict(code)
+        bad[0x6c] = ('mov', ['w2', 'w6'])
+        with self.assertRaisesRegex(AssertionError, 'arguments differ'):
+            chunk.handoff(bad, kernel='_blake3_servil_hybrid_c1', tail_targets=targets)
+
+    def test_x86_branching_root32_shim_and_faults(self):
+        # Release `probe_call_avx2` shape: dispatches `(plen==0, llen==32)` to `root32` and all else to `chunk_root`.
+        # Layout (pc 0..39): root32 arm 14..20, chunk_root arm 21..31, epilogue 32..38, panic 39.
+        insns = [
+            ('push', ['rbx']),                         # 0
+            ('sub', ['rsp', '0x20']),                  # 1
+            ('cmp', ['rsi', '0xf']),                   # 2
+            ('ja', ['0x27']),                          # 3 -> 39
+            ('cmp', ['r8b', '0x41']),                  # 4
+            ('jae', ['0x27']),                         # 5 -> 39
+            ('mov', ['rbx', 'qword ptr [rsp + 0x30]']),# 6
+            ('test', ['rsi', 'rsi']),                  # 7
+            ('sete', ['r10b']),                        # 8
+            ('cmp', ['r8b', '0x20']),                  # 9
+            ('sete', ['r11b']),                        # 10
+            ('movzx', ['eax', 'r9b']),                 # 11
+            ('test', ['r10b', 'r11b']),                # 12
+            ('je', ['0x15']),                          # 13 -> 21
+            ('mov', ['r8', 'rsp']),                    # 14
+            ('mov', ['rdi', 'rcx']),                   # 15
+            ('mov', ['rsi', 'rdx']),                   # 16
+            ('xor', ['edx', 'edx']),                   # 17
+            ('mov', ['rcx', 'rax']),                   # 18
+            ('call', ['qword ptr [rip]']),             # 19 -> root32
+            ('jmp', ['0x20']),                         # 20 -> 32
+            ('movzx', ['r8d', 'r8b']),                 # 21
+            ('shl', ['r8d', '0x8']),                   # 22
+            ('shl', ['rsi', '0x10']),                  # 23
+            ('or', ['rsi', 'r8']),                     # 24
+            ('or', ['rsi', 'rax']),                    # 25
+            ('mov', ['r8', 'rsp']),                    # 26
+            ('mov', ['rax', 'rsi']),                   # 27
+            ('mov', ['rsi', 'rdx']),                   # 28
+            ('mov', ['rdx', 'rcx']),                   # 29
+            ('mov', ['rcx', 'rax']),                   # 30
+            ('call', ['qword ptr [rip]']),             # 31 -> chunk_root
+            ('movups', ['xmm0', 'xmmword ptr [rsp]']), # 32
+            ('movups', ['xmm1', 'xmmword ptr [rsp + 0x10]']), # 33
+            ('movups', ['xmmword ptr [rbx + 0x10]', 'xmm1']), # 34
+            ('movups', ['xmmword ptr [rbx]', 'xmm0']), # 35
+            ('add', ['rsp', '0x20']),                  # 36
+            ('pop', ['rbx']),                          # 37
+            ('ret', []),                               # 38
+            ('call', ['qword ptr [rip]']),             # 39 -> panic_fmt
+        ]
+        code = {i: (op, ops, i + 1) for i, (op, ops) in enumerate(insns)}
+        relocs = {
+            19: ('R_X86_64_GOTPCREL', 'blake3_servil_avx2_root32-0x4'),
+            31: ('R_X86_64_GOTPCREL', 'blake3_servil_avx2_chunk_root-0x4'),
+            39: ('R_X86_64_GOTPCREL', '_RNvNt_core9panicking9panic_fmt-0x4'),
+        }
+        chunk.prove_x86_call(0, code, relocs, 'blake3_servil_avx2_chunk_root', False)
+        # Wrong ISA root32 relocation must fail.
+        bad_rel = dict(relocs)
+        bad_rel[19] = ('R_X86_64_GOTPCREL', 'blake3_servil_sse41_root32-0x4')
+        with self.assertRaises(AssertionError):
+            chunk.prove_x86_call(0, code, bad_rel, 'blake3_servil_avx2_chunk_root', False)
+        # Routing non-32-byte inputs into root32 must fail.
+        bad = dict(code)
+        bad[13] = ('nop', [], 14)
+        with self.assertRaises(AssertionError):
+            chunk.prove_x86_call(0, code=bad, relocs=relocs, kernel_name='blake3_servil_avx2_chunk_root', mac=False)
+        # Passing dirty upper bits of `r9` (`flags`) into root32 must fail.
+        bad = dict(code)
+        bad[18] = ('mov', ['rcx', 'r9'], 19)
+        with self.assertRaisesRegex(AssertionError, 'root32 flags'):
+            chunk.prove_x86_call(0, bad, relocs, 'blake3_servil_avx2_chunk_root', False)
+        # Swapping `last` and `key` on root32 must fail.
+        bad = dict(code)
+        bad[15] = ('mov', ['rdi', 'rdx'], 16)
+        with self.assertRaisesRegex(AssertionError, 'root32 input'):
+            chunk.prove_x86_call(0, bad, relocs, 'blake3_servil_avx2_chunk_root', False)
+        # Verify worker wrappers for b1 / b1_32 / root32 check program binding.
+        row0 = hybrid.c1.PROGRAMS[0]
+        with patch.object(hybrid, 'prove_b1', return_value=(800, row0)) as pb1:
+            self.assertEqual(chunk.prove(('img', '_b1', '_b1_end', 1, 'b1', row0)), (('_b1', 1, 'b1'), 800))
+            pb1.assert_called_once_with('img', is_32b=False, entry='_b1', end='_b1_end')
+        with patch.object(prove_x86, 'prove_root32', return_value=(326, row0)) as pr32:
+            self.assertEqual(chunk.prove_x86(('img', 'avx512', 0, 'root32', row0)), (('avx512', 0, 'root32'), 326))
+            pr32.assert_called_once_with('img', 'avx512')

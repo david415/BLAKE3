@@ -1395,6 +1395,93 @@ def kernel(name, scalars, units, partial=False, xof=False, last=False, seq_scala
     return L
 
 
+def one_block_leaf(name, *, is_32b=False):
+    """Unrolled 7-round single-block root scalar kernel for AArch64
+    (counter = 0, CHUNK_START | CHUNK_END | ROOT | flags).
+
+    - `b1(block=x0, key=x1, len=x2, flags=x3, out=x4)`: minimal 16 B stack frame
+      (1 stp/ldp x19, x20) reading 64 zero-padded bytes from `block`.
+    - `b1_32(input32=x0, key=x1, flags=x2, out=x3)`: minimal 16 B stack frame
+      (1 stp/ldp x19, x20) reading ONLY 32 bytes from `input32` while eliding
+      all 56 `m[8..15] == 0` loads and additions (avoids the 8 extra callee-saved
+      stack stores/loads that cost more than L1D loads on Apple Silicon).
+
+    Because `add a, a, m` precedes `add a, a, b`, message additions hide
+    completely behind the previous half-step's `ror b` chain.
+    In Round 0, counter == 0 implies v[12] == v[13] == 0 for every key and
+    flags, so d0 = ror(a0, 16) and d1 = ror(a1, 16) skip both zero-inits and
+    both initial XORs on the critical path. Uses w0..w15 for state; zero x18
+    touch, zero 1088 B frame, zero schedule table loads.
+    """
+    L = []
+    e = L.append
+    e(f"{name}:")
+    e("sub sp, sp, #16")
+    e("stp x19, x20, [sp, #0]")
+    if is_32b:
+        e("mov x19, x3")
+        e("mov x20, x0")
+        e("mov w14, #32")
+        e("and w15, w2, #0xff")
+    else:
+        e("mov x19, x4")
+        e("mov x20, x0")
+        e("and w14, w2, #0xff")
+        e("and w15, w3, #0xff")
+    e("orr w15, w15, #3")
+    e("orr w15, w15, #8")
+    # Load key backwards so x1 is read before w0/w1 overwrite it.
+    e("ldp w6, w7, [x1, #24]")
+    e("ldp w4, w5, [x1, #16]")
+    e("ldp w2, w3, [x1, #8]")
+    e("ldp w0, w1, [x1, #0]")
+    for i in range(4):
+        e(f"mov w{8 + i}, #{IV[i] & 0xffff}")
+        e(f"movk w{8 + i}, #{IV[i] >> 16}, lsl #16")
+
+    def half_step(quads, m_indices, r_d, r_b, *, first_col=False):
+        # Issue one complete half-G per column (matching c1u's SGA_R/SGB_R
+        # schedule), adding `m` to `a` BEFORE `b` so `add a, a, m` hides
+        # completely behind the previous half-step's `ror b` critical path!
+        for idx, ((a, b, c, d), mi) in enumerate(zip(quads, m_indices)):
+            if is_32b and mi >= 8:
+                e(f"add w{a}, w{a}, w{b}")
+            else:
+                tmp = "w16" if (idx & 1) == 0 else "w17"
+                e(f"ldr {tmp}, [x20, #{4 * mi}]")
+                e(f"add w{a}, w{a}, {tmp}")
+                e(f"add w{a}, w{a}, w{b}")
+            if first_col and d in (12, 13):
+                # counter == 0 => v[12] == 0 and v[13] == 0 before Round 0.
+                e(f"ror w{d}, w{a}, #{r_d}")
+            else:
+                e(f"eor w{d}, w{d}, w{a}")
+                e(f"ror w{d}, w{d}, #{r_d}")
+            e(f"add w{c}, w{c}, w{d}")
+            e(f"eor w{b}, w{b}, w{c}")
+            e(f"ror w{b}, w{b}, #{r_b}")
+
+    cols = [(0, 4, 8, 12), (1, 5, 9, 13), (2, 6, 10, 14), (3, 7, 11, 15)]
+    diags = [(0, 5, 10, 15), (1, 6, 11, 12), (2, 7, 8, 13), (3, 4, 9, 14)]
+    for r in range(7):
+        s = SCHEDULE[r]
+        half_step(cols, [s[0], s[2], s[4], s[6]], 16, 12, first_col=(r == 0))
+        half_step(cols, [s[1], s[3], s[5], s[7]], 8, 7)
+        half_step(diags, [s[8], s[10], s[12], s[14]], 16, 12)
+        half_step(diags, [s[9], s[11], s[13], s[15]], 8, 7)
+
+    for i in range(8):
+        e(f"eor w{i}, w{i}, w{8 + i}")
+    e("stp w0, w1, [x19, #0]")
+    e("stp w2, w3, [x19, #8]")
+    e("stp w4, w5, [x19, #16]")
+    e("stp w6, w7, [x19, #24]")
+    e("ldp x19, x20, [sp, #0]")
+    e("add sp, sp, #16")
+    e("ret")
+    return L
+
+
 def build():
     # One scalar chunk: 16 state registers w6..w17, w19..w22; message temp w23.
     one = [f"w{i}" for i in list(range(6, 18)) + list(range(19, 23))]
@@ -1494,6 +1581,10 @@ def build():
         # call-after-call `throughput::` paths (while `convenience::` keeps
         # compact rolled `c1` for cold I-cache calls).
         "k1u": lean_kernel("blake3_servil_hybrid_k1u", sc1(0)[0], "x25", rolled=False),
+        # b1 / b1_32: minimal-frame unrolled 1-block root scalar kernels for
+        # <= 64 B and exact 32 B one-shot hashes.
+        "b1": one_block_leaf("blake3_servil_hybrid_b1", is_32b=False),
+        "b1_32": one_block_leaf("blake3_servil_hybrid_b1_32", is_32b=True),
     }
 
 

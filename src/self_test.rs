@@ -669,10 +669,13 @@ mod test {
         {
             assert_eq!(crate::RAN.with(|r| r.get()) & crate::Ran::TurnTaken as u32, 0, "unexpected SME2 turn contention in isolated self-test");
             let ran = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
-            // Exclude scalar integer entries (`c1`, `c1u`, `x1`) so only a real NEON
+            // Exclude scalar integer entries (`c1`, `c1u`, `b1`, `b1_32`, `x1`) so only a real NEON
             // vector kernel satisfies the vector-unit check (#375).
-            let neon_vec_entries: std::vec::Vec<usize> =
-                crate::neon_hybrid::entries().into_iter().filter(|(n, _)| !matches!(n.as_str(), "c1" | "c1u" | "x1")).map(|(_, p)| p as usize).collect();
+            let neon_vec_entries: std::vec::Vec<usize> = crate::neon_hybrid::entries()
+                .into_iter()
+                .filter(|(n, _)| !matches!(n.as_str(), "c1" | "c1u" | "b1" | "b1_32" | "x1"))
+                .map(|(_, p)| p as usize)
+                .collect();
             assert!(ran.iter().any(|p| neon_vec_entries.contains(p)), "startup self-test must exercise a NEON vector kernel");
             if crate::platform::sme2_detected() {
                 let sme2_entries: std::vec::Vec<usize> = crate::sme2::entries().into_iter().map(|(_, p)| p as usize).collect();

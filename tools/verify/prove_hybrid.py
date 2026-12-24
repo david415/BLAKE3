@@ -379,6 +379,45 @@ def prove_last(obj, n, blocks):
     return m.steps
 
 
+def prove_b1(obj, is_32b=False, entry=None, end=None):
+    """Minimal-frame unrolled single-block root scalar kernel:
+    - b1(block, key, len, flags, out): 0..=64 B zero-padded block, counter = 0
+    - b1_32(input32, key, flags, out): exact 32 B input (m[8..15]==0 elided), counter = 0."""
+    name = "blake3_servil_hybrid_b1_32" if is_32b else "blake3_servil_hybrid_b1"
+    entry = entry or name
+    end = end or f"{name}_end"
+    nbytes = 32 if is_32b else 64
+    inp = byte_symbols(f"{name}_in", nbytes)
+    last = inp + [BitVecVal(0, 8)] * (64 - nbytes)
+    key = byte_symbols(f"{name}_key", 32)
+    flags = BitVec(f"{name}_flags", 8)
+    regions = {
+        "in": Region("in", nbytes, False, lambda o: inp[o]),
+        "key": Region("key", 32, False, lambda o: key[o]),
+        "out": Region("out", 32, True, None),
+    }
+    s = Setup(obj, entry, end, regions)
+    if is_32b:
+        args = [Ptr("in", 0), Ptr("key", 0), ZeroExt(56, flags), Ptr("out", 0)]
+        blen_byte = BitVecVal(32, 8)
+    else:
+        blen = BitVec(f"{name}_len", 8)
+        args = [Ptr("in", 0), Ptr("key", 0), ZeroExt(56, blen), ZeroExt(56, flags), Ptr("out", 0)]
+        blen_byte = blen
+    s.m.x.update(enumerate(args))
+    s.run_and_check_abi()
+    out = s.m.regions["out"]
+    if any(i not in out.bytes for i in range(32)):
+        raise Unproved("the output is not wholly written")
+    program = c1.PROGRAMS[0]
+    want = c1_value(program, [], last, key, BitVecVal(0, 64), flags, BitVecVal(1, 8), BitVecVal(10, 8), blen_byte)
+    got = spec.words([out.bytes[i] for i in range(32)])
+    for w in range(8):
+        if not same(got[w], want[w]):
+            raise Unproved(f"output word {w} differs from the specification")
+    return s.m.steps, program
+
+
 class Case(NamedTuple):
     name: str
     blocks: int
@@ -406,6 +445,7 @@ def cases(only):
         for pblocks in range(1, 17):
             out.append(Case(f"q{n}", pblocks))
     out += [Case("x1", 1), Case("x4", 1), Case("x8", 1)]
+    out += [Case("b1", 1), Case("b1_32", 1)]
     for n in (2, 3, 4, 5, 7, 8, 9):
         for blocks in range(1, 17):
             out.append(Case(f"l{n}", blocks))
@@ -426,6 +466,8 @@ def prove_case(case):
             steps, _ = prove_c1(OBJ, blocks, alias, input_is_last=same_block)
         elif name == "c1u":
             steps, _ = prove_c1(OBJ, blocks, alias, "blake3_servil_hybrid_c1u", "blake3_servil_hybrid_k1u_end", input_is_last=same_block)
+        elif name in ("b1", "b1_32"):
+            steps, _ = prove_b1(OBJ, is_32b=(name == "b1_32"))
         elif name[0] == "q":
             steps = prove_partial(OBJ, int(name[1:]), blocks)
         elif name[0] == "x":

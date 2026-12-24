@@ -562,6 +562,55 @@ def prove_sse41_merkle_path(so, height, idx_val):
     return m.steps
 
 
+def prove_avx512_xof_many32(so, groups):
+    """Prove blake3_servil_xof_many32_avx512(cv, block, len_flags, counter, groups, out):
+    32-lane (2x16 interleaved ZMM) AVX-512 XOF generating `32 * groups` 64-byte
+    output blocks at sequential 64-bit counters `counter + 0 .. counter + 32*groups - 1`
+    with exact 32-bit low-word carry into the high word on wraparound."""
+    n = 32 * groups
+    cv = byte_symbols("x512_cv", 32)
+    block = byte_symbols("x512_blk", 64)
+    block_len = BitVec("x512_blen", 8)
+    flags = BitVec("x512_flags", 8)
+    counter = BitVec("counter", 64)
+    len_flags = ZeroExt(48, Concat(flags, block_len))
+    regions = {
+        "cv": Region("cv", 32, False, lambda o: cv[o]),
+        "block": Region("block", 64, False, lambda o: block[o]),
+        "out": Region("out", max(64 * n, 1), True, None),
+    }
+    args = [
+        Ptr("cv", 0),
+        Ptr("block", 0),
+        len_flags,
+        counter,
+        BitVecVal(groups, 64),
+        Ptr("out", 0),
+    ]
+    s = prove_x86.Setup(so, "blake3_servil_xof_many32_avx512", regions, args)
+    if n > 0:
+        prove_x86.d_row_facts(s.m, counter, n, [ZeroExt(24, block_len), ZeroExt(24, flags)])
+    m = s.run()
+    out = m.regions["out"]
+    if groups == 0:
+        if out.bytes:
+            raise Unproved("blake3_servil_xof_many32_avx512: groups=0 wrote output bytes")
+        return m.steps
+    if set(out.bytes) != set(range(64 * n)):
+        raise Unproved(f"out written {len(out.bytes)} bytes, expected {64 * n}")
+    cv_w = spec.words(cv)
+    blk_w = spec.words(block)
+    blen32 = ZeroExt(24, block_len)
+    flags32 = ZeroExt(24, flags)
+    for i in range(n):
+        want = spec.compress(cv_w, blk_w, counter + BitVecVal(i, 64), blen32, flags32)
+        got = spec.words([out.bytes[64 * i + j] for j in range(64)])
+        for w in range(16):
+            if not same(got[w], want[w]):
+                raise Unproved(f"xof_many32_avx512 block {i} word {w} differs")
+    return m.steps
+
+
 def _run_x86_case(args):
     kind = args[0]
     tk = time.monotonic()
@@ -594,6 +643,10 @@ def _run_x86_case(args):
         _, so, groups = args
         steps = prove_avx2_xof_many(so, groups)
         return f"PROVED {'blake3_servil_xof_many_avx2':48s} g={groups} ({8 * groups:2d} x 64 B symbolic blocks, {steps:4d} steps) in {time.monotonic() - tk:.2f}s"
+    if kind == "xof_many32":
+        _, so, groups = args
+        steps = prove_avx512_xof_many32(so, groups)
+        return f"PROVED {'blake3_servil_xof_many32_avx512':48s} g={groups} ({32 * groups:2d} x 64 B symbolic blocks, {steps:4d} steps) in {time.monotonic() - tk:.2f}s"
     if kind == "merkle":
         _, so, name, lpg, groups, height, with_leaf = args
         steps = prove_tweak_merkle(so, name, lpg, groups, height, with_leaf)
@@ -682,6 +735,8 @@ def main():
     if not r2_only and not r3_only:
         for groups in (0, 1, 2):
             jobs.append(("xof_many", so, groups))
+        for groups in (0, 1, 2):
+            jobs.append(("xof_many32", so, groups))
     # Prove branchless swap lemma unconditionally via Z3 before Merkle batch/path proofs.
     _c, _s = BitVec("_swap_c", 32), BitVec("_swap_s", 32)
     for _b in (0, 1):

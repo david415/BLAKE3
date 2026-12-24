@@ -703,6 +703,10 @@ def step(m, pc, mnem, ops, nxt):
         if decide(m, cond(m, mnem[4:])):
             m.gwrite(ops[0], gval(m, ops[1], SUB[ops[0]][1]))
         return nxt
+    if mnem.startswith("set") and ops[0] in SUB and SUB[ops[0]][1] == 8:
+        c = cond(m, mnem[3:])
+        m.gwrite(ops[0], simplify(If(c, BitVecVal(1, 8), BitVecVal(0, 8))))
+        return nxt
     # Mask registers.
     if mnem == "kmovw":
         if ops[0].startswith("k"):

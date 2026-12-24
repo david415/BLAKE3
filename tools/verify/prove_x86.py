@@ -321,6 +321,42 @@ def prove_chunk_root(so, isa, whole, *, input_is_last=False):
     return m.steps, program
 
 
+def prove_root32(so, isa):
+    """blake3_servil_{isa}_root32(input32, key, unused, flags, out): the root
+    output of a 32-byte input at counter 0, zero-padded in registers with no
+    stack touch, for every 32-byte key, 32-byte input, and flags byte."""
+    key, inp = byte_symbols("key", 32), byte_symbols("in", 32)
+    flags = u8("flags")
+    last = inp + [BitVecVal(0, 8)] * 32
+    regions = {
+        "input": Region("input", 32, False, lambda o: inp[o]),
+        "key": Region("key", 32, False, lambda o: key[o]),
+        "out": Region("out", 32, True, None),
+    }
+    args = [Ptr("input", 0), Ptr("key", 0), BitVecVal(0, 64), ZeroExt(56, flags), Ptr("out", 0)]
+    s = Setup(so, f"blake3_servil_{isa}_root32", regions, args)
+    s.m.lengths |= {"flags"}
+    f = ZeroExt(24, flags)
+    d_row_facts(s.m, BitVecVal(0, 64), 1, [BitVecVal(32, 32), f | (CHUNK_START | CHUNK_END | ROOT)])
+    stack_before = dict(s.m.regions["stack"].bytes)
+    m = s.run()
+    # Explicitly verify zero-stack-memory invariant (only the caller's pre-pushed
+    # 8-byte return address exists in stack memory; the kernel writes nothing).
+    if m.regions["stack"].bytes != stack_before:
+        raise Unproved(f"root32({isa}) modified stack memory")
+    program = c1.PROGRAMS[0]
+    want = c1_value(program, [], last, key, BitVecVal(0, 64), flags,
+                    BitVecVal(CHUNK_START, 8), BitVecVal(CHUNK_END | ROOT, 8), BitVecVal(32, 8))
+    out = m.regions["out"]
+    if set(out.bytes) != set(range(32)):
+        raise Unproved("the output is not exactly written")
+    got = spec.words([out.bytes[i] for i in range(32)])
+    for w in range(8):
+        if not same(got[w], want[w]):
+            raise Unproved(f"output word {w} differs from the specification")
+    return m.steps, program
+
+
 def prove_partial(so, kisa, last):
     """blake3_servil_partial_{sse41,avx2,avx512_4,avx512_8,avx512_16}(params):
     for every lane j, from the lane's chaining value and counter, the 16 blocks
@@ -408,7 +444,8 @@ def cases(only):
             out.append((isa, "hash_many", (2, blocks, True)))
     for n in range(1, 33):
         out.append(("avx512", "xof_many", n))
-    out += [(isa, "chunk_root", whole) for isa in ("sse41", "avx512") for whole in range(16)]
+    out += [(isa, "chunk_root", whole) for isa in ("sse41", "avx2", "avx512") for whole in range(16)]
+    out += [(isa, "root32", None) for isa in ("sse41", "avx2", "avx512")]
     out += [("wide", "wide", (kernel, blocks)) for kernel in WIDE for blocks in range(1, 17)]
     for kisa in ("sse41", "avx2", "avx512_4", "avx512_8", "avx512_16"):
         for last in range(16):
@@ -436,7 +473,8 @@ def representative_cases():
     for isa in ("avx2", "avx512"):
         out += [(isa, "hash_many", (2, blocks, True)) for blocks in range(1, 16)]
     out += [("avx512", "xof_many", n) for n in range(1, 33)]
-    out += [(isa, "chunk_root", whole) for isa in ("sse41", "avx512") for whole in range(16)]
+    out += [(isa, "chunk_root", whole) for isa in ("sse41", "avx2", "avx512") for whole in range(16)]
+    out += [(isa, "root32", None) for isa in ("sse41", "avx2", "avx512")]
     out += [("wide", "wide", (kernel, blocks)) for kernel in WIDE for blocks in range(1, 17)]
     return out
 
@@ -446,11 +484,14 @@ OBJS = {}
 
 def prove_case(case):
     isa, kind, arg = case
-    so = assemble("chunk_root" if kind == "chunk_root" else isa)
+    so = assemble("chunk_root" if kind in ("chunk_root", "root32") else isa)
     try:
         if kind == "chunk_root":
             steps, _ = prove_chunk_root(so, isa, arg)
             what = f"chunk root, {arg} whole blocks and the last"
+        elif kind == "root32":
+            steps, _ = prove_root32(so, isa)
+            what = "32-byte root (m[8..15]==0 elided, zero stack)"
         elif kind == "partial":
             kisa, last = arg
             steps, what = prove_partial(so, kisa, last), f"{kisa}, snapshot after block {last}"

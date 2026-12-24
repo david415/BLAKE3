@@ -1726,7 +1726,7 @@ mod tree_test {
         // kernel on both x86-64 and AArch64; on AArch64, <= 64 B also bypasses
         // `hash_long` and hits `c1`, while 65 B enters `hash_long`).
         for (label, tree) in [("default", TreeHasher::new(Mode::Keyed(&key))), ("on_this_core", TreeHasher::new(Mode::Keyed(&key)).on_this_core())] {
-            for short_len in [48usize, crate::BLOCK_LEN] {
+            for short_len in [32usize, 48, crate::BLOCK_LEN] {
                 #[cfg(target_arch = "aarch64")]
                 TREE_HASH_LONG_CALLS.with(|c| c.set(0));
                 crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());
@@ -1737,12 +1737,13 @@ mod tree_test {
                 assert_eq!(ran.len(), 1, "{label} len={short_len} must run a single root kernel: {ran:?}");
                 #[cfg(target_arch = "aarch64")]
                 {
-                    let c1u_entry = crate::neon_hybrid::entries()
+                    let want_name = if short_len == 32 { "b1_32" } else { "b1" };
+                    let b1_entry = crate::neon_hybrid::entries()
                         .into_iter()
-                        .find_map(|(name, addr)| (name == "c1u").then_some(addr as usize))
-                        .expect("neon_hybrid::entries must list c1u");
+                        .find_map(|(name, addr)| (name == want_name).then_some(addr as usize))
+                        .expect("neon_hybrid::entries must list b1/b1_32");
                     assert_eq!(TREE_HASH_LONG_CALLS.with(|c| c.get()), 0, "{label} len={short_len} must bypass hash_long");
-                    assert!(ran.contains(&c1u_entry), "{label} len={short_len} must dispatch directly to unrolled c1u");
+                    assert!(ran.contains(&b1_entry), "{label} len={short_len} must dispatch directly to {want_name}");
                 }
             }
 
@@ -1762,7 +1763,10 @@ mod tree_test {
         let entries = crate::neon_hybrid::entries();
         let c1 = entries.iter().find_map(|(n, a)| (n == "c1").then_some(*a as usize)).expect("c1 listed");
         let c1u = entries.iter().find_map(|(n, a)| (n == "c1u").then_some(*a as usize)).expect("c1u listed");
+        let b1 = entries.iter().find_map(|(n, a)| (n == "b1").then_some(*a as usize)).expect("b1 listed");
+        let b1_32 = entries.iter().find_map(|(n, a)| (n == "b1_32").then_some(*a as usize)).expect("b1_32 listed");
         assert_ne!(c1, c1u, "c1 and c1u must be distinct kernels");
+        assert_ne!(b1, b1_32, "b1 and b1_32 must be distinct kernels");
 
         let mut blocks = [Block::ZERO; 32];
         for (i, b) in blocks.iter_mut().enumerate() {
@@ -1774,23 +1778,34 @@ mod tree_test {
         let tree = TreeHasher::new(Mode::Plain);
 
         for len in [0usize, 1, 32, 63, 64, 65, 128, 512, 1023, 1024, 1025, 1088, 1536, 2048] {
+            let expected_short = if len == 32 { b1_32 } else { b1 };
             crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());
             let h_conv = crate::convenience::hash(&bytes[..len]);
             let ran_conv = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
-            assert!(ran_conv.contains(&c1), "convenience::hash({len}) must run rolled c1: {ran_conv:?}");
-            assert!(!ran_conv.contains(&c1u), "convenience::hash({len}) must not touch unrolled c1u: {ran_conv:?}");
+            assert!(ran_conv.contains(&c1), "convenience::hash({len}) must run rolled c1 for cold I-cache: {ran_conv:?}");
+            assert!(
+                !ran_conv.contains(&c1u) && !ran_conv.contains(&b1) && !ran_conv.contains(&b1_32),
+                "convenience::hash({len}) must not touch unrolled kernels: {ran_conv:?}"
+            );
 
             crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());
             let h_blk = hash_blocks(Mode::Plain, &blocks, len);
             let ran_blk = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
             assert!(ran_blk.contains(&c1), "throughput::hash_blocks({len}) keeps rolled c1 for cold OneMessage/mt parity: {ran_blk:?}");
-            assert!(!ran_blk.contains(&c1u), "throughput::hash_blocks({len}) must not pull c1u into cold paths: {ran_blk:?}");
+            assert!(
+                !ran_blk.contains(&c1u) && !ran_blk.contains(&b1) && !ran_blk.contains(&b1_32),
+                "throughput::hash_blocks({len}) must not pull unrolled kernels into cold paths: {ran_blk:?}"
+            );
 
             crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());
             let h_tree = tree.hash(&bytes[..len]);
             let ran_tree = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
-            assert!(ran_tree.contains(&c1u), "TreeHasher::hash({len}) must run unrolled c1u: {ran_tree:?}");
-            assert!(!ran_tree.contains(&c1), "TreeHasher::hash({len}) must not fall back to rolled c1: {ran_tree:?}");
+            if len <= crate::BLOCK_LEN {
+                assert!(ran_tree.contains(&expected_short), "TreeHasher::hash({len}) must run one-block leaf: {ran_tree:?}");
+            } else {
+                assert!(ran_tree.contains(&c1u), "TreeHasher::hash({len}) must run unrolled c1u: {ran_tree:?}");
+                assert!(!ran_tree.contains(&c1), "TreeHasher::hash({len}) must not fall back to rolled c1: {ran_tree:?}");
+            }
 
             assert_eq!(h_conv, h_blk, "digest mismatch at len={len}");
             assert_eq!(h_conv, h_tree, "TreeHasher digest mismatch at len={len}");
@@ -1810,6 +1825,31 @@ mod tree_test {
             crate::convenience::hash_with(Mode::DeriveKeyWith(&a), b"material"),
             crate::convenience::hash_with(Mode::DeriveKey("opaque context key test A"), b"material")
         );
+    }
+
+    #[test]
+    fn root32_domain_separation_and_modes_match_official() {
+        crate::initialize();
+        let inp32: [u8; 32] = core::array::from_fn(|i| (i as u8).wrapping_mul(41).wrapping_add(7));
+        let key: [u8; 32] = core::array::from_fn(|i| (i as u8).wrapping_mul(19).wrapping_add(3));
+        let ctx = "blake3-servil root32 domain separation test";
+        let ck = context_key(ctx);
+
+        let plain = crate::convenience::hash(&inp32);
+        let keyed = crate::convenience::hash_with(Mode::Keyed(&key), &inp32);
+        let derived = crate::convenience::hash_with(Mode::DeriveKey(ctx), &inp32);
+        let derived_ck = crate::convenience::hash_with(Mode::DeriveKeyWith(&ck), &inp32);
+
+        assert_eq!(plain, crate::test_support::official::hash(Mode::Plain, &inp32));
+        assert_eq!(keyed, crate::test_support::official::hash(Mode::Keyed(&key), &inp32));
+        assert_eq!(derived, crate::test_support::official::hash(Mode::DeriveKey(ctx), &inp32));
+        assert_eq!(derived_ck, derived);
+        assert_ne!(plain, keyed);
+        assert_ne!(plain, derived);
+        assert_ne!(keyed, derived);
+        assert_eq!(TreeHasher::new(Mode::Plain).hash(&inp32), plain);
+        assert_eq!(TreeHasher::new(Mode::Keyed(&key)).hash(&inp32), keyed);
+        assert_eq!(TreeHasher::new(Mode::DeriveKeyWith(&ck)).hash(&inp32), derived);
     }
 
     #[test]

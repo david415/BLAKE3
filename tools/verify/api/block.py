@@ -75,7 +75,7 @@ def entry_claims(arm):
 # files. The proofs are conditional on the stated service contracts.
 COMMON = {
     'tools/verify/workers.py': '90b622407c166ea8a4610337cf66b9397671928d2eec9670cee46f35e41ea959',
-    'tools/verify/prove_hybrid.py': 'b6095f5e7d1c47cec3a5cb093dc3376bb639110eb05eb7654c56851e48743716',
+    'tools/verify/prove_hybrid.py': 'daafed5b4c860eb31f94717f294f969d3bc73ed4bd1b0f1f52dda79b18f26601',
     'tools/verify/c1.py': 'f0d9433ad4d007180528cbaca4197f50c9ef707f57ac9b1b6c787f3f4f02939c',
     'tools/verify/aarch64.py': '68667600c074ad3430cd9824bd4757b3ff36b76e6a766c6422c22c8bbc438393',
     'tools/verify/canon.py': '54eca59a839ee764baacc348cc973001169e43aef0d1348d6c7bad482c3b9d1a',
@@ -88,12 +88,12 @@ COMMON = {
 
 
 NATIVE = COMMON | {
-    'c/blake3_neon_hybrid_aarch64.S': '9fdbaa9f62b9b0dcd945aecac304e4f7a511a00f8f2e63f0ef548a2729c4d730',
+    'c/blake3_neon_hybrid_aarch64.S': '6f2762c62245a544fec056cf2773b16d8ccf2915c16598a0c96fc439fffa8200',
 }
 X86_NATIVE = COMMON | {
-    'c/blake3_chunk_root_x86-64_unix.S': 'b14146c7e123d9cdb4a32021a3f2df9ffe0c035f4ccf0a76ff56a1a3a7f768c6',
-    'tools/verify/prove_x86.py': '0ef9d3853ae3b7d7fbae743b81bfb16ab0da3463d189672f67e1336b771b1eea',
-    'tools/verify/x86.py': '15b63da3589664078a7357ff9b7a90262eb34183547b25a7443ed5bfe10249f7',
+    'c/blake3_chunk_root_x86-64_unix.S': '75d38111ebe34dc178c4c28bd8fdb6dc4955a270c7ce677aacaefb736dd8ef9a',
+    'tools/verify/prove_x86.py': 'a17709dfdfeb4caca2f13183a13298c7022cf1eef0299e4f926c5f1e8d40b546',
+    'tools/verify/x86.py': 'bd2865c2e9b3f00d8e41b2c10a9afee20a30ef9ef96f8b57c089a17208082f0a',
 }
 
 
@@ -119,8 +119,8 @@ def review_calls(root, arm):
         chunk = (src/'ffi_chunk_root.rs').read_text()
         boundary(chunk, "pub(crate) fn pad_block<'a>(", '3a1f338af3799e11f520624bfff3d836bba2642bc20d63f20ef4fb1952a67c6b')
         boundary(chunk, 'unsafe fn load_under_16(', 'bdfbe671622278dd671552fe3790a06264b2b4d1312c4e5318c0e6bac9b78e56')
-        boundary(chunk, 'fn call(', '293a10f3c8fb0dd1135a4f80cb1c3d208ff5e1778fe654604b4272a43553fde3')
-        boundary(chunk, 'pub(crate) mod ffi {', '234cf2931dfe66c8a7bc50cc84f1089150ddce0ec2534e1d8dbbf70132d743ec')
+        boundary(chunk, 'fn call(', '84886592e622fe37836301d531a848c58c23336ffec4f62d300907ad13cdb06b')
+        boundary(chunk, 'pub(crate) mod ffi {', 'c2a9670db3584233929f10077cfd175bce9de9333b55b8054dcc89869c041853')
         # The one-block shims are proved to be tail calls in a probe build. Pin what that probe wraps.
         for isa, digest in (('sse41', '5fd48d2e534f548af3d4d3c563919956f472a6300edc5f910e7662818cc220ff'),
                             ('avx512', '0933b9b760a3fec1c15c516ae001abcdd6670b689672d6e651d4d8dda0a09dc4')):
@@ -145,14 +145,14 @@ def reviewed(root, inputs, *, arm=True):
     boundary(startup, 'fn run_checks()', '093fbd9b9628487ac8c6824dd96065f29d0738010df9a9ed85b26df09dcb529e')
     boundary(startup, 'impl Drop for Failed {', '4072bd7d8ef838cd4f0eaffe0a0e8ebb43826896d45c69e71915a701580f7956')
     src = (root/'src/ffi_neon_hybrid.rs').read_text()
-    boundary(src, 'unsafe fn hash_chunk_with<', '9d6fc7a05e158e9c6be6ff211130cafac6b7bf0939f0b1d437d4564ec6ef21b9')
+    boundary(src, 'unsafe fn hash_chunk_with<', '5ed71f566c26b1361955314aa0f2a55003625deacc48c49cb47b45894eec6b77')
     boundary(src, 'pub fn hash_two_chunks_unrolled(', '96b20bb2ccfb0e26c4e58b20be5028de53ccb024a04d413f8b18a8ca1c6291c7')
     boundary(src, 'fn call_in_place<', '9c277a5d2d453ad070503aaa5ed9c276a0fd56654f2506b0aa85501f452cbfc2')
-    # Include the extern block's ABI, attributes and signatures of c1 and c1u.
+    # Include the extern block's ABI, attributes and signatures of c1, c1u, b1, and b1_32.
     start, stop = 'mod asm {', '        pub fn blake3_servil_hybrid_k1('
     assert src.count(start) == src.count(stop) == 1
     externs = src[src.index(start):src.index(stop)]
-    assert sha256(externs.encode()).hexdigest() == '0e956c07a330ac613ec48addffb03873bb29c1d83a385e813aca6b516370d8b8'
+    assert sha256(externs.encode()).hexdigest() == '553148ef7eb1bd764de6c82c7c8f4c8720aae8a5ccbca584fa1f2b0dddbf5b11'
 
 
 def iterator_models(diagnostics, funs):

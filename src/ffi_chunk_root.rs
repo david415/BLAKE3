@@ -116,15 +116,35 @@ unsafe fn load_under_16(p: *const u8, n: usize) -> (u64, u64) {
 fn call(platform: Platform, prefix: &[[u8; BLOCK_LEN]], key: &CVWords, last: &[u8; BLOCK_LEN], last_len: u8, flags: u8) -> [u8; OUT_LEN] {
     assert!(prefix.len() < CHUNK_LEN / BLOCK_LEN, "prefix blocks fit in one chunk");
     assert!(usize::from(last_len) <= BLOCK_LEN, "last block length <= 64");
-    let packed = u64::from(flags) + (u64::from(last_len) << 8) + ((prefix.len() as u64) << 16);
     let mut out = MaybeUninit::<[u8; OUT_LEN]>::uninit();
-    // Sound: `platform` verified SSE4.1 (and AVX-512F+VL for `Platform::AVX512`);
+    if prefix.is_empty() && last_len == 32 {
+        // Sound: `platform` verified SSE4.1 / AVX2 / AVX-512F+VL; `last` holds 64
+        // readable bytes (hence 32), `key` holds 8 u32s, `out` has 32 writable bytes.
+        unsafe {
+            if matches!(platform, Platform::AVX512) {
+                crate::ran_kernel(ffi::blake3_servil_avx512_root32 as *const ());
+                ffi::blake3_servil_avx512_root32(last.as_ptr(), key.as_ptr(), core::ptr::null(), u64::from(flags), out.as_mut_ptr().cast());
+            } else if matches!(platform, Platform::AVX2) {
+                crate::ran_kernel(ffi::blake3_servil_avx2_root32 as *const ());
+                ffi::blake3_servil_avx2_root32(last.as_ptr(), key.as_ptr(), core::ptr::null(), u64::from(flags), out.as_mut_ptr().cast());
+            } else {
+                crate::ran_kernel(ffi::blake3_servil_sse41_root32 as *const ());
+                ffi::blake3_servil_sse41_root32(last.as_ptr(), key.as_ptr(), core::ptr::null(), u64::from(flags), out.as_mut_ptr().cast());
+            }
+            return out.assume_init();
+        }
+    }
+    let packed = u64::from(flags) + (u64::from(last_len) << 8) + ((prefix.len() as u64) << 16);
+    // Sound: `platform` verified SSE4.1 / AVX2 / AVX-512F+VL;
     // `prefix` holds `prefix.len() * BLOCK_LEN` readable bytes,
     // `last` holds 64 readable bytes, and `out` has 32 writable bytes.
     unsafe {
         if matches!(platform, Platform::AVX512) {
             crate::ran_kernel(ffi::blake3_servil_avx512_chunk_root as *const ());
             ffi::blake3_servil_avx512_chunk_root(prefix.as_ptr().cast(), key.as_ptr(), last.as_ptr(), packed, out.as_mut_ptr().cast());
+        } else if matches!(platform, Platform::AVX2) {
+            crate::ran_kernel(ffi::blake3_servil_avx2_chunk_root as *const ());
+            ffi::blake3_servil_avx2_chunk_root(prefix.as_ptr().cast(), key.as_ptr(), last.as_ptr(), packed, out.as_mut_ptr().cast());
         } else {
             crate::ran_kernel(ffi::blake3_servil_sse41_chunk_root as *const ());
             ffi::blake3_servil_sse41_chunk_root(prefix.as_ptr().cast(), key.as_ptr(), last.as_ptr(), packed, out.as_mut_ptr().cast());
@@ -136,7 +156,11 @@ fn call(platform: Platform, prefix: &[[u8; BLOCK_LEN]], key: &CVWords, last: &[u
 pub(crate) mod ffi {
     unsafe extern "sysv64" {
         pub fn blake3_servil_sse41_chunk_root(input: *const u8, key: *const u32, last: *const u8, packed: u64, out: *mut u8);
+        pub fn blake3_servil_avx2_chunk_root(input: *const u8, key: *const u32, last: *const u8, packed: u64, out: *mut u8);
         pub fn blake3_servil_avx512_chunk_root(input: *const u8, key: *const u32, last: *const u8, packed: u64, out: *mut u8);
+        pub fn blake3_servil_sse41_root32(input: *const u8, key: *const u32, unused: *const u8, flags: u64, out: *mut u8);
+        pub fn blake3_servil_avx2_root32(input: *const u8, key: *const u32, unused: *const u8, flags: u64, out: *mut u8);
+        pub fn blake3_servil_avx512_root32(input: *const u8, key: *const u32, unused: *const u8, flags: u64, out: *mut u8);
     }
 }
 
@@ -152,6 +176,10 @@ mod test {
     fn variants() -> Vec<Platform> {
         let mut v = Vec::new();
         if let Some(p) = Platform::sse41() {
+            v.push(p);
+        }
+        #[cfg(target_arch = "x86_64")]
+        if let Some(p) = Platform::avx2() {
             v.push(p);
         }
         #[cfg(target_arch = "x86_64")]

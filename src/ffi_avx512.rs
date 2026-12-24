@@ -103,6 +103,21 @@ pub const XOF_PROVED_BLOCKS: usize = 32;
 // Unsafe because this may only be called on platforms supporting AVX-512.
 pub unsafe fn xof_many(cv: &CVWords, block: &[u8; BLOCK_LEN], block_len: u8, counter: u64, flags: u8, out: &mut [u8]) {
     assert_eq!(0, out.len() % BLOCK_LEN, "whole blocks only");
+    #[cfg(unix)]
+    let (counter, out) = {
+        let groups = out.len() / (32 * BLOCK_LEN);
+        if groups > 0 {
+            let done = groups * (32 * BLOCK_LEN);
+            let len_flags = u64::from(block_len) | (u64::from(flags) << 8);
+            // Sound: caller verified AVX-512F+VL support; `cv` holds 8 u32s, `block` holds
+            // 64 bytes, and `out[..done]` holds `groups * 2048` writable bytes.
+            crate::ran_kernel(ffi::blake3_servil_xof_many32_avx512 as *const ());
+            unsafe { ffi::blake3_servil_xof_many32_avx512(cv.as_ptr(), block.as_ptr(), len_flags, counter, groups, out.as_mut_ptr()) };
+            (counter.wrapping_add((groups * 32) as u64), &mut out[done..])
+        } else {
+            (counter, out)
+        }
+    };
     for (i, part) in out.chunks_mut(XOF_PROVED_BLOCKS * BLOCK_LEN).enumerate() {
         let blocks = part.len() / BLOCK_LEN;
         assert!((1..=XOF_PROVED_BLOCKS).contains(&blocks), "a call within the proof's 1 to 32 blocks");
@@ -129,12 +144,51 @@ pub mod ffi {
             out: *mut u8,
         );
         pub fn blake3_servil_xof_many_avx512(cv: *const u32, block: *const u8, block_len: u8, counter: u64, flags: u8, out: *mut u8, outblocks: usize);
+        #[cfg(unix)]
+        pub fn blake3_servil_xof_many32_avx512(cv: *const u32, block: *const u8, len_flags: u64, counter: u64, groups: usize, out: *mut u8);
     }
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn test_xof_many32_matches_reference_including_counter_wrap() {
+        let Some(crate::platform::Platform::AVX512) = crate::platform::Platform::avx512() else {
+            return;
+        };
+        let cv = [0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19];
+        let mut block = [0u8; BLOCK_LEN];
+        for (i, b) in block.iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(17).wrapping_add(3);
+        }
+        for counter in [0u64, 1, (u32::MAX as u64) - 17, (u32::MAX as u64) - 1, u64::MAX - 5] {
+            for nblocks in [32usize, 33, 64, 65, 96] {
+                let mut got = vec![0u8; nblocks * BLOCK_LEN];
+                #[cfg(unix)]
+                crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());
+                // Sound: AVX-512 verified above.
+                unsafe { xof_many(&cv, &block, 47, counter, crate::CHUNK_START | crate::CHUNK_END | crate::ROOT, &mut got) };
+                #[cfg(unix)]
+                {
+                    let xof32 = ffi::blake3_servil_xof_many32_avx512 as *const () as usize;
+                    let ran = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
+                    assert!(ran.contains(&xof32), "nblocks={nblocks} must dispatch through blake3_servil_xof_many32_avx512");
+                }
+                for b in 0..nblocks {
+                    let want = crate::test_support::official::compress_xof(
+                        &cv,
+                        &block,
+                        47,
+                        counter.wrapping_add(b as u64),
+                        crate::CHUNK_START | crate::CHUNK_END | crate::ROOT,
+                    );
+                    assert_eq!(&got[b * BLOCK_LEN..(b + 1) * BLOCK_LEN], &want[..], "counter={counter:#x} nblocks={nblocks} b={b}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn test_wide_dispatch_groups_tails_and_bounds() {

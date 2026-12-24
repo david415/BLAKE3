@@ -187,3 +187,14 @@ four Free and Open Source Software licences, at your choice:
 
 BLAKE3-Servil began as a fork of [BLAKE3](https://github.com/BLAKE3-team/BLAKE3), whose authors
 released it into the public domain under CC0 1.0; their code is used here on those terms.
+
+## Thanks and Acknowledgments
+
+* The [BLAKE3 team](https://github.com/BLAKE3-team/BLAKE3) (Jack O'Connor, Jean-Philippe Aumasson,
+  Samuel Neves, and Zooko Wilcox-O'Hearn) for designing BLAKE3 and releasing the upstream reference
+  and assembly implementations into the public domain under CC0 1.0.
+* [Commonware](https://github.com/commonwarexyz/monorepo) (`commonware-cryptography-blake3`), whose
+  short-input and wide-XOF engineering motivated our zero-stack x86-64 32 B / 64 B one-shot kernels
+  (`blake3_servil_{sse41,avx2,avx512}_{chunk_root,root32}` — unrolled 3-operand VEX/EVEX on AVX2/AVX-512
+  and compact rolled SSE4.1), unrolled AArch64 single-block leaf kernels (`blake3_servil_hybrid_{b1,b1_32}`),
+  and 32-lane AVX-512 XOF kernel (`blake3_servil_xof_many32_avx512`).

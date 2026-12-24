@@ -990,8 +990,9 @@ pub(crate) fn hash_one_block_root(input: &[u8], key: &CVWords, flags: u8) -> Has
 fn one_block_root(last: &[u8; BLOCK_LEN], len: usize, key: &CVWords, flags: u8) -> Hash {
     let last_len = u8::try_from(len).expect("block <= 64");
     let mut out = [0u8; OUT_LEN];
-    // Sound: `blocks == 1`, so `c1u` selects `last` before loading and reads
-    // only the 64-byte `last` block and `key`, writing 32 bytes to `out`.
+    // Sound: `blocks == 1`, so `hash_chunk_with` selects the single-block root
+    // leaf kernel (`b1` / `b1_32`) and reads only `last` and `key`, writing 32
+    // bytes to `out`.
     unsafe {
         neon_hybrid::hash_chunk_with::<true>(last.as_ptr(), 1, last, last_len, key, 0, flags, CHUNK_START, CHUNK_END | ROOT, &mut out);
     }

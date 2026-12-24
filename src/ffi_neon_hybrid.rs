@@ -75,6 +75,10 @@ mod asm {
         /// Unrolled seven-round scalar sibling of `c1` for hot call-after-call
         /// `TreeHasher` paths.
         pub fn blake3_servil_hybrid_c1u(input: *const u8, blocks: u64, key: *const u32, counter: u64, packed_flags: u64, out: *mut u8, last: *const u8);
+        /// Minimal-frame (16 B) unrolled single-block root scalar kernel (0..=64 B, counter 0).
+        pub fn blake3_servil_hybrid_b1(block: *const u8, key: *const u32, len: u64, flags: u64, out: *mut u8);
+        /// Minimal-frame unrolled 32-byte root scalar kernel (reads only 32 B, m[8..15]==0 elided).
+        pub fn blake3_servil_hybrid_b1_32(input32: *const u8, key: *const u32, flags: u64, out: *mut u8);
         pub fn blake3_servil_hybrid_k1(inputs: *const *const u8, blocks: u64, key: *const u32, counter: u64, packed_flags: u64, out: *mut u8);
         pub fn blake3_servil_hybrid_k2(inputs: *const *const u8, blocks: u64, key: *const u32, counter: u64, packed_flags: u64, out: *mut u8);
         pub fn blake3_servil_hybrid_k3(inputs: *const *const u8, blocks: u64, key: *const u32, counter: u64, packed_flags: u64, out: *mut u8);
@@ -862,6 +866,18 @@ pub unsafe fn hash_chunk_with<const UNROLLED: bool>(
     // Debug-only: hot single-chunk root wrapper; `hash_one_chunk_root` asserts `input.len() <= CHUNK_LEN` in release.
     debug_assert!((1..=16).contains(&blocks));
     debug_assert!(last_len as usize <= BLOCK_LEN);
+    if UNROLLED && blocks == 1 && counter == 0 && flags_start == crate::CHUNK_START && flags_end == (crate::CHUNK_END | crate::ROOT) {
+        if last_len == 32 {
+            crate::ran_kernel(asm::blake3_servil_hybrid_b1_32 as *const ());
+            // Sound: `last` holds 64 readable bytes (hence 32), `key` holds 8 u32s, `out` holds 32 writable bytes.
+            unsafe { asm::blake3_servil_hybrid_b1_32(last.as_ptr(), key.as_ptr(), u64::from(flags), out.as_mut_ptr()) };
+            return;
+        }
+        crate::ran_kernel(asm::blake3_servil_hybrid_b1 as *const ());
+        // Sound: `last` holds 64 readable bytes, `key` holds 8 u32s, `out` holds 32 writable bytes.
+        unsafe { asm::blake3_servil_hybrid_b1(last.as_ptr(), key.as_ptr(), u64::from(last_len), u64::from(flags), out.as_mut_ptr()) };
+        return;
+    }
     let packed = flags as u64 | (flags_start as u64) << 8 | (flags_end as u64) << 16 | (last_len as u64) << 24;
     let kernel: unsafe extern "C" fn(*const u8, u64, *const u32, u64, u64, *mut u8, *const u8) =
         if UNROLLED { asm::blake3_servil_hybrid_c1u } else { asm::blake3_servil_hybrid_c1 };
@@ -1027,6 +1043,8 @@ pub(crate) fn entries() -> std::vec::Vec<(std::string::String, *const ())> {
     }
     out.push(("c1".into(), asm::blake3_servil_hybrid_c1 as *const ()));
     out.push(("c1u".into(), asm::blake3_servil_hybrid_c1u as *const ()));
+    out.push(("b1".into(), asm::blake3_servil_hybrid_b1 as *const ()));
+    out.push(("b1_32".into(), asm::blake3_servil_hybrid_b1_32 as *const ()));
     out.push(("x1".into(), asm::blake3_servil_hybrid_x1 as *const ()));
     out.push(("x4".into(), asm::blake3_servil_hybrid_x4 as *const ()));
     out.push(("x8".into(), asm::blake3_servil_hybrid_x8 as *const ()));

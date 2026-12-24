@@ -104,8 +104,12 @@ COMPRESS = {isa: f'blake3_servil_compress_in_place_{isa}' for isa in ('sse41', '
 RODATA = 0x10000000
 
 
-def handoff(code):
-    """Prove the seven arguments of prove_c1, independently of block count.
+def handoff(code, kernel=None, tail_targets=None):
+    """Prove every execution path of `hash_chunk_with` reaches a valid proved
+    kernel tail-branch with the exact ABI arguments, independently of data:
+    - straight-line `c1`/`c1u` fixture (`tail_targets is None`), or
+    - branching dispatch across `b1_32`, `b1`, and `c1`/`c1u` partitioned into
+      six exhaustive disjoint guards covering 100% of all 10-argument inputs.
 
     Darwin extends a byte argument to 32 bits in a register. Keep the high
     32 bits arbitrary. The last two arguments are at sp and sp+8. No read
@@ -113,28 +117,78 @@ def handoff(code):
     """
     args = [BitVec(f'arg{i}', 64) for i in range(10)]
     src, blocks, last, n, key, counter, flags, start, end, out = args
+
     def byte(x):
         return Extract(7, 0, x)
 
-    want = hybrid.c1_args(src, blocks, last, byte(n), key, counter, byte(flags), byte(start), byte(end), out)
-    stack = arm.Region('args', 16, True, None)
-    m = arm.Machine(code, {'args': stack})
-    m.x = dict(enumerate(args[:8]))
-    for i in (3, 6, 7):
-        m.x[i] = Concat(Extract(63, 32, args[i]), ZeroExt(24, byte(args[i])))
-    sp = m.x['sp'] = arm.Ptr('args', 0)
-    m.store(sp, byte(end), 1)
-    m.store(sp + 8, out, 8)
-    stack.writable = False
-    for pc in sorted(code):
-        op, operands = code[pc]
-        assert op in ('mov', 'ldr', 'ldrb', 'orr', 'lsl', 'bfi', 'ubfiz'), (pc, op)
-        assert re.fullmatch('[wx]([0-9]|1[0-7])', operands[0]), operands
-        assert arm.step(m, pc, op, operands) is None and m.x['sp'] is sp
-    solver = Solver()
-    solver.set(timeout=5000)
-    solver.add(Or(*(m.x[i] != v for i, v in enumerate(want))))
-    assert solver.check() == unsat, 'chunk arguments differ'
+    want_c1 = hybrid.c1_args(src, blocks, last, byte(n), key, counter, byte(flags), byte(start), byte(end), out)
+    want_b1 = [last, key, ZeroExt(56, byte(n)), ZeroExt(56, byte(flags)), out]
+    want_b1_32 = [last, key, ZeroExt(56, byte(flags)), out]
+
+    if tail_targets is None:
+        stack = arm.Region('args', 16, True, None)
+        m = arm.Machine(code, {'args': stack})
+        m.x = dict(enumerate(args[:8]))
+        for i in (3, 6, 7):
+            m.x[i] = Concat(Extract(63, 32, args[i]), ZeroExt(24, byte(args[i])))
+        sp = m.x['sp'] = arm.Ptr('args', 0)
+        m.store(sp, byte(end), 1)
+        m.store(sp + 8, out, 8)
+        stack.writable = False
+        for pc in sorted(code):
+            op, operands = code[pc]
+            assert op in ('mov', 'ldr', 'ldrb', 'orr', 'lsl', 'bfi', 'ubfiz'), (pc, op)
+            assert re.fullmatch('[wx]([0-9]|1[0-7])', operands[0]), operands
+            assert arm.step(m, pc, op, operands) is None and m.x['sp'] is sp
+        solver = Solver()
+        solver.set(timeout=5000)
+        solver.add(Or(*(m.x[i] != v for i, v in enumerate(want_c1))))
+        assert solver.check() == unsat, 'chunk arguments differ'
+        return
+
+    b1_name, b1_32_name = '_blake3_servil_hybrid_b1', '_blake3_servil_hybrid_b1_32'
+    # Six mutually disjoint cases whose union is 100% of all (end, start, counter, blocks, n) tuples.
+    n8, s8, e8 = byte(n), byte(start), byte(end)
+    cases = [
+        ('b1_32', [e8 == 10, s8 == 1, counter == 0, blocks == 1, n8 == 32], {b1_32_name, b1_name, kernel}),
+        ('b1', [e8 == 10, s8 == 1, counter == 0, blocks == 1, n8 != 32], {b1_name, kernel}),
+        ('c1_end', [e8 != 10], {kernel}),
+        ('c1_start', [e8 == 10, s8 != 1], {kernel}),
+        ('c1_counter', [e8 == 10, s8 == 1, counter != 0], {kernel}),
+        ('c1_blocks', [e8 == 10, s8 == 1, counter == 0, blocks != 1], {kernel}),
+    ]
+    entry_pc = min(code)
+    allowed_ops = ('mov', 'ldr', 'ldrb', 'orr', 'lsl', 'bfi', 'ubfiz', 'cmp', 'ccmp', 'tst', 'cbz', 'cbnz')
+    for tag, conds, allowed_targets in cases:
+        stack = arm.Region('args', 16, True, None)
+        m = arm.Machine(code, {'args': stack})
+        m.lengths.update({'arg1', 'arg3', 'arg5', 'arg7', 'arg8'})
+        m.assumptions.extend(conds)
+        m.x = dict(enumerate(args[:8]))
+        for i in (3, 6, 7):
+            m.x[i] = Concat(Extract(63, 32, args[i]), ZeroExt(24, byte(args[i])))
+        sp = m.x['sp'] = arm.Ptr('args', 0)
+        m.store(sp, byte(end), 1)
+        m.store(sp + 8, out, 8)
+        stack.writable = False
+        pc, target = entry_pc, None
+        for _ in range(128):
+            if pc in tail_targets:
+                target = tail_targets[pc]
+                break
+            op, operands = code[pc]
+            assert op in allowed_ops or op.startswith('b.'), (tag, pc, op)
+            if not (op.startswith('b.') or op in ('cmp', 'ccmp', 'tst', 'cbz', 'cbnz')):
+                assert re.fullmatch('[wx]([0-9]|1[0-7])', operands[0]), (tag, operands)
+            nxt = arm.step(m, pc, op, operands)
+            assert m.x['sp'] is sp, (tag, 'sp changed')
+            pc = pc + 4 if nxt is None else nxt
+        assert target in allowed_targets, (tag, target, allowed_targets)
+        want = want_b1_32 if target == b1_32_name else want_b1 if target == b1_name else want_c1
+        solver = Solver()
+        solver.set(timeout=5000)
+        solver.add(*conds, Or(*(m.x[i] != v for i, v in enumerate(want))))
+        assert solver.check() == unsat, f'chunk arguments differ on {tag} -> {target}'
 
 
 def handoff_in_place(code):
@@ -181,12 +235,30 @@ class Object:
 
     def shim(self, choice, kernel, arguments=None):
         start = self.symbols['_probe_' + choice]
-        pc = min(pc for pc, _, _ in self.reloc if pc >= start)
-        assert [(kind, dest) for p, kind, dest in self.reloc if p == pc] == [('ARM64_RELOC_BRANCH26', kernel)], kernel
-        assert self.text[pc:pc+4] == bytes.fromhex('00000014'), 'tail branch with zero addend required'
-        code = arm.disassemble(self.path, start, pc, llvm=True)
-        assert set(code) == set(range(start, pc, 4))
-        (arguments or handoff)(code)
+        if arguments is not None:
+            pc = min(pc for pc, _, _ in self.reloc if pc >= start)
+            assert [(kind, dest) for p, kind, dest in self.reloc if p == pc] == [('ARM64_RELOC_BRANCH26', kernel)], kernel
+            assert self.text[pc:pc+4] == bytes.fromhex('00000014'), 'tail branch with zero addend required'
+            code = arm.disassemble(self.path, start, pc, llvm=True)
+            assert set(code) == set(range(start, pc, 4))
+            arguments(code)
+            return
+        next_syms = [pc for pc in self.symbols.values() if pc > start]
+        sym_end = min(next_syms) if next_syms else len(self.text)
+        rels = [(p, kind, dest) for p, kind, dest in self.reloc if start <= p < sym_end]
+        assert rels, kernel
+        last_rel = max(p for p, _, _ in rels)
+        tail_targets = {}
+        for p, kind, dest in rels:
+            assert kind == 'ARM64_RELOC_BRANCH26', (p, kind, dest)
+            assert p not in tail_targets, ('multiple relocs at same pc', p)
+            assert self.text[p:p+4] == bytes.fromhex('00000014'), 'tail branch with zero addend required'
+            tail_targets[p] = dest
+        assert kernel in tail_targets.values(), (kernel, tail_targets)
+        code = arm.disassemble(self.path, start, last_rel, llvm=True)
+        # Allow tail-branch slots inside [start, last_rel) too; require contiguous 4-byte coverage up to last_rel.
+        assert set(code) == set(range(start, last_rel, 4))
+        handoff(code, kernel=kernel, tail_targets=tail_targets)
 
     def kernel(self, name, stop):
         start, end = self.symbols[name], self.symbols[stop]
@@ -198,6 +270,10 @@ class Object:
 
 def prove(case):
     image, name, stop, count, same, expected = case
+    if same in ('b1', 'b1_32'):
+        steps, program = hybrid.prove_b1(image, is_32b=(same == 'b1_32'), entry=name, end=stop)
+        assert program == expected, (name, 'wrong B1 program')
+        return (name, count, same), steps
     # 'in place': one block that is input and last, written over the key (C1, C1u).
     steps, program = hybrid.prove_c1(image, count, same == 'in place', name, stop, input_is_last=bool(same))
     assert program == expected, (name, count, 'wrong C1 program')
@@ -297,8 +373,12 @@ def x86_image(dump, name, mac):
 
 
 def prove_x86(case):
-    from prove_x86 import prove_chunk_root
+    from prove_x86 import prove_chunk_root, prove_root32
     image, isa, pre, same, expected = case
+    if same == 'root32':
+        steps, program = prove_root32(image, isa)
+        assert program == expected, (isa, 'wrong x86 root32 program')
+        return (isa, pre, same), steps
     steps, program = prove_chunk_root(image, isa, pre, input_is_last=same)
     assert program == expected, (isa, pre, 'wrong x86 program')
     return (isa, pre, same), steps
@@ -409,46 +489,67 @@ def _setup_x86_call(code, assumptions):
 
 def prove_x86_call(start, code, relocs, kernel_name, mac):
     """Prove one x86-64 `call` shim: exact SysV kernel arguments and 32-byte
-    output copy on valid bounds, and panic on out-of-bounds prefix or last_len."""
-    m, saved, out_reg, plen, llen, flags = _setup_x86_call(code, lambda p, l: [ULT(p, 16), ULE(l, 64)])
-    ret_bytes = [BitVec(f'kout_{i}', 8) for i in range(32)]
-    pc, called = start, False
-    for _ in range(300):
-        mnem, ops, nxt = code[pc]
-        if mnem == 'call':
-            assert not called, 'multiple kernel calls'
-            assert pc in relocs and _kernel_reloc_ok(relocs[pc], kernel_name, mac), (relocs.get(pc), kernel_name)
-            assert isinstance(m.x['rsp'], arm.Ptr) and m.x['rsp'].region == 'stack' and m.x['rsp'].offset % 16 == 0, 'misaligned stack at call'
-            assert _ptr_eq(m.x['rdi'], 'prefix', 0), ('wrong prefix arg', m.x['rdi'])
-            assert _ptr_eq(m.x['rsi'], 'key', 0), ('wrong key arg', m.x['rsi'])
-            assert _ptr_eq(m.x['rdx'], 'last', 0), ('wrong last arg', m.x['rdx'])
-            want_packed = ZeroExt(56, flags) | (ZeroExt(56, llen) << 8) | (plen << 16)
-            solver = Solver()
-            solver.set(timeout=5000)
-            solver.add(*m.assumptions, m.x['rcx'] != want_packed)
-            assert solver.check() == unsat, 'packed argument differs'
-            out_ptr = m.x['r8']
-            assert isinstance(out_ptr, arm.Ptr) and out_ptr.region == 'stack' and m.x['rsp'].offset <= out_ptr.offset and out_ptr.offset + 32 <= 4096 - 24, out_ptr
-            for i in range(32):
-                m.store(out_ptr + i, ret_bytes[i], 1)
-            for r in X86_CALLER:
-                m.x[r] = BitVec(f'clob_{r}', 64)
-            m.v = {i: [BitVec(f'cv{i}_{j}', 32) for j in range(16)] for i in range(16)}
-            called, pc = True, nxt
-            continue
-        assert pc not in relocs, f'unexpected relocation on valid path: {relocs[pc]}'
-        pc = m.step_at(pc)
-        if pc == 'ret':
-            break
-    assert called and pc == 'ret', 'shim did not call kernel and return'
-    assert _ptr_eq(m.x['rsp'], 'stack', 4096 - 16), 'stack not restored'
-    for r, v in saved.items():
-        assert m.x[r].eq(v), ('callee-saved clobbered', r)
-    assert set(out_reg.bytes) == set(range(32)), 'output not completely written'
-    solver = Solver()
-    solver.set(timeout=5000)
-    solver.add(Or(*(out_reg.bytes[i] != ret_bytes[i] for i in range(32))))
-    assert solver.check() == unsat, 'output copy differs'
+    output copy across all valid bounds (partitioned into `(plen==0, llen==32)`,
+    `(plen==0, llen!=32, llen<=64)`, and `(1<=plen<16, llen<=64)` so either the
+    proved `root32` fast path or `chunk_root` is accepted only where sound), and
+    panic on out-of-bounds prefix or last_len."""
+    root32_name = kernel_name.removesuffix('_chunk_root') + '_root32' if kernel_name.endswith('_chunk_root') else None
+    valid_cases = [
+        ('root32_eligible', lambda p, l: [p == 0, l == 32], True),
+        ('prefix0_other', lambda p, l: [p == 0, l != 32, ULE(l, 64)], False),
+        ('prefix_pos', lambda p, l: [p != 0, ULT(p, 16), ULE(l, 64)], False),
+    ]
+    for tag, conds, allow_root32 in valid_cases:
+        m, saved, out_reg, plen, llen, flags = _setup_x86_call(code, conds)
+        ret_bytes = [BitVec(f'kout_{tag}_{i}', 8) for i in range(32)]
+        pc, called = start, False
+        for _ in range(300):
+            mnem, ops, nxt = code[pc]
+            if mnem == 'call':
+                assert not called, (tag, 'multiple kernel calls')
+                assert pc in relocs, (tag, 'unrelocated call')
+                is_chunk_root = _kernel_reloc_ok(relocs[pc], kernel_name, mac)
+                is_root32 = allow_root32 and root32_name is not None and _kernel_reloc_ok(relocs[pc], root32_name, mac)
+                assert is_chunk_root or is_root32, (tag, relocs.get(pc), kernel_name)
+                assert isinstance(m.x['rsp'], arm.Ptr) and m.x['rsp'].region == 'stack' and m.x['rsp'].offset % 16 == 0, 'misaligned stack at call'
+                if is_root32:
+                    assert _ptr_eq(m.x['rdi'], 'last', 0), ('wrong root32 input arg', m.x['rdi'])
+                    assert _ptr_eq(m.x['rsi'], 'key', 0), ('wrong root32 key arg', m.x['rsi'])
+                    solver = Solver()
+                    solver.set(timeout=5000)
+                    solver.add(*m.assumptions, Or(m.x['rcx'] != ZeroExt(56, flags)))
+                    assert solver.check() == unsat, 'root32 flags argument differs'
+                else:
+                    assert _ptr_eq(m.x['rdi'], 'prefix', 0), ('wrong prefix arg', m.x['rdi'])
+                    assert _ptr_eq(m.x['rsi'], 'key', 0), ('wrong key arg', m.x['rsi'])
+                    assert _ptr_eq(m.x['rdx'], 'last', 0), ('wrong last arg', m.x['rdx'])
+                    want_packed = ZeroExt(56, flags) | (ZeroExt(56, llen) << 8) | (plen << 16)
+                    solver = Solver()
+                    solver.set(timeout=5000)
+                    solver.add(*m.assumptions, m.x['rcx'] != want_packed)
+                    assert solver.check() == unsat, 'packed argument differs'
+                out_ptr = m.x['r8']
+                assert isinstance(out_ptr, arm.Ptr) and out_ptr.region == 'stack' and m.x['rsp'].offset <= out_ptr.offset and out_ptr.offset + 32 <= 4096 - 24, out_ptr
+                for i in range(32):
+                    m.store(out_ptr + i, ret_bytes[i], 1)
+                for r in X86_CALLER:
+                    m.x[r] = BitVec(f'clob_{tag}_{r}', 64)
+                m.v = {i: [BitVec(f'cv_{tag}_{i}_{j}', 32) for j in range(16)] for i in range(16)}
+                called, pc = True, nxt
+                continue
+            assert pc not in relocs, f'unexpected relocation on valid path {tag}: {relocs[pc]}'
+            pc = m.step_at(pc)
+            if pc == 'ret':
+                break
+        assert called and pc == 'ret', (tag, 'shim did not call kernel and return')
+        assert _ptr_eq(m.x['rsp'], 'stack', 4096 - 16), 'stack not restored'
+        for r, v in saved.items():
+            assert m.x[r].eq(v), ('callee-saved clobbered', r)
+        assert set(out_reg.bytes) == set(range(32)), 'output not completely written'
+        solver = Solver()
+        solver.set(timeout=5000)
+        solver.add(Or(*(out_reg.bytes[i] != ret_bytes[i] for i in range(32))))
+        assert solver.check() == unsat, 'output copy differs'
 
     # Out-of-bounds paths must reach panic_fmt without calling the kernel.
     for tag, conds in (('prefix>=16', lambda p, l: [UGE(p, 16), ULE(l, 64)]),
@@ -630,7 +731,7 @@ def x86_shims(source, folder, tools, target):
     sym = lambda n: '_' + n if mac else n
     dump = run(tools/'llvm-objdump', '-dr', '-M', 'intel', '--disassemble-symbols=' + sym('probe_pad_block'), obj)
     prove_pad_block(*x86_probe_symbol(dump.decode(), 'probe_pad_block', mac))
-    for variant, isa in (('sse41', 'sse41'), ('avx2', 'sse41'), ('avx512', 'avx512')):
+    for variant, isa in (('sse41', 'sse41'), ('avx2', 'avx2'), ('avx512', 'avx512')):
         pname = f'probe_call_{variant}'
         dump = run(tools/'llvm-objdump', '-dr', '-M', 'intel', '--disassemble-symbols=' + sym(pname), obj)
         prove_x86_call(*x86_probe_symbol(dump.decode(), pname, mac), f'blake3_servil_{isa}_chunk_root', mac)
@@ -652,7 +753,9 @@ def kernels(source, folder, tools, target, programs):
     cases = []
     if target == check.TARGET:
         names = ['_blake3_servil_hybrid_c1' + suffix for suffix in ('', 'u')]
-        lib, dep, obj = build(source, folder, tools, target, names)
+        b1_names = [('_blake3_servil_hybrid_b1', '_blake3_servil_hybrid_b1_end', 'b1'),
+                    ('_blake3_servil_hybrid_b1_32', '_blake3_servil_hybrid_b1_32_end', 'b1_32')]
+        lib, dep, obj = build(source, folder, tools, target, names + [n for n, _, _ in b1_names])
         kernel, shim = Object(tools, obj), arm_shims(source, folder, tools)
         for choice, suffix, name in zip(('false', 'true'), ('', 'u'), names, strict=True):
             stop = '_blake3_servil_hybrid_k1' + suffix + '_end'
@@ -662,22 +765,35 @@ def kernels(source, folder, tools, target, programs):
             cases.extend((image, name, stop, n, False, row) for n, row in enumerate(programs, 1))
             cases.append((image, name, stop, 1, True, programs[0]))
             cases.append((image, name, stop, 1, 'in place', programs[0]))
+        for name, stop, kind in b1_names:
+            image = kernel.kernel(name, stop)
+            cases.append((image, name, stop, 1, kind, programs[0]))
         return lib, dep, prove, cases
 
     mac = target == 'x86_64-apple-darwin'
     x86_shims(source, folder, tools, target)
-    names = {isa: f'blake3_servil_{isa}_chunk_root' for isa in ('sse41', 'avx512')}
-    symbols = ['_' + n if mac else n for n in names.values()]
+    isas = ('sse41', 'avx2', 'avx512')
+    names = {isa: f'blake3_servil_{isa}_chunk_root' for isa in isas}
+    r32_names = {isa: f'blake3_servil_{isa}_root32' for isa in isas}
+    symbols = ['_' + n if mac else n for n in (*names.values(), *r32_names.values())]
     # The one-block compression kernels are in the same archive member.
     lib, dep, obj = build(source, folder, tools, target, symbols + ['_' + n if mac else n for n in COMPRESS.values()])
     x86_compress(tools, obj, mac)
     section = '__text' if mac else '.text.blake3_servil_asm'
-    for (isa, name), symbol in zip(names.items(), symbols, strict=True):
+    for isa in isas:
+        name = names[isa]
+        symbol = '_' + name if mac else name
         dump = run(tools/'llvm-objdump', '-dr', '-M', 'intel', '-j', section, '--disassemble-symbols=' + symbol, obj)
         image = x86_image(dump.decode(), name, mac)
         print(symbol, len(image.text), 'bytes SHA-256', sha256(bytes(image.text.values())).hexdigest(), flush=True)
         cases.extend((image, isa, pre, False, row) for pre, row in enumerate(programs))
         cases.append((image, isa, 0, True, programs[0]))
+        r32_name = r32_names[isa]
+        r32_sym = '_' + r32_name if mac else r32_name
+        dump = run(tools/'llvm-objdump', '-dr', '-M', 'intel', '-j', section, '--disassemble-symbols=' + r32_sym, obj)
+        r32_image = x86_image(dump.decode(), r32_name, mac)
+        print(r32_sym, len(r32_image.text), 'bytes SHA-256', sha256(bytes(r32_image.text.values())).hexdigest(), flush=True)
+        cases.append((r32_image, isa, 0, 'root32', programs[0]))
     return lib, dep, prove_x86, cases
 
 
@@ -699,17 +815,17 @@ def main(work, jobs, target=check.TARGET):
     with tempfile.TemporaryDirectory(dir=work) as folder:
         lib, dep, worker, cases = kernels(source, Path(folder), tools, target, programs)
         expected = {(case[1], case[-3], case[-2]) for case in cases}
-        assert len(expected) == len(cases) == (36 if target == check.TARGET else 34)
+        assert len(expected) == len(cases) == (38 if target == check.TARGET else 54)
         for case, steps in workers.each(worker, cases, jobs):
             expected.remove(case)
             name, count, same = case
-            print(name, count, same if same == 'in place' else 'input=last' if same else 'separate', steps, flush=True)
+            print(name, count, same if same in ('in place', 'b1', 'b1_32', 'root32') else 'input=last' if same else 'separate', steps, flush=True)
         assert not expected, expected
         assert driver.inputs(source) == receipt['inputs'] == driver.inputs(driver.ROOT)
         assert driver.digest(source/'Cargo.lock') == receipt['inputs']['tools/release/Cargo.lock']
         archive = retain(lib, dep, work, Path(folder), host, target)
-        prefix = 'all four shims, both one-block in-place cases and ' if target == check.TARGET else 'pad_block (0..=64), 3 call shims, both one-block compression kernels with their shims and '
-        print(f'{target}: checked {prefix}34 separate-output kernel cases:', archive, 'SHA-256', driver.digest(archive))
+        prefix = 'all four shims, both one-block in-place cases, b1/b1_32 and ' if target == check.TARGET else 'pad_block (0..=64), 3 call shims, both one-block compression kernels with their shims, 3 root32 kernels and '
+        print(f'{target}: checked {prefix}{len(cases)} kernel cases:', archive, 'SHA-256', driver.digest(archive))
 
 
 if __name__ == '__main__':
