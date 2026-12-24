@@ -145,6 +145,8 @@ The throughput API, for power users.
   The hash in `mode` of the message of `len` bytes that starts `input`.
 - `fn hash_many<P: Prepared + ?Sized>(mode: Mode<'_>, batch: &P, out: &mut [[u8; 32]])`  
   The hashes of a `Batch`'s messages, in `mode`, on the calling thread.
+- `fn hash_many_keyed_one(keys: &[[u8; 32]], input: &[u8], out: &mut [[u8; 32]])`  
+  Hash one `input` slice under `keys.len()` independent 32-byte keys (`Mode::Keyed(&keys[i])`), writing one 32-byte digest per key into `out`.
 - `fn context_key(context: &str) -> ContextKey`  
   Hash a key-derivation context string and return a `ContextKey`.
 - `const fn level_of(len: u64) -> u32`  
@@ -238,9 +240,12 @@ fn on_this_core(self) -> Self
 fn hash(&self, input: &[u8]) -> Hash
 fn hash_many<P: Prepared + ?Sized>(&self, batch: &P, out: &mut [[u8; 32]])
 fn compress_at(&self, input: &[u8], counter: u64) -> Hash
+fn compress_many_at<const N: usize>(&self, inputs: &[[u8; N]], counters: &[u64], out: &mut [[u8; 32]])
 fn compress_many_at_trunc16<const N: usize>(&self, inputs: &[[u8; N]], counters: &[u64], out: &mut [[u8; 16]])
+fn compress_many_32_sequential(&self, inputs: &[[u8; 32]], start_counter: u64, out: &mut [[u8; 32]])
 fn compress_many_32_sequential_trunc16(&self, inputs: &[[u8; 32]], start_counter: u64, out: &mut [[u8; 16]])
 fn compress_counter_range(&self, input: &[u8], start_counter: u64, out: &mut [[u8; 32]])
+fn compress_counter_range_trunc16(&self, input: &[u8], start_counter: u64, out: &mut [[u8; 16]])
 fn compress_chains_16_trunc16(&self, init: &[[u8; 16]], base_counters: &[u64], steps: u32, out: &mut [[u8; 16]])
 fn compress_chains_16_strided_trunc16(&self, init: &[[u8; 16]], start_counter: u64, lane_stride: u32, steps: u32, out: &mut [[u8; 16]])
 fn compress_merkle_path_trunc16(&self, leaf: &[u8; 16], auth_path: &[[u8; 16]], leaf_index: u32, base_counter: u64, level_stride: u64) -> [u8; 16]

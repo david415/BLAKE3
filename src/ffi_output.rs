@@ -114,6 +114,33 @@ pub(crate) fn hash_padded_group<'a, const W: usize>(platform: Platform, count: u
     }
 }
 
+/// Hash one single-block (`0..=64` B) message under `keys.len()` independent
+/// 32-byte keys (`KEYED_HASH | CHUNK_START | CHUNK_END | ROOT`, counter `0`)
+/// using the x86-64 `output16` (AVX-512) / `output8` (AVX2) independent-CV
+/// kernels, returning how many digests were written.
+pub(crate) fn hash_many_keyed_one_block(
+    keys: &[[u8; crate::KEY_LEN]],
+    block: &[u8; BLOCK_LEN],
+    len: u8,
+    out: &mut [[u8; OUT_LEN]],
+    platform: Platform,
+) -> usize {
+    assert_eq!(keys.len(), out.len(), "one digest per key");
+    let width = lanes(platform);
+    for_each_output_group(out.len(), width, |start, count, lane_width| {
+        let mut cvs = [[0u32; 8]; 16];
+        for (j, key) in keys[start..start + count].iter().enumerate() {
+            cvs[j] = crate::platform::words_from_le_bytes_32(key);
+        }
+        let make = |j: usize| packed(block, &cvs[j], len, crate::KEYED_HASH);
+        if lane_width == 16 {
+            hash_padded_group::<16>(platform, count, make, &mut out[start..start + count]);
+        } else {
+            hash_padded_group::<8>(platform, count, make, &mut out[start..start + count]);
+        }
+    })
+}
+
 /// The whole and padded groups of `digests.len()` one-block messages (each
 /// `len` bytes of a 64-byte slot in `bytes`, zero past them: a batch's
 /// padding, or the remainder buffer `hash_packed` writes) that run on the

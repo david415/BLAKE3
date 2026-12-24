@@ -608,12 +608,6 @@ pub fn initialize_multithreaded(threads: Option<core::num::NonZeroUsize>) {
 /// let _ = th.find_counter_range_at(&[0u8; 32], 0, 1, 0, 0);
 /// ```
 /// ```compile_fail
-/// use blake3_servil::{Mode, throughput::TreeHasher};
-/// let th = TreeHasher::new(Mode::Plain);
-/// let mut out = [[0u8; 16]; 1];
-/// th.compress_counter_range_trunc16(&[0u8; 16], 0, &mut out);
-/// ```
-/// ```compile_fail
 /// use blake3_servil::throughput::TreeHasher;
 /// let _ = TreeHasher::root_output;
 /// ```
@@ -644,7 +638,7 @@ pub mod __private {
 pub mod throughput {
     pub use crate::block::{Batch, Block, OwnedBatch, Packed, Part, Prepared};
     pub use crate::pipeline::{Event, Lent, Limits, Message, Pipeline, ROOM_LEN, Room, block_on};
-    pub use blake3_servil_core::throughput::{Cv, LastCv, TreeHasher, context_key, hash_blocks, hash_each, hash_many, left_len, level_of};
+    pub use blake3_servil_core::throughput::{Cv, LastCv, TreeHasher, context_key, hash_blocks, hash_each, hash_many, hash_many_keyed_one, left_len, level_of};
 
     use crate::{Hash, Hasher, Mode, OUT_LEN};
 

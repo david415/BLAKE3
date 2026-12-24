@@ -47,6 +47,39 @@ pub(crate) fn hash_groups_arm(inputs: &[Input<'_>], out: &mut [[u8; OUT_LEN]]) -
     groups * 8
 }
 
+/// Hash one single-block (`0..=64` B) message under `keys.len()` independent
+/// 32-byte keys (`KEYED_HASH | CHUNK_START | CHUNK_END | ROOT`, counter `0`)
+/// using the AArch64 NEON 8-lane `neon_output8` kernel, returning how many
+/// digests were written (leaving `0..4` trailing keys for serial fallback).
+pub(crate) fn hash_many_keyed_one_block(
+    keys: &[[u8; crate::KEY_LEN]],
+    block: &[u8; crate::BLOCK_LEN],
+    len: u8,
+    out: &mut [[u8; OUT_LEN]],
+    _platform: Platform,
+) -> usize {
+    assert_eq!(keys.len(), out.len(), "one digest per key");
+    const PAD8_MIN: usize = 4;
+    let flags = crate::KEYED_HASH | crate::CHUNK_START | crate::CHUNK_END | crate::ROOT;
+    let mut done = 0usize;
+    while out.len() - done >= 8 {
+        let cvs: [[u32; 8]; 8] = core::array::from_fn(|j| crate::platform::words_from_le_bytes_32(&keys[done + j]));
+        let descs: [Input<'_>; 8] = core::array::from_fn(|j| Input::new(block, &cvs[j], len, flags));
+        hash_groups_arm(&descs, &mut out[done..done + 8]);
+        done += 8;
+    }
+    let rem = out.len() - done;
+    if rem >= PAD8_MIN {
+        let cvs: [[u32; 8]; 8] = core::array::from_fn(|j| crate::platform::words_from_le_bytes_32(&keys[done + j.min(rem - 1)]));
+        let descs: [Input<'_>; 8] = core::array::from_fn(|j| Input::new(block, &cvs[j], len, flags));
+        let mut scratch = [[0u8; OUT_LEN]; 8];
+        hash_groups_arm(&descs, &mut scratch);
+        out[done..done + rem].copy_from_slice(&scratch[..rem]);
+        done += rem;
+    }
+    done
+}
+
 /// Hash complete held stages without grouping by their keys.
 ///
 /// Small turns (`<= 4` stages) use `HeldWorkspace<4>` (3 KiB) so worker

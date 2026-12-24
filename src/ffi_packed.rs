@@ -670,8 +670,24 @@ fn hash_packed_tweak_groups_x86<const OUT: usize>(
                 kernel(input.as_ptr(), g9 as u64, key.as_ptr(), root_flags, outputs.as_mut_ptr().cast(), counters.as_ptr());
             }
             pre_done = g9 * 9;
-            if pre_done == outputs.len() {
+            let rem = outputs.len() - pre_done;
+            if rem == 0 {
                 return pre_done;
+            }
+            // When `p9` leaves `2..=7` lanes (e.g. `n = 11` for Option 3 FORS),
+            // finish in place with one overlapping 8-lane AVX2 call over the final
+            // 8 slots (`total >= 9 >= 8`) rather than stranding `rem < 3` lanes
+            // in scalar fallback.
+            if rem >= X86_PACKED_OVERLAP_MIN && rem < 8 {
+                let tail = outputs.len() - 8;
+                let k8 = avx2_packed_tweak_kernel(len);
+                crate::ran_kernel(k8 as *const ());
+                // Sound: `Platform::AVX2` verified AVX2; `pre_done >= 9` guarantees
+                // `outputs.len() >= 9 >= 8`; overlapping lanes write identical bytes.
+                unsafe {
+                    k8(input[tail * len..].as_ptr(), 1, key.as_ptr(), root_flags, outputs[tail..].as_mut_ptr().cast(), counters[tail..].as_ptr());
+                }
+                return outputs.len();
             }
         }
     }
