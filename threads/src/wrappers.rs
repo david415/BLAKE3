@@ -157,9 +157,9 @@ impl Hasher {
     /// buffer directly for the hinted length (zero-allocation 8 KiB stack
     /// buffer under 8 KiB; from 8 KiB upward, a heap buffer rounded up to the
     /// next 4 KiB page — `(hint / 4096 + 1) * 4096` — so a single read reaches
-    /// EOF without a second syscall, capped at 64 KiB on non-AArch64 and 1 MiB
-    /// on AArch64 for SME2, growing up to that cap if the stream exceeds a low
-    /// hint). Without a hint,
+    /// EOF without a second syscall, rounded to 16 KiB multiples from 128 KiB
+    /// upward and capped at 256 KiB on non-AArch64 and 1 MiB on AArch64 for SME2,
+    /// growing up to the unhinted cap if the stream exceeds a low hint). Without a hint,
     /// starts on the 8 KiB stack buffer and promotes progressively (`64 KiB`,
     /// up to `1 MiB` on AArch64). Every byte read is hashed before returning
     /// an error.

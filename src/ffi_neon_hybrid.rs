@@ -682,24 +682,17 @@ fn ask_cores() -> bool {
 #[cfg(target_os = "linux")]
 fn midr_implementer() -> Option<u8> {
     use core::ffi::c_ulong;
-    #[cfg_attr(all(target_env = "musl", target_feature = "crt-static"), link(name = "c", kind = "static", modifiers = "-bundle"))]
-    #[cfg_attr(not(all(target_env = "musl", target_feature = "crt-static")), link(name = "c"))]
-    unsafe extern "C" {
-        fn getauxval(kind: c_ulong) -> c_ulong;
+    // AT_HWCAP from <elf.h>, HWCAP_CPUID from <asm/hwcap.h>.
+    const AT_HWCAP: c_ulong = 16;
+    const HWCAP_CPUID: c_ulong = 1 << 11;
+    // Sound: getauxval reads the process's own vector.
+    if unsafe { crate::os::getauxval(AT_HWCAP) } & HWCAP_CPUID == 0 {
+        return None;
     }
-    {
-        // AT_HWCAP from <elf.h>, HWCAP_CPUID from <asm/hwcap.h>.
-        const AT_HWCAP: c_ulong = 16;
-        const HWCAP_CPUID: c_ulong = 1 << 11;
-        // Sound: getauxval reads the process's own vector.
-        if unsafe { getauxval(AT_HWCAP) } & HWCAP_CPUID == 0 {
-            return None;
-        }
-        let midr: u64;
-        // Sound: with HWCAP_CPUID the kernel answers this read at EL0.
-        unsafe { core::arch::asm!("mrs {}, midr_el1", out(reg) midr, options(nomem, nostack, preserves_flags)) };
-        Some(u8::try_from((midr >> 24) & 0xff).expect("masked to 8 bits"))
-    }
+    let midr: u64;
+    // Sound: with HWCAP_CPUID the kernel answers this read at EL0.
+    unsafe { core::arch::asm!("mrs {}, midr_el1", out(reg) midr, options(nomem, nostack, preserves_flags)) };
+    Some(u8::try_from((midr >> 24) & 0xff).expect("masked to 8 bits"))
 }
 
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
@@ -739,33 +732,25 @@ pub fn sha3_detected() -> bool {
 
 #[cfg(target_vendor = "apple")]
 fn sha3_detect_uncached() -> bool {
-    use core::ffi::{c_char, c_int, c_void};
-    #[link(name = "c")]
-    unsafe extern "C" {
-        fn sysctlbyname(name: *const c_char, oldp: *mut c_void, oldlenp: *mut usize, newp: *mut c_void, newlen: usize) -> c_int;
-    }
+    use core::ffi::c_void;
     let mut value: u32 = 0;
     let mut size = core::mem::size_of::<u32>();
     // Sound: `c"hw.optional.arm.FEAT_SHA3"` is NUL-terminated, `value` and
     // `size` are live writable stack storage for a 4-byte sysctl query, and
     // `newp` is null with length 0.
-    let rc = unsafe { sysctlbyname(c"hw.optional.arm.FEAT_SHA3".as_ptr(), (&raw mut value).cast::<c_void>(), &raw mut size, core::ptr::null_mut(), 0) };
+    let rc =
+        unsafe { crate::os::sysctlbyname(c"hw.optional.arm.FEAT_SHA3".as_ptr(), (&raw mut value).cast::<c_void>(), &raw mut size, core::ptr::null_mut(), 0) };
     rc == 0 && value != 0
 }
 
 #[cfg(target_os = "linux")]
 fn sha3_detect_uncached() -> bool {
     use core::ffi::c_ulong;
-    #[cfg_attr(all(target_env = "musl", target_feature = "crt-static"), link(name = "c", kind = "static", modifiers = "-bundle"))]
-    #[cfg_attr(not(all(target_env = "musl", target_feature = "crt-static")), link(name = "c"))]
-    unsafe extern "C" {
-        fn getauxval(kind: c_ulong) -> c_ulong;
-    }
     // AT_HWCAP from <elf.h> and HWCAP_SHA3 from <asm/hwcap.h>.
     const AT_HWCAP: c_ulong = 16;
     const HWCAP_SHA3: c_ulong = 1 << 17;
     // Sound: `getauxval` reads the immutable auxiliary vector without dereferencing caller pointers.
-    let hwcap = unsafe { getauxval(AT_HWCAP) };
+    let hwcap = unsafe { crate::os::getauxval(AT_HWCAP) };
     (hwcap & HWCAP_SHA3) != 0
 }
 

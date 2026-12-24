@@ -58,8 +58,9 @@ fn rotation<const W: usize>(r: u32) -> [u32; W] {
 /// Precondition: the live chunk counters `counter..=counter + whole.len()`
 /// fit in `u64` (checked in debug builds); unused lanes past `whole.len()`
 /// wrap harmlessly and their outputs are discarded.
-fn hash_chunks_with_partial<const W: usize>(
-    run: fn(&mut Params<W>),
+/// Unsafe: caller guarantees CPU support for `kernel`.
+unsafe fn hash_chunks_with_partial<const W: usize>(
+    kernel: unsafe extern "sysv64" fn(*mut Params<W>),
     whole: &[&[u8; CHUNK_LEN]],
     partial: &[u8],
     key: &CVWords,
@@ -109,7 +110,9 @@ fn hash_chunks_with_partial<const W: usize>(
     for (lane, chunk) in whole.iter().enumerate() {
         p.msg[lane] = chunk.as_ptr();
     }
-    run(&mut p);
+    crate::ran_kernel(kernel as *const ());
+    // Sound: caller guarantees CPU support for `kernel`; every lane pointer and table entry in `p` is initialized.
+    unsafe { kernel(&mut p) };
     for lane in 0..=n {
         let words = if lane < n { &p.h } else { &p.snap };
         for (i, word) in words.iter().enumerate() {
@@ -188,103 +191,44 @@ pub(crate) fn try_hash_chunks_with_partial(
     true
 }
 
-/// Record and invoke the same partial-chunk assembly kernel pointer so
-/// `ran_kernel` cannot drift from the symbol actually executed.
-#[inline(always)]
-unsafe fn invoke_partial<const W: usize>(kernel: unsafe extern "sysv64" fn(*mut Params<W>), p: &mut Params<W>) {
-    crate::ran_kernel(kernel as *const ());
-    // Sound: caller guarantees CPU support for `kernel` and initialized `p`.
-    unsafe { kernel(p) };
-}
-
 /// [`hash_chunks_with_partial`] on four lanes: 1 to 3 whole chunks.
 /// Unsafe: the CPU must have SSE4.1.
 #[inline(never)]
 pub unsafe fn hash_chunks_with_partial_sse41(whole: &[&[u8; CHUNK_LEN]], partial: &[u8], key: &CVWords, counter: u64, flags: u8, out: &mut [u8]) {
-    hash_chunks_with_partial::<4>(
-        |p| {
-            // Sound: caller guarantees SSE4.1 support; `hash_chunks_with_partial` initialized all lane pointers.
-            unsafe { invoke_partial(blake3_servil_partial_sse41, p) }
-        },
-        whole,
-        partial,
-        key,
-        counter,
-        flags,
-        out,
-    )
+    // Sound: caller guarantees SSE4.1 support.
+    unsafe { hash_chunks_with_partial::<4>(blake3_servil_partial_sse41, whole, partial, key, counter, flags, out) }
 }
 
 /// [`hash_chunks_with_partial`] on eight lanes: 1 to 7 whole chunks.
 /// Unsafe: the CPU must have AVX2.
 #[inline(never)]
 pub unsafe fn hash_chunks_with_partial_avx2(whole: &[&[u8; CHUNK_LEN]], partial: &[u8], key: &CVWords, counter: u64, flags: u8, out: &mut [u8]) {
-    hash_chunks_with_partial::<8>(
-        |p| {
-            // Sound: caller guarantees AVX2 support; `hash_chunks_with_partial` initialized all lane pointers.
-            unsafe { invoke_partial(blake3_servil_partial_avx2, p) }
-        },
-        whole,
-        partial,
-        key,
-        counter,
-        flags,
-        out,
-    )
+    // Sound: caller guarantees AVX2 support.
+    unsafe { hash_chunks_with_partial::<8>(blake3_servil_partial_avx2, whole, partial, key, counter, flags, out) }
 }
 
 /// [`hash_chunks_with_partial`] on four EVEX AVX-512VL lanes: 1 to 3 whole chunks.
 /// Unsafe: the CPU must have AVX-512F and AVX-512VL.
 #[inline(never)]
 pub unsafe fn hash_chunks_with_partial_avx512_4(whole: &[&[u8; CHUNK_LEN]], partial: &[u8], key: &CVWords, counter: u64, flags: u8, out: &mut [u8]) {
-    hash_chunks_with_partial::<4>(
-        |p| {
-            // Sound: caller guarantees AVX-512F+VL support; `hash_chunks_with_partial` initialized all lane pointers.
-            unsafe { invoke_partial(blake3_servil_partial_avx512_4, p) }
-        },
-        whole,
-        partial,
-        key,
-        counter,
-        flags,
-        out,
-    )
+    // Sound: caller guarantees AVX-512F+VL support.
+    unsafe { hash_chunks_with_partial::<4>(blake3_servil_partial_avx512_4, whole, partial, key, counter, flags, out) }
 }
 
 /// [`hash_chunks_with_partial`] on eight EVEX AVX-512VL lanes: 1 to 7 whole chunks.
 /// Unsafe: the CPU must have AVX-512F and AVX-512VL.
 #[inline(never)]
 pub unsafe fn hash_chunks_with_partial_avx512_8(whole: &[&[u8; CHUNK_LEN]], partial: &[u8], key: &CVWords, counter: u64, flags: u8, out: &mut [u8]) {
-    hash_chunks_with_partial::<8>(
-        |p| {
-            // Sound: caller guarantees AVX-512F+VL support; `hash_chunks_with_partial` initialized all lane pointers.
-            unsafe { invoke_partial(blake3_servil_partial_avx512_8, p) }
-        },
-        whole,
-        partial,
-        key,
-        counter,
-        flags,
-        out,
-    )
+    // Sound: caller guarantees AVX-512F+VL support.
+    unsafe { hash_chunks_with_partial::<8>(blake3_servil_partial_avx512_8, whole, partial, key, counter, flags, out) }
 }
 
 /// [`hash_chunks_with_partial`] on sixteen EVEX AVX-512F lanes: 1 to 15 whole chunks.
 /// Unsafe: the CPU must have AVX-512F and AVX-512VL.
 #[inline(never)]
 pub unsafe fn hash_chunks_with_partial_avx512_16(whole: &[&[u8; CHUNK_LEN]], partial: &[u8], key: &CVWords, counter: u64, flags: u8, out: &mut [u8]) {
-    hash_chunks_with_partial::<16>(
-        |p| {
-            // Sound: caller guarantees AVX-512F+VL support; `hash_chunks_with_partial` initialized all lane pointers.
-            unsafe { invoke_partial(blake3_servil_partial_avx512_16, p) }
-        },
-        whole,
-        partial,
-        key,
-        counter,
-        flags,
-        out,
-    )
+    // Sound: caller guarantees AVX-512F+VL support.
+    unsafe { hash_chunks_with_partial::<16>(blake3_servil_partial_avx512_16, whole, partial, key, counter, flags, out) }
 }
 
 /// Exported entry point of the 4-lane SSE4.1 partial-chunk kernel for tests

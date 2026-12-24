@@ -196,6 +196,40 @@ fn compress4_short_mve(msg4: &[[u32; 4]; 16], block_len: u32, key: &CVWords, roo
     compress4_short_mve_at(msg4, block_len, [0; 4], key, root_flags)
 }
 
+#[cfg(blake3_cortex_m_mve)]
+#[inline(always)]
+fn mve_quad_indices(done: usize, total: usize) -> (usize, [usize; 4]) {
+    let take = (total - done).min(4);
+    (take, [done, done + 1, done + 2, if take == 4 { done + 3 } else { done + 2 }])
+}
+
+#[cfg(blake3_cortex_m_mve)]
+#[inline(always)]
+fn load_mve_lanes(input: &[u8], len: usize, idxs: [usize; 4], in_words: usize, msg4: &mut [[u32; 4]; 16]) {
+    assert!(in_words * 4 <= len, "in_words exceeds lane length");
+    for lane in 0..4 {
+        let msg = &input[idxs[lane] * len..][..len];
+        let base = msg.as_ptr();
+        for w in 0..in_words {
+            // Sound: `msg` has verified length `len` and `w * 4 + 4 <= len`.
+            msg4[w][lane] = unsafe { read_le_u32_unalign(base.add(w * 4)) };
+        }
+    }
+}
+
+#[cfg(blake3_cortex_m_mve)]
+#[inline(always)]
+fn store_mve_lanes<const OUT: usize>(cv4: &[[u32; 4]], done: usize, take: usize, outputs: &mut [[u8; OUT]]) {
+    let out_words = OUT / 4;
+    for lane in 0..take {
+        let dst = outputs[done + lane].as_mut_ptr();
+        for w in 0..out_words {
+            // Sound: `w * 4 + 4 <= OUT`, so `dst.add(w * 4)` is in-bounds of `[u8; OUT]`.
+            unsafe { write_le_u32_unalign(dst.add(w * 4), cv4[w][lane]) };
+        }
+    }
+}
+
 /// Hash contiguous 16-, 32-, or 64-byte messages in 4-lane Helium MVE
 /// quads (+ 3-message padded tail), writing full digests.
 #[cfg(blake3_cortex_m_mve)]
@@ -211,24 +245,10 @@ pub(crate) fn hash_packed_mve(input: &[u8], len: usize, key: &CVWords, root_flag
         crate::ran_kernel(hash_packed_mve as *const ());
     }
     while outputs.len() - done >= 3 {
-        let take = (outputs.len() - done).min(4);
-        let idxs = [done, done + 1, done + 2, if take == 4 { done + 3 } else { done + 2 }];
-        for lane in 0..4 {
-            let msg = &input[idxs[lane] * len..][..len];
-            let base = msg.as_ptr();
-            for w in 0..in_words {
-                // Sound: `msg` has verified length `len` and `w * 4 + 4 <= len`.
-                msg4[w][lane] = unsafe { read_le_u32_unalign(base.add(w * 4)) };
-            }
-        }
+        let (take, idxs) = mve_quad_indices(done, outputs.len());
+        load_mve_lanes(input, len, idxs, in_words, &mut msg4);
         let cv4 = compress4_short_mve(&msg4, len_u32, key, root_flags);
-        for lane in 0..take {
-            let dst = outputs[done + lane].as_mut_ptr();
-            for w in 0..OUT_LEN / 4 {
-                // Sound: each four-byte write stays within the full digest.
-                unsafe { write_le_u32_unalign(dst.add(w * 4), cv4[w][lane]) };
-            }
-        }
+        store_mve_lanes(&cv4, done, take, outputs);
         done += take;
     }
     done
@@ -250,7 +270,6 @@ pub(crate) fn hash_packed_tweak_mve<const OUT: usize>(
         return 0;
     }
     let in_words = len / 4;
-    let out_words = OUT / 4;
     let len_u32 = u32::try_from(len).expect("packed len <= 64");
     let mut msg4 = [[0u32; 4]; 16];
     let mut done = 0usize;
@@ -258,27 +277,13 @@ pub(crate) fn hash_packed_tweak_mve<const OUT: usize>(
         crate::ran_kernel(hash_packed_tweak_mve::<OUT> as *const ());
     }
     while outputs.len() - done >= 3 {
-        let take = (outputs.len() - done).min(4);
-        let idxs = [done, done + 1, done + 2, if take == 4 { done + 3 } else { done + 2 }];
+        let (take, idxs) = mve_quad_indices(done, outputs.len());
         if in_words > 0 {
-            for lane in 0..4 {
-                let msg = &input[idxs[lane] * len..][..len];
-                let base = msg.as_ptr();
-                for w in 0..in_words {
-                    // Sound: `msg` has verified length `len` and `w * 4 + 4 <= len`.
-                    msg4[w][lane] = unsafe { read_le_u32_unalign(base.add(w * 4)) };
-                }
-            }
+            load_mve_lanes(input, len, idxs, in_words, &mut msg4);
         }
         let c4 = [counters[idxs[0]], counters[idxs[1]], counters[idxs[2]], counters[idxs[3]]];
         let cv4 = compress4_short_mve_at(&msg4, len_u32, c4, key, root_flags);
-        for lane in 0..take {
-            let dst = outputs[done + lane].as_mut_ptr();
-            for w in 0..out_words {
-                // Sound: `w * 4 + 4 <= OUT`, so `dst.add(w * 4)` is in-bounds of `[u8; OUT]`.
-                unsafe { write_le_u32_unalign(dst.add(w * 4), cv4[w][lane]) };
-            }
-        }
+        store_mve_lanes(&cv4, done, take, outputs);
         done += take;
     }
     done
@@ -295,33 +300,17 @@ pub(crate) fn compress_chains_16_mve(init: &[[u8; 16]], base_counters: &[u64], s
         crate::ran_kernel(compress_chains_16_mve as *const ());
     }
     while out.len() - done >= 3 {
-        let take = (out.len() - done).min(4);
-        let idxs = [done, done + 1, done + 2, if take == 4 { done + 3 } else { done + 2 }];
-        for lane in 0..4 {
-            let base = init[idxs[lane]].as_ptr();
-            for w in 0..4 {
-                // Sound: `init[idxs[lane]]` is `[u8; 16]` and `w * 4 + 4 <= 16`.
-                msg4[w][lane] = unsafe { read_le_u32_unalign(base.add(w * 4)) };
-            }
-        }
+        let (take, idxs) = mve_quad_indices(done, out.len());
+        load_mve_lanes(init.as_flattened(), 16, idxs, 4, &mut msg4);
         let mut c4 = [base_counters[idxs[0]], base_counters[idxs[1]], base_counters[idxs[2]], base_counters[idxs[3]]];
         for _ in 0..steps {
             let cv4 = compress4_short_mve_at(&msg4, 16, c4, key, root_flags);
-            msg4[0] = cv4[0];
-            msg4[1] = cv4[1];
-            msg4[2] = cv4[2];
-            msg4[3] = cv4[3];
+            msg4[..4].copy_from_slice(&cv4[..4]);
             for c in &mut c4 {
                 *c = c.wrapping_add(1);
             }
         }
-        for lane in 0..take {
-            let dst = out[done + lane].as_mut_ptr();
-            for w in 0..4 {
-                // Sound: `out[done + lane]` is `[u8; 16]` and `w * 4 + 4 <= 16`.
-                unsafe { write_le_u32_unalign(dst.add(w * 4), msg4[w][lane]) };
-            }
-        }
+        store_mve_lanes(&msg4[..4], done, take, out);
         done += take;
     }
     done
