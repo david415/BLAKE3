@@ -648,6 +648,25 @@ pub(crate) fn hash_packed_tweak_groups<const OUT: usize>(
 }
 
 #[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn dispatch_tweak_tail<const OUT: usize, const W: usize>(
+    kernel: PackedTweakFn,
+    len: usize,
+    input: &[u8],
+    counters: &[u64],
+    key: &CVWords,
+    root_flags: u32,
+    outputs: &mut [[u8; OUT]],
+) {
+    match len {
+        16 => packed_tweak_tail::<16, OUT, W>(kernel, input, counters, key, root_flags, outputs),
+        32 => packed_tweak_tail::<32, OUT, W>(kernel, input, counters, key, root_flags, outputs),
+        64 => packed_tweak_tail::<64, OUT, W>(kernel, input, counters, key, root_flags, outputs),
+        _ => unreachable!("asserted len in {{16, 32, 64}}"),
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
 #[inline]
 fn hash_packed_tweak_groups_x86<const OUT: usize>(
     input: &[u8],
@@ -694,84 +713,26 @@ fn hash_packed_tweak_groups_x86<const OUT: usize>(
     let input = &input[pre_done * len..];
     let counters = &counters[pre_done..];
     let outputs = &mut outputs[pre_done..];
+    let k32 = avx512_packed_tweak_x32_kernel(len);
+    let k16 = avx512_packed_tweak_kernel(len);
+    let k8 = avx2_packed_tweak_kernel(len);
+    let call_tweak = |kernel: PackedTweakFn, out: &mut [[u8; OUT]], start: usize, groups: usize| {
+        crate::ran_kernel(kernel as *const ());
+        // Sound: caller verified CPU ISA (`AVX512`/`AVX2`); slices cover `W * groups` lanes from `start`.
+        unsafe { kernel(input[start * len..].as_ptr(), groups as u64, key.as_ptr(), root_flags, out[start..].as_mut_ptr().cast(), counters[start..].as_ptr()) };
+    };
     pre_done
         + run_packed_x86(
             outputs,
             platform,
             wide,
             true,
-            |outputs, start, groups| {
-                let kernel = avx512_packed_tweak_x32_kernel(len);
-                crate::ran_kernel(kernel as *const ());
-                // Sound: `Platform::AVX512` verified AVX-512F+VL; slices cover `32 * groups` lanes from `start`.
-                unsafe {
-                    kernel(
-                        input[start * len..].as_ptr(),
-                        groups as u64,
-                        key.as_ptr(),
-                        root_flags,
-                        outputs[start..].as_mut_ptr().cast(),
-                        counters[start..].as_ptr(),
-                    );
-                }
-            },
-            Some(|outputs: &mut [[u8; OUT]]| {
-                let kernel = avx512_packed_tweak_x32_kernel(len);
-                match len {
-                    16 => packed_tweak_tail::<16, OUT, 32>(kernel, input, counters, key, root_flags, outputs),
-                    32 => packed_tweak_tail::<32, OUT, 32>(kernel, input, counters, key, root_flags, outputs),
-                    64 => packed_tweak_tail::<64, OUT, 32>(kernel, input, counters, key, root_flags, outputs),
-                    _ => unreachable!("asserted len in {{16, 32, 64}}"),
-                }
-            }),
-            |outputs, start, groups| {
-                let kernel = avx512_packed_tweak_kernel(len);
-                crate::ran_kernel(kernel as *const ());
-                // Sound: `Platform::AVX512` verified AVX-512F+VL; slices cover `16 * groups` lanes from `start`.
-                unsafe {
-                    kernel(
-                        input[start * len..].as_ptr(),
-                        groups as u64,
-                        key.as_ptr(),
-                        root_flags,
-                        outputs[start..].as_mut_ptr().cast(),
-                        counters[start..].as_ptr(),
-                    );
-                }
-            },
-            |outputs| {
-                let kernel = avx512_packed_tweak_kernel(len);
-                match len {
-                    16 => packed_tweak_tail::<16, OUT, 16>(kernel, input, counters, key, root_flags, outputs),
-                    32 => packed_tweak_tail::<32, OUT, 16>(kernel, input, counters, key, root_flags, outputs),
-                    64 => packed_tweak_tail::<64, OUT, 16>(kernel, input, counters, key, root_flags, outputs),
-                    _ => unreachable!("asserted len in {{16, 32, 64}}"),
-                }
-            },
-            |outputs, start, groups| {
-                let kernel = avx2_packed_tweak_kernel(len);
-                crate::ran_kernel(kernel as *const ());
-                // Sound: `Platform::AVX2`/`AVX512` guarantees AVX2; slices cover `8 * groups` lanes from `start`.
-                unsafe {
-                    kernel(
-                        input[start * len..].as_ptr(),
-                        groups as u64,
-                        key.as_ptr(),
-                        root_flags,
-                        outputs[start..].as_mut_ptr().cast(),
-                        counters[start..].as_ptr(),
-                    );
-                }
-            },
-            |outputs| {
-                let kernel = avx2_packed_tweak_kernel(len);
-                match len {
-                    16 => packed_tweak_tail::<16, OUT, 8>(kernel, input, counters, key, root_flags, outputs),
-                    32 => packed_tweak_tail::<32, OUT, 8>(kernel, input, counters, key, root_flags, outputs),
-                    64 => packed_tweak_tail::<64, OUT, 8>(kernel, input, counters, key, root_flags, outputs),
-                    _ => unreachable!("asserted len in {{16, 32, 64}}"),
-                }
-            },
+            |o, s, g| call_tweak(k32, o, s, g),
+            Some(|o: &mut [[u8; OUT]]| dispatch_tweak_tail::<OUT, 32>(k32, len, input, counters, key, root_flags, o)),
+            |o, s, g| call_tweak(k16, o, s, g),
+            |o| dispatch_tweak_tail::<OUT, 16>(k16, len, input, counters, key, root_flags, o),
+            |o, s, g| call_tweak(k8, o, s, g),
+            |o| dispatch_tweak_tail::<OUT, 8>(k8, len, input, counters, key, root_flags, o),
         )
 }
 
