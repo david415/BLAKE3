@@ -8,7 +8,8 @@
 # (tools/ci-rust.sh stable), from a hash-checked rustup-init; OpenBSD,
 # which rustup does not serve, takes the system's packaged Rust. nextest
 # is the hash-checked release binary where one is published (FreeBSD
-# x86-64) and is built from crates.io, the same version, elsewhere.
+# x86-64) and is built from crates.io elsewhere (on OpenBSD, the newest
+# version its packaged Rust builds).
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -41,8 +42,11 @@ case "$os $arch" in
 		sh tools/ci-tools.sh nextest
 		;;
 	"NetBSD amd64")
-		# pkgin's coreutils supplies sha256sum as gsha256sum.
-		pkgin -y install curl git coreutils mozilla-rootcerts-openssl
+		# pkgsrc's binary packages for this release; coreutils supplies
+		# sha256sum as gsha256sum.
+		PKG_PATH=${PKG_PATH:-"https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$(uname -m)/$(uname -r | cut -d_ -f1)/All"}
+		export PKG_PATH
+		/usr/sbin/pkg_add curl git coreutils mozilla-rootcerts-openssl
 		mkdir -p "$HOME/bin"
 		ln -sf /usr/pkg/bin/gsha256sum "$HOME/bin/sha256sum"
 		PATH="$HOME/bin:/usr/pkg/bin:$PATH"
@@ -54,7 +58,8 @@ case "$os $arch" in
 	"OpenBSD amd64")
 		pkg_add rust git
 		rustc -vV
-		cargo install --locked cargo-nextest --version "$nextest_version"
+		# OpenBSD 7.8's Rust is 1.90; 0.9.128 is the newest nextest it builds.
+		cargo install --locked cargo-nextest --version 0.9.128
 		PATH="$HOME/.cargo/bin:$PATH"
 		export PATH
 		;;
