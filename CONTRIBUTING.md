@@ -150,8 +150,8 @@ share of the CPUs, and caps each test process's memory, so a runaway
 mutant cannot take the machine.
 
 CI (`.github/workflows/ci.yml`) runs the suites on Linux x86-64 and arm64
-(without SME2, and without SHA-3 under QEMU), FreeBSD, OpenBSD and NetBSD
-x86-64 in virtual machines, and macOS's C API, for
+(without SME2, and without SHA-3 under QEMU), FreeBSD x86-64 in a
+virtual machine, and macOS's C API, for
 every pull request, and by hand for a candidate that changes code for
 those targets. A build for any other target (32-bit x86/Windows,
 big-endian, WebAssembly and the rest) stops with a message naming
@@ -166,8 +166,8 @@ one CPU without SME2, warnings as errors, and compile checks for x86-64.
 The supported targets are Tier 1 64-bit Arm (Linux, macOS, bare-metal) and x86-64
 (Linux, Windows MSVC/GNU, bare-metal), plus Tier 2 Intel macOS (`x86_64-apple-darwin`,
 CI-tested on GitHub Actions Intel macOS), Windows AArch64 (build-verified MSVC/GNU),
-FreeBSD, OpenBSD, and NetBSD (x86-64 CI-tested in virtual machines, AArch64
-build-verified), 64-bit RISC-V (Linux, bare-metal), and Arm Cortex-M (Thumb-2 scalar and
+FreeBSD (x86-64 CI-tested in a virtual machine, AArch64 build-verified),
+OpenBSD and NetBSD (build-verified), 64-bit RISC-V (Linux, bare-metal), and Arm Cortex-M (Thumb-2 scalar and
 Helium MVE bare-metal), with the latest stable Rust (and any nightly feature
 BLAKE3-Servil chooses to use). Official BLAKE3 serves the rest.
 
