@@ -78,10 +78,6 @@ ARCHIVES: dict[tuple[str, str], dict[str, tuple[str, str]]] = {
 
 SUITES: dict[str, tuple[str, ...]] = {
     "aarch64": ("check.py",),
-    "x86-linux": ("x86_check.py", "x86_64-unknown-linux-gnu"),
-    "x86-macos": ("x86_check.py", "x86_64-apple-darwin"),
-    "stream-x86": ("stream_check.py", "x86_64-unknown-linux-gnu"),
-    "stream-x86-macos": ("stream_check.py", "x86_64-apple-darwin"),
     "hasher": ("hasher_check.py",),
     "extra": ("extra_check.py",),
     "threads": ("threads_check.py",),
@@ -90,8 +86,7 @@ SUITES: dict[str, tuple[str, ...]] = {
     "batch": ("batch_check.py",),
     "stdio": ("stdio_check.py",),
 }
-# A suite with no explicit target uses AArch64 Darwin. Don't assume a
-# Linux x86-64 host: two default suites cross-compile to that target too.
+# All remaining API proof suites target AArch64 Darwin.
 RUST_TARGETS = sorted({"aarch64-apple-darwin"} | {spec[1] for spec in SUITES.values() if len(spec) > 1})
 
 ENV_STRIP_EXACT = frozenset({
@@ -390,9 +385,7 @@ def ensure_cargo_cache(cargo_home: Path) -> None:
 
 
 def resolve_suites(choice: str) -> list[str]:
-    if choice == "all":
-        return [name for name in SUITES if name not in ("x86-macos", "stream-x86-macos")]
-    if choice == "all-targets":
+    if choice in ("all", "all-targets"):
         return list(SUITES)
     return [choice]
 
@@ -495,7 +488,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--controls", action="store_true", help="also run all planted semantic fault controls, regardless of --suite")
     parser.add_argument("--bootstrap-only", action="store_true", help="only provision and verify the pinned toolchain")
     parser.add_argument('--arm-chunk', action='store_true', help='also prove the Darwin release chunk call and kernels (requires z3)')
-    parser.add_argument('--x86-chunk', action='store_true', help='also prove the selected x86-64 release chunk kernels (requires z3)')
     parser.add_argument('--guarantee', action='store_true',
                         help='after the proofs, list each C2SP result for a public function and what it still assumes')
     parser.add_argument('--require-closed', action='store_true', help='with --guarantee, fail while any result has an assumed premise')
@@ -508,13 +500,8 @@ def main(argv: list[str] | None = None) -> int:
         chunks['aarch64'] = 'aarch64-apple-darwin'
     if args.require_closed and not args.guarantee:
         parser.error('--require-closed needs --guarantee')
-    if args.guarantee and (args.bootstrap_only or not any(SUITES[s][0] in ('check.py', 'x86_check.py') for s in suites)):
-        parser.error('--guarantee requires a run including aarch64, x86-linux or x86-macos')
-    if args.x86_chunk:
-        selected = {s: SUITES[s][1] for s in suites if SUITES[s][0] == 'x86_check.py'}
-        if not selected or args.bootstrap_only:
-            parser.error('--x86-chunk requires a run including x86-linux or x86-macos')
-        chunks.update(selected)
+    if args.guarantee and (args.bootstrap_only or not any(SUITES[s][0] == 'check.py' for s in suites)):
+        parser.error('--guarantee requires a run including the aarch64 suite')
 
     tc_dir = args.toolchain_dir.expanduser().resolve()
     tc_dir.mkdir(parents=True, exist_ok=True)
@@ -564,7 +551,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.path.insert(0, str(API))
             import guarantee
             # Per suite: the archive check of one target says nothing about another.
-            ran = {suite: {'arm-chunk' if suite == 'aarch64' else 'x86-chunk'} if suite in chunks else set() for suite in suites}
+            ran = {suite: {'arm-chunk'} if suite in chunks else set() for suite in suites}
             guarantee.main(out_dir, suites, ran, SUITES, args.require_closed)
         print(f"[verify] ALL {len(results)} suite(s) PASSED (dev + release + leanchecker + leanchecker-paranoid).")
         return 0

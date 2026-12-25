@@ -798,9 +798,8 @@ def kernels(source, folder, tools, target, programs):
 
 
 def main(work, jobs, target=check.TARGET):
-    import x86_check
-    assert jobs > 0 and target in (check.TARGET, *x86_check.ALLOWED_TARGETS)
-    driver = check if target == check.TARGET else x86_check
+    assert jobs > 0 and target == check.TARGET
+    driver = check
     source = work/'source'
     receipt = json.loads((work/'checked.json').read_bytes())
     assert receipt['target'] == target and receipt['profile'] == 'release'
@@ -815,17 +814,16 @@ def main(work, jobs, target=check.TARGET):
     with tempfile.TemporaryDirectory(dir=work) as folder:
         lib, dep, worker, cases = kernels(source, Path(folder), tools, target, programs)
         expected = {(case[1], case[-3], case[-2]) for case in cases}
-        assert len(expected) == len(cases) == (38 if target == check.TARGET else 54)
+        assert len(expected) == len(cases) == 38
         for case, steps in workers.each(worker, cases, jobs):
             expected.remove(case)
             name, count, same = case
-            print(name, count, same if same in ('in place', 'b1', 'b1_32', 'root32') else 'input=last' if same else 'separate', steps, flush=True)
+            print(name, count, same if same in ('in place', 'b1', 'b1_32') else 'input=last' if same else 'separate', steps, flush=True)
         assert not expected, expected
         assert driver.inputs(source) == receipt['inputs'] == driver.inputs(driver.ROOT)
         assert driver.digest(source/'Cargo.lock') == receipt['inputs']['tools/release/Cargo.lock']
         archive = retain(lib, dep, work, Path(folder), host, target)
-        prefix = 'all four shims, both one-block in-place cases, b1/b1_32 and ' if target == check.TARGET else 'pad_block (0..=64), 3 call shims, both one-block compression kernels with their shims, 3 root32 kernels and '
-        print(f'{target}: checked {prefix}{len(cases)} kernel cases:', archive, 'SHA-256', driver.digest(archive))
+        print(f'{target}: checked all four shims, both one-block in-place cases, b1/b1_32 and {len(cases)} kernel cases:', archive, 'SHA-256', driver.digest(archive))
 
 
 if __name__ == '__main__':

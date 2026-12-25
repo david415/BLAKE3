@@ -13,7 +13,6 @@ sys.path.insert(0, str(API))
 import check
 import guarantee
 import run as api_run
-import x86_check
 
 
 SERVICE = 'actual_api.RootCalls'
@@ -124,23 +123,17 @@ class GuaranteeTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'New.Premise'):
             guarantee.classify(['C1', 'New.Premise'], 'aarch64', set())
 
-    def test_the_x86_startup_result_assumes_no_detection(self):
-        premises = x86_check.CLAIMS['Launch.short']
-        # With the archive check of the same run nothing is left to assume.
-        self.assertEqual(guarantee.classify(premises, 'x86', {'x86-chunk'}),
-                         ({k: guarantee.PREMISES[k][2] for k in ('X86Chunk.Kernel', 'X86Chunk.Padding')}, {}))
-        self.assertNotIn('detected platform', guarantee.classify(premises, 'x86', set())[1])
+    def test_the_arm_startup_result_assumes_no_detection(self):
         self.assertEqual(guarantee.classify(check.CLAIMS['Launch.short'], 'aarch64', {'arm-chunk'})[1], {})
         # `Launch.long` supplies the bundle's `ready` field itself, so the report must not list it.
-        for family, driver, ran in (('aarch64', check, {'arm-chunk'}), ('x86', x86_check, {'x86-chunk'})):
-            checked, assumed = guarantee.classify(driver.CLAIMS['Launch.long'], family, ran)
-            self.assertFalse({'Ready', 'detected platform'} & (checked.keys() | assumed.keys()))
-            before = guarantee.classify(driver.CLAIMS['Entry.plain'], family, ran)
-            self.assertEqual(set(before[1]) - set(assumed), {'Ready'})
-            self.assertEqual(before[0], checked)
+        checked, assumed = guarantee.classify(check.CLAIMS['Launch.long'], 'aarch64', {'arm-chunk'})
+        self.assertFalse({'Ready', 'detected platform'} & (checked.keys() | assumed.keys()))
+        before = guarantee.classify(check.CLAIMS['Entry.plain'], 'aarch64', {'arm-chunk'})
+        self.assertEqual(set(before[1]) - set(assumed), {'Ready'})
+        self.assertEqual(before[0], checked)
 
     def test_every_declared_premise_is_classified_and_bundles_close(self):
-        for family, driver in (('aarch64', check), ('x86', x86_check)):
+        for family, driver in (('aarch64', check),):
             for claim, premises in driver.CLAIMS.items():
                 with self.subTest(family=family, claim=claim):
                     checked, assumed = guarantee.classify(premises, family, {'arm-chunk', 'x86-chunk'})
@@ -280,14 +273,11 @@ class GuaranteeTests(unittest.TestCase):
             stack.enter_context(redirect_stdout(StringIO()))
             stack.enter_context(redirect_stderr(StringIO()))
             base = ['--toolchain-dir', td, '--jobs', '1', '--guarantee']
-            arm, intel = {'arm-chunk'}, {'x86-chunk'}
+            arm = {'arm-chunk'}
             for i, (more, ran, closed) in enumerate((
                     (['--suite', 'aarch64'], {'aarch64': set()}, False),
                     (['--suite', 'aarch64', '--arm-chunk', '--require-closed'], {'aarch64': arm}, True),
-                    (['--suite', 'x86-linux', '--x86-chunk'], {'x86-linux': intel}, False),
-                    (['--suite', 'all-targets', '--arm-chunk'], {'aarch64': arm, 'x86-linux': set(), 'x86-macos': set()}, False),
-                    (['--suite', 'all-targets', '--arm-chunk', '--x86-chunk'],
-                     {'aarch64': arm, 'x86-linux': intel, 'x86-macos': intel}, False))):
+                    (['--suite', 'all-targets', '--arm-chunk'], {'aarch64': arm}, False))):
                 out = root / str(i)
                 self.assertEqual(api_run.main([*base, *more, '--out-dir', str(out)]), 0)
                 args = report.call_args.args

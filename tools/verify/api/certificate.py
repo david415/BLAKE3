@@ -168,19 +168,17 @@ def require_paths(names, declarations, bodies, edges, paths, *, code):
 
 
 def families(claims, definitions):
-    """Which family's extra paths apply. The startup results have the same names in both."""
+    """Whether the Arm64 entry paths apply."""
     shared = STARTUP_PATHS.keys() | {'Launch.short'}  # includes Launch.long
     arm = 'ChunkKernel.Calls' in definitions or bool((ARM_PATHS.keys() - shared) & set(claims))
-    x86 = PARTIAL in definitions or any(n.startswith('X86Chunk.') for n in (*claims, *definitions))
-    assert not (arm and x86), 'one export cannot be both families'
-    return arm, x86
+    return arm, False
 
 
 def inspect(path, claims, definitions):
     names = {0: ''}
     declarations = {}
-    arm, x86 = families(claims, definitions)
-    entry = arm or x86 or bool(PROOF_PATHS.keys() & set(claims)) or 'Entry.prepare' in definitions
+    arm, _ = families(claims, definitions)
+    entry = arm or bool(PROOF_PATHS.keys() & set(claims)) or 'Entry.prepare' in definitions
     bodies = {}
     # At most three outgoing expression edges; -1 empty and -2-i name i.
     edges = array('i')
@@ -245,10 +243,6 @@ def inspect(path, claims, definitions):
         if arm:
             paths.update(ARM_PATHS)
             code.update(ARM_CODE_PATHS)
-        if x86:
-            for root, targets in X86_PATHS.items():
-                paths[root] = paths.get(root, ()) + targets
-            code.update(X86_CODE_PATHS)
         assert paths.keys() <= set(claims) and code.keys() <= set(definitions)
         graph = names, declarations, bodies, edges
         result.update(proof_paths=require_paths(*graph, paths, code=False),

@@ -820,4 +820,4 @@ jobs:
         python3 -m venv --without-pip "$RUNNER_TEMP/env"
         py="$RUNNER_TEMP/env/bin/python"
         echo "$RUNNER_TEMP/z3" > "$("$py" -c 'import sysconfig;print(sysconfig.get_path("purelib"))')/solver.pth"
-        "$py" -I -B tools/verify/api/run.py --suite all --jobs 1 --arm-chunk --x86-chunk --guarantee ${{ github.event_name == 'schedule' && '--controls' || '' }}
+        "$py" -I -B tools/verify/api/run.py --suite all --jobs 1 --arm-chunk --guarantee ${{ github.event_name == 'schedule' && '--controls' || '' }}

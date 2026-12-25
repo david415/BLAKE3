@@ -92,11 +92,6 @@ COMMON = {
 NATIVE = COMMON | {
     'c/blake3_neon_hybrid_aarch64.S': '6f2762c62245a544fec056cf2773b16d8ccf2915c16598a0c96fc439fffa8200',
 }
-X86_NATIVE = COMMON | {
-    'c/blake3_chunk_root_x86-64_unix.S': '75d38111ebe34dc178c4c28bd8fdb6dc4955a270c7ce677aacaefb736dd8ef9a',
-    'tools/verify/prove_x86.py': '7b2625eb45fd62035be917cffa17d23c19f2f9f96377d345b5164518db0bee76',
-    'tools/verify/x86.py': 'bd2865c2e9b3f00d8e41b2c10a9afee20a30ef9ef96f8b57c089a17208082f0a',
-}
 
 
 def boundary(text, start, digest):
@@ -107,42 +102,21 @@ def boundary(text, start, digest):
     assert sha256(body.encode()).hexdigest() == digest, message
 
 
-def review_calls(root, arm):
+def review_calls(root, arm=True):
+    assert arm, 'x86-64 Aeneas suites were retired per #748'
     src = root / 'src'
     boundary((src/'platform.rs').read_text(), 'impl Drop for Sme2Turn {',
              '464ec49d3b9b9565a615296fefa41f26935dfabd9cafabc60dc3eb8cae7637f4')
     boundary((src/'trace.rs').read_text(), 'pub(crate) fn ran_kernel(',
              '7e201abdd2e838ca0565cbec0a3445abb72659d82cda509ba8bb3c3c83f83959')
-    if arm:
-        boundary((src/'lib.rs').read_text(), 'fn prefetch_cold(',
-                 '454e2ff47613686ee52bac7523e4e0e398a964ff614845a189c61c9aa9e66684')
-    else:
-        # The two callers above these shims are now extracted, not pinned.
-        chunk = (src/'ffi_chunk_root.rs').read_text()
-        boundary(chunk, "pub(crate) fn pad_block<'a>(", '3a1f338af3799e11f520624bfff3d836bba2642bc20d63f20ef4fb1952a67c6b')
-        boundary(chunk, 'unsafe fn load_under_16(', 'bdfbe671622278dd671552fe3790a06264b2b4d1312c4e5318c0e6bac9b78e56')
-        boundary(chunk, 'fn call(', '84886592e622fe37836301d531a848c58c23336ffec4f62d300907ad13cdb06b')
-        boundary(chunk, 'pub(crate) mod ffi {', 'c2a9670db3584233929f10077cfd175bce9de9333b55b8054dcc89869c041853')
-        # The one-block shims are proved to be tail calls in a probe build. Pin what that probe wraps.
-        for isa, digest in (('sse41', '5fd48d2e534f548af3d4d3c563919956f472a6300edc5f910e7662818cc220ff'),
-                            ('avx512', '0933b9b760a3fec1c15c516ae001abcdd6670b689672d6e651d4d8dda0a09dc4')):
-            shim = (src/f'ffi_{isa}.rs').read_text()
-            boundary(shim, 'pub unsafe fn compress_in_place(', digest)
-            assert shim.count(f'        pub fn blake3_servil_compress_in_place_{isa}(cv: *mut u32, block: *const u8, '
-                              'block_len: u8, counter: u64, flags: u8);\n') == 1, f'review native boundary: {isa} compress'
-        # `StackVec::as_slice` has a definition in x86/Api/FunsExternal.lean (the written prefix), not a
-        # service: pin the storage it describes and its two unsafe views.
-        stack = (src/'stack_vec.rs').read_text()
-        boundary(stack, 'pub(crate) struct StackVec<', 'e5454d000b333a8a7934875f6cd2486ab9e1328cf1ab91a6be818ab3d26cc34a')
-        boundary(stack, 'pub(crate) fn as_slice(&self) -> &[T] {', '098d6f47fc4b58d9278d86458dfd38a8d9dbf249f2551b0a30abc52896a1d7fb')
+    boundary((src/'lib.rs').read_text(), 'fn prefetch_cold(',
+             '454e2ff47613686ee52bac7523e4e0e398a964ff614845a189c61c9aa9e66684')
 
 
 def reviewed(root, inputs, *, arm=True):
     review_calls(root, arm)
-    for name, digest in (NATIVE if arm else X86_NATIVE).items():
+    for name, digest in NATIVE.items():
         assert inputs[name] == digest, f'review native evidence: {name}'
-    if not arm:
-        return
     startup = (root/'src/self_test.rs').read_text()
     boundary(startup, 'fn run_checks()', '093fbd9b9628487ac8c6824dd96065f29d0738010df9a9ed85b26df09dcb529e')
     boundary(startup, 'impl Drop for Failed {', '4072bd7d8ef838cd4f0eaffe0a0e8ebb43826896d45c69e71915a701580f7956')

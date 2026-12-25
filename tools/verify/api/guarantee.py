@@ -80,7 +80,7 @@ PREMISES = {
     'DomainOf': (BUNDLE, ('Serial.Lower',)),
     'context_key': (BUNDLE, ('Serial.Lower',)),
 }
-FAMILY = {'check.py': 'aarch64', 'x86_check.py': 'x86'}
+FAMILY = {'check.py': 'aarch64'}
 # A bundle that stands for a checked theorem: label -> (theorem, the definition its statement must name).
 # The theorem's declared premises must be exactly the bundle's members.
 DERIVED = {'C1out': ('ChunkKernel.one', 'Hot.C1out'),
@@ -330,7 +330,7 @@ def main(out_dir, suites, ran, scripts, require_closed=False):
         total, obliged, said = total + n, obliged + given, True
     print('[guarantee] not in this report: the incremental hasher, output reader and stream suites; translation, ABI and '
           'memory; and whether a theorem covers your inputs. Read the named theorem.', flush=True)
-    assert said, 'the guarantee report needs an entry suite (aarch64, x86-linux or x86-macos)'
+    assert said, 'the guarantee report needs an entry suite (aarch64)'
     print(f'[guarantee] {total} result(s) still rest on an assumed premise. {obliged} more rest only on the '
           "caller's obligation to have called `initialize()`.", flush=True)
     if require_closed and total:
