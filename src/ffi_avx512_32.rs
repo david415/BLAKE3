@@ -9,6 +9,55 @@ unsafe extern "sysv64" {
     fn blake3_servil_avx512_p16(inputs: *const *const u8, blocks: u64, key: *const u32, counter: u64, packed_flags: u64, out: *mut u8);
 }
 
+/// Raw-pointer 32-input entry supporting `.Lindices32` table `0..=3`
+/// (`0` = `0..31`, `1` = `i % 2`, `2` = `i % 4`, `3` = `i % 8`).
+///
+/// # Safety
+/// Caller verified AVX-512F; `inputs` points to 32 readable pointers each
+/// reaching `blocks * BLOCK_LEN` readable bytes; `blocks` in `1..=16`;
+/// `table <= 3`; `out` holds `32 * OUT_LEN` writable bytes.
+#[inline(always)]
+pub(crate) unsafe fn hash32_raw(
+    inputs: *const *const u8,
+    blocks: u64,
+    key: &CVWords,
+    counter: u64,
+    increment: IncrementCounter,
+    table: u8,
+    flags: u8,
+    start: u8,
+    end: u8,
+    out: *mut u8,
+) {
+    // Debug-only: internal hot-path raw FFI entry; callers guarantee `blocks in 1..=16` and `table <= 3`.
+    debug_assert!((1..=16).contains(&blocks) && table <= 3);
+    type Kernel = unsafe extern "sysv64" fn(*const *const u8, u64, *const u32, u64, u64, *mut u8);
+    let kernel: Kernel = if increment.yes() { blake3_servil_avx512_k32 } else { blake3_servil_avx512_p32 };
+    let packed = flags as u64 | (start as u64) << 8 | (end as u64) << 16 | (BLOCK_LEN as u64) << 24 | (table as u64) << 32;
+    crate::ran_kernel_width(kernel as *const (), 32);
+    // Sound: invariants documented on `hash32_raw`.
+    unsafe { kernel(inputs, blocks, key.as_ptr(), counter, packed, out) };
+}
+
+/// Raw-pointer 16-input entry (`p16`), optionally adding `.Lindices32` table
+/// `table` (`0` = fixed counter, `1` = `i % 2`, `2` = `i % 4`, `3` = `i % 8`;
+/// `table > 0` requires `counter == 0` so no 32-bit counter carry occurs).
+///
+/// # Safety
+/// Caller verified AVX-512F; `inputs` points to 16 readable pointers each
+/// reaching `blocks * BLOCK_LEN` readable bytes; `blocks` in `1..=16`;
+/// `table <= 3` (with `counter == 0` if `table > 0`); `out` holds `16 * OUT_LEN`
+/// writable bytes.
+#[inline(always)]
+pub(crate) unsafe fn hash16_raw(inputs: *const *const u8, blocks: u64, key: &CVWords, counter: u64, table: u8, flags: u8, start: u8, end: u8, out: *mut u8) {
+    // Debug-only: internal hot-path raw FFI entry; callers guarantee bounds and `counter == 0` for `table > 0`.
+    debug_assert!((1..=16).contains(&blocks) && table <= 3 && (table == 0 || counter == 0));
+    let packed = flags as u64 | (start as u64) << 8 | (end as u64) << 16 | (BLOCK_LEN as u64) << 24 | (table as u64) << 32;
+    crate::ran_kernel_width(blake3_servil_avx512_p16 as *const (), 16);
+    // Sound: invariants documented on `hash16_raw`.
+    unsafe { blake3_servil_avx512_p16(inputs, blocks, key.as_ptr(), counter, packed, out) };
+}
+
 /// Exactly 32 inputs, each 1..=16 whole blocks, and space for their CVs.
 /// Caller has detected AVX-512F. Initial counter increments wrap as u64.
 pub(crate) unsafe fn hash32<const N: usize>(
@@ -281,6 +330,82 @@ mod tests {
                 blake3_servil_avx512_k32(pointers.as_ptr(), blocks as u64, key.as_ptr(), counter, packed | pf_bit, out.as_mut_ptr());
             }
             assert_eq!(out, want, "pf_bit={pf_bit:#x}");
+        }
+    }
+
+    #[test]
+    fn k32_mod_tables_match_reference() {
+        if !crate::platform::avx512_detected() {
+            return;
+        }
+        let mut data = vec![[0u8; 1024]; 64];
+        for (i, chunk) in data.iter_mut().enumerate() {
+            for (j, b) in chunk.iter_mut().enumerate() {
+                *b = ((i * 37 + j * 13 + 7) & 0xff) as u8;
+            }
+        }
+        let ptrs: [*const u8; 32] = core::array::from_fn(|i| data[i].as_ptr());
+        let key = [0x12345678, 0x87654321, 2, 3, 4, 5, 6, 0xfedcba98];
+        for (table, modulus) in [(0u8, 32usize), (1, 2), (2, 4), (3, 8)] {
+            for counter in [0u64, u32::MAX as u64 - 3, u64::MAX - 3] {
+                let mut want = [0u8; 32 * OUT_LEN];
+                for (i, chunk) in data[..32].iter().enumerate() {
+                    let mut cv = key;
+                    let c = counter.wrapping_add((i % modulus) as u64);
+                    for (b, block) in chunk.chunks_exact(BLOCK_LEN).enumerate() {
+                        crate::platform::Platform::SSE41.compress_in_place(
+                            &mut cv,
+                            block.try_into().unwrap(),
+                            BLOCK_LEN as u8,
+                            c,
+                            16 | if b == 0 { 1 } else { 0 } | if b + 1 == 16 { 2 } else { 0 },
+                        );
+                    }
+                    for w in 0..8 {
+                        want[i * OUT_LEN + 4 * w..][..4].copy_from_slice(&cv[w].to_le_bytes());
+                    }
+                }
+                let mut got = [0xa5u8; 32 * OUT_LEN + 1];
+                // Sound: `ptrs` names 32 full chunks inside `data`, `key` is 8 words, `got` has 32 CVs + canary.
+                unsafe {
+                    hash32_raw(ptrs.as_ptr(), 16, &key, counter, IncrementCounter::Yes, table, 16, 1, 2, got.as_mut_ptr());
+                }
+                assert_eq!(&got[..32 * OUT_LEN], &want, "k32 table={table} counter={counter}");
+                assert_eq!(got[32 * OUT_LEN], 0xa5, "output canary");
+                // Also test packed_flags bit 34 (cross-tile prefetch) set alongside bits 33:32 (mod table)
+                // to verify masking isolates table index from bit 34 on both k32 and p16.
+                let packed_pf = 16u64 | (1 << 8) | (2 << 16) | ((BLOCK_LEN as u64) << 24) | ((table as u64) << 32) | (1u64 << 34);
+                let mut got_pf = [0xa5u8; 32 * OUT_LEN + 1];
+                // Sound: `ptrs` names 32 full chunks inside `data` (64 chunks allocated so +32000 prefetch stays in-bounds).
+                unsafe {
+                    blake3_servil_avx512_k32(ptrs.as_ptr(), 16, key.as_ptr(), counter, packed_pf, got_pf.as_mut_ptr());
+                }
+                assert_eq!(&got_pf[..32 * OUT_LEN], &want, "k32+pf table={table} counter={counter}");
+                assert_eq!(got_pf[32 * OUT_LEN], 0xa5, "k32+pf output canary");
+                if counter == 0 {
+                    for extra in [0u64, 1u64 << 34] {
+                        let packed16 = 16u64 | (1 << 8) | (2 << 16) | ((BLOCK_LEN as u64) << 24) | ((table as u64) << 32) | extra;
+                        let mut got16 = [0xa5u8; 16 * OUT_LEN + 1];
+                        // Sound: `ptrs` names 16 full chunks, `key` is 8 words, `got16` has 16 CVs + canary.
+                        unsafe {
+                            blake3_servil_avx512_p16(ptrs.as_ptr(), 16, key.as_ptr(), 0, packed16, got16.as_mut_ptr());
+                        }
+                        if table > 0 {
+                            assert_eq!(&got16[..16 * OUT_LEN], &want[..16 * OUT_LEN], "p16 table={table} extra={extra:#x}");
+                        }
+                        assert_eq!(got16[16 * OUT_LEN], 0xa5, "p16 output canary");
+                    }
+                    if table > 0 {
+                        let mut got16 = [0xa5u8; 16 * OUT_LEN + 1];
+                        // Sound: `ptrs` names 16 full chunks, `key` is 8 words, `got16` has 16 CVs + canary.
+                        unsafe {
+                            hash16_raw(ptrs.as_ptr(), 16, &key, 0, table, 16, 1, 2, got16.as_mut_ptr());
+                        }
+                        assert_eq!(&got16[..16 * OUT_LEN], &want[..16 * OUT_LEN], "hash16_raw table={table}");
+                        assert_eq!(got16[16 * OUT_LEN], 0xa5, "hash16_raw output canary");
+                    }
+                }
+            }
         }
     }
 

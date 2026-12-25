@@ -241,13 +241,14 @@ def wide_workers():
 
 
 
-def prove_wide(so, kernel, blocks, cross_tile_pf=False):
+def prove_wide(so, kernel, blocks, cross_tile_pf=False, mod_table=0):
     """blake3_servil_avx512_{k32,p32,p16}(inputs, blocks, key, counter,
     packed, out), the AArch64 kernel family's ABI (tools/gen_avx512_32.py):
-    input i, at inputs[i], is `blocks` blocks hashed from key at counter + i
-    (k32) or counter (p32, p16), the first block with flags | start, the
-    last with flags | end and block length last_len; its chaining value to
-    out[32 i..]. For every input byte, key, counter, flags and last_len."""
+    input i, at inputs[i], is `blocks` blocks hashed from key at counter + off(i)
+    (k32: i for table 0 or i % {2,4,8} for table 1..=3; p16: 0 for table 0 or
+    i % {2,4,8} with counter == 0 for table 1..=3; p32: 0), the first block with
+    flags | start, the last with flags | end and block length last_len; its
+    chaining value to out[32 i..]. For every input byte, key, counter, flags and last_len."""
     n, increment = WIDE[kernel]
     inputs = [byte_symbols(f"in{i}_", 64 * blocks) for i in range(n)]
     key = byte_symbols("key", 32)
@@ -259,21 +260,26 @@ def prove_wide(so, kernel, blocks, cross_tile_pf=False):
         for j in range(8):
             table.bytes[8 * i + j] = (Ptr(f"input{i}", 0), j)
     regions["table"] = table
-    counter = BitVec("counter", 64)
+    counter = BitVecVal(0, 64) if (mod_table > 0 and not increment) else BitVec("counter", 64)
     flags, start, end, last_len = u8("flags"), u8("start"), u8("end"), u8("last_len")
     packed = ZeroExt(32, Concat(last_len, end, start, flags))
+    if mod_table:
+        packed = packed | BitVecVal(mod_table << 32, 64)
     if cross_tile_pf:
         packed = packed | BitVecVal(1 << 34, 64)
     args = [Ptr("table", 0), BitVecVal(blocks, 64), Ptr("key", 0), counter, packed, Ptr("out", 0)]
     s = Setup(so, f"blake3_servil_avx512_{kernel}", regions, args)
-    d_row_facts(s.m, counter, n if increment else 1,
+    modulus = (None, 2, 4, 8)[mod_table]
+    span = modulus if mod_table else (n if increment else 1)
+    d_row_facts(s.m, counter, span,
                 [ZeroExt(24, flags | start | end), ZeroExt(24, flags | start), ZeroExt(24, flags | end), ZeroExt(24, flags),
                  ZeroExt(24, last_len), BitVecVal(64, 32)])
     m = s.run()
     out = m.regions["out"]
     if set(out.bytes) != set(range(32 * n)):
         raise Unproved("the output is not exactly written")
-    cvs = table_cvs(inputs, key, [counter + i if increment else counter for i in range(n)], flags, start, end, last_len, blocks)
+    ctrs = [counter + (i % modulus) for i in range(n)] if mod_table else [counter + i if increment else counter for i in range(n)]
+    cvs = table_cvs(inputs, key, ctrs, flags, start, end, last_len, blocks)
     for i in range(n):
         got = spec.words([out.bytes[32 * i + j] for j in range(32)])
         for w in range(8):
@@ -450,6 +456,9 @@ def cases(only):
     out += [(isa, "root32", None) for isa in ("sse41", "avx2", "avx512")]
     out += [("wide", "wide", (kernel, blocks)) for kernel in WIDE for blocks in range(1, 17)]
     out.append(("wide", "wide", ("k32", 16, True)))
+    for t in (1, 2, 3):
+        out.append(("wide", "wide", ("k32", 16, True, t)))
+        out.append(("wide", "wide", ("p16", 16, False, t)))
     for kisa in ("sse41", "avx2", "avx512_4", "avx512_8", "avx512_16"):
         for last in range(16):
             out.append(("partial", "partial", (kisa, last)))
@@ -480,6 +489,9 @@ def representative_cases():
     out += [(isa, "root32", None) for isa in ("sse41", "avx2", "avx512")]
     out += [("wide", "wide", (kernel, blocks)) for kernel in WIDE for blocks in range(1, 17)]
     out.append(("wide", "wide", ("k32", 16, True)))
+    for t in (1, 2, 3):
+        out.append(("wide", "wide", ("k32", 16, True, t)))
+        out.append(("wide", "wide", ("p16", 16, False, t)))
     return out
 
 
@@ -500,9 +512,11 @@ def prove_case(case):
             kisa, last = arg
             steps, what = prove_partial(so, kisa, last), f"{kisa}, snapshot after block {last}"
         elif kind == "wide":
-            kernel, blocks, pf = arg if len(arg) == 3 else (*arg, False)
-            suffix = ", cross-tile pf" if pf else ""
-            steps, what = prove_wide(so, kernel, blocks, cross_tile_pf=pf), f"{kernel}, {WIDE[kernel][0]} inputs of {blocks} blocks{suffix}"
+            kernel, blocks = arg[0], arg[1]
+            pf = arg[2] if len(arg) >= 3 else False
+            mod_table = arg[3] if len(arg) >= 4 else 0
+            suffix = (", cross-tile pf" if pf else "") + (f", table={mod_table}" if mod_table else "")
+            steps, what = prove_wide(so, kernel, blocks, cross_tile_pf=pf, mod_table=mod_table), f"{kernel}, {WIDE[kernel][0]} inputs of {blocks} blocks{suffix}"
         elif kind == "xof_many":
             steps, what = prove_xof_many(so, arg), f"xof_many, {arg} blocks"
         elif kind in ("compress", "xof"):

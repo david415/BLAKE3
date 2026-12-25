@@ -54,8 +54,14 @@ blake3_servil_avx512_p32:
     vmovdqa32 zmm6, zmm1
     test r10d, r10d
     jz .Lcounter32
-    vpaddd zmm2, zmm0, ZMMWORD PTR [rip + .Lindices32]
-    vpaddd zmm3, zmm0, ZMMWORD PTR [rip + .Lindices32 + 64]
+    mov rax, rbx
+    shr rax, 32
+    and eax, 3
+    shl rax, 7
+    lea r11, [rip + .Lindices32]
+    add r11, rax
+    vpaddd zmm2, zmm0, ZMMWORD PTR [r11]
+    vpaddd zmm3, zmm0, ZMMWORD PTR [r11 + 64]
     vpcmpud k1, zmm2, zmm0, 1
     vpcmpud k2, zmm3, zmm0, 1
     vpbroadcastd zmm4, r10d
@@ -921,12 +927,22 @@ blake3_servil_avx512_p16:
     vpbroadcastd zmm10, DWORD PTR [rip + .Liv32 + 4]
     vpbroadcastd zmm11, DWORD PTR [rip + .Liv32 + 8]
     vpbroadcastd zmm12, DWORD PTR [rip + .Liv32 + 12]
+    vpbroadcastd zmm15, edx
+    vpbroadcastd zmm24, eax
     vpbroadcastd zmm13, r9d
     mov rcx, r9
     shr rcx, 32
     vpbroadcastd zmm14, ecx
-    vpbroadcastd zmm15, edx
-    vpbroadcastd zmm24, eax
+    mov rcx, rbx
+    shr rcx, 32
+    and ecx, 3
+    test rcx, rcx
+    jz .Lctr16_done
+    shl rcx, 7
+    lea rax, [rip + .Lindices32]
+    add rax, rcx
+    vpaddd zmm13, zmm13, ZMMWORD PTR [rax]
+.Lctr16_done:
     mov r11d, 7
 .p2align 5
 .Lround16:
@@ -1262,6 +1278,9 @@ blake3_servil_avx512_p16:
 .p2align 6
 .Lindices32:
 .long 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+.long 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1
+.long 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3
+.long 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7
 .p2align 6
 .Lschedule32:
 .long 0, 64, 128, 192, 256, 320, 384, 448, 512, 576, 640, 704, 768, 832, 896, 960
