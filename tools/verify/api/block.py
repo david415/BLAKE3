@@ -4,8 +4,10 @@ import re
 
 ENTRY = ['throughput::context_key', 'convenience::hash', 'convenience::hash_with']
 ROOTS = ['throughput::TreeHasher::new', 'throughput::TreeHasher::on_this_core',
-         'throughput::TreeHasher::compress_at', 'Hash::as_bytes',
-         'throughput::TreeHasher::compress_many_at_trunc16']
+         'throughput::TreeHasher::compressor',
+         'throughput::Compressor::new', 'throughput::Compressor::on_this_core',
+         'throughput::Compressor::compress_at', 'Hash::as_bytes',
+         'throughput::Compressor::compress_many_at_trunc16']
 EXTERNS = {'self_test.ensure_slow.' + n: n for n in ('getpid', 'usleep')}
 CUTS = {'self_test::run_checks': 'self_test.run_checks',
         'prefetch_cold': 'prefetch_cold',

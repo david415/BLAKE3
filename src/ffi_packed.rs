@@ -1344,8 +1344,8 @@ pub(crate) mod tests {
     fn check_tweak_width<const N: usize>() {
         crate::initialize();
         let key = [0x60u8; 32];
-        let th = crate::throughput::TreeHasher::new(Mode::Keyed(&key));
-        let th_core = crate::throughput::TreeHasher::new(Mode::Keyed(&key)).on_this_core();
+        let th = crate::throughput::Compressor::new(Mode::Keyed(&key));
+        let th_core = crate::throughput::Compressor::new(Mode::Keyed(&key)).on_this_core();
         let mut key_words = [0u32; 8];
         for (w, ch) in key_words.iter_mut().zip(key.chunks_exact(4)) {
             *w = u32::from_le_bytes(ch.try_into().unwrap());

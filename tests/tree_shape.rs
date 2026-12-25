@@ -86,8 +86,8 @@ fn reused_context_and_material_match_official() {
                     let mut block = [0u8; 32];
                     xof.set_position(t * 64);
                     xof.fill(&mut block);
-                    assert_eq!(tree.compress_at(input, t).as_bytes(), &block, "raw XOF {len} {n} {t}");
-                    assert_eq!(local.compress_at(input, t).as_bytes(), &block, "local XOF {len} {n} {t}");
+                    assert_eq!(tree.compressor().compress_at(input, t).as_bytes(), &block, "raw XOF {len} {n} {t}");
+                    assert_eq!(local.compressor().compress_at(input, t).as_bytes(), &block, "local XOF {len} {n} {t}");
                 }
             }
         }

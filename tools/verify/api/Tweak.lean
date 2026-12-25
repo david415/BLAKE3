@@ -119,7 +119,7 @@ theorem bad_width (xs : Inputs n) (ts : S U64) (cv : CV) (f : U8) (ys : Outputs)
   simp [ffi_packed.compress_many_at_on, massert, bad.1, bad.2.1, bad.2.2]
 
 /-- The two length checks precede both the empty shortcut and the workers. -/
-theorem mismatch (startup : Ready host) (turns : HashAll.Available hot) (s : TreeHasher) (xs : Inputs n) (ts : S U64)
+theorem mismatch (startup : Ready host) (turns : HashAll.Available hot) (s : Compressor) (xs : Inputs n) (ts : S U64)
     (ys : Outputs) (width : Width n)
     (bad : xs.val.length ≠ ys.val.length ∨ ts.val.length ≠ ys.val.length) :
     s.compress_many_at_trunc16 xs ts ys = fail .panic := by
@@ -129,8 +129,8 @@ theorem mismatch (startup : Ready host) (turns : HashAll.Available hot) (s : Tre
     rcases bad with hx | ht
     · exact .inl (fun h => hx (congrArg UScalar.val h))
     · exact .inr (fun h => ht (congrArg UScalar.val h))
-  simp only [TreeHasher.compress_many_at_trunc16,TreeHasher.turn_if,domain.Domain.impl.key,
-    domain.Domain.impl.flags,selected s p hp,taken,platform.Sme2Turn.impl.platform,bind_ok,
+  simp only [Compressor.compress_many_at_trunc16,Compressor.turn_if,domain.Domain.impl.key,
+    domain.Domain.impl.flags,selected_compressor s p hp,taken,platform.Sme2Turn.impl.platform,bind_ok,
     ffi_packed.compress_many_at_on,allowed width,massert,decide_true, Bool.true_or, ↓reduceIte]
   by_cases h : xs.len = ys.len
   · have ne := guards.resolve_left (not_not.mpr h)
@@ -141,7 +141,7 @@ theorem mismatch (startup : Ready host) (turns : HashAll.Available hot) (s : Tre
     fit in usize, as it does for the represented Rust slices of these widths.
     The scalar suffix needs only the already used one-block contract. -/
 theorem many (startup : Ready host) (turns : HashAll.Available hot) (native : C1 host) (prefixes : Groups g)
-    (s : TreeHasher) (xs : Inputs n) (ts : S U64) (ys : Outputs) (width : Width n)
+    (s : Compressor) (xs : Inputs n) (ts : S U64) (ys : Outputs) (width : Width n)
     (nx : xs.val.length = ys.val.length) (nt : ts.val.length = ys.val.length)
     (fits : (xs.val.flatMap Std.Array.val).length ≤ Usize.max) :
     ∃ zs, s.compress_many_at_trunc16 xs ts ys = ok zs ∧ zs.val.length = xs.val.length ∧
@@ -150,8 +150,8 @@ theorem many (startup : Ready host) (turns : HashAll.Available hot) (native : C1
   obtain ⟨turn,taken⟩ := turns (if s.on_this_core then platform.Platform.NEON else p) (ys.len >= SME2_SIZED_BATCH)
   have gx : xs.len = ys.len := UScalar.eq_of_val_eq nx
   have gt : ts.len = ys.len := UScalar.eq_of_val_eq nt
-  simp only [TreeHasher.compress_many_at_trunc16,TreeHasher.turn_if,domain.Domain.impl.key,
-    domain.Domain.impl.flags,selected s p hp,taken,platform.Sme2Turn.impl.platform,bind_ok,
+  simp only [Compressor.compress_many_at_trunc16,Compressor.turn_if,domain.Domain.impl.key,
+    domain.Domain.impl.flags,selected_compressor s p hp,taken,platform.Sme2Turn.impl.platform,bind_ok,
     ffi_packed.compress_many_at_on,allowed width,massert,decide_true, Bool.true_or, gx,gt,↓reduceIte]
   by_cases emp : ys.val.length = 0
   · refine ⟨ys,?_,nx.symm,fun i hi => by omega⟩
@@ -173,7 +173,7 @@ theorem many (startup : Ready host) (turns : HashAll.Available hot) (native : C1
 /-- For counters below 2^58, a lane is also the 16-byte XOF window starting
     at 64 times that counter. No XOF interpretation is needed for other lanes. -/
 theorem xof (startup : Ready host) (turns : HashAll.Available hot) (native : C1 host) (prefixes : Groups g)
-    (s : TreeHasher) (xs : Inputs n) (ts : S U64) (ys : Outputs) (width : Width n)
+    (s : Compressor) (xs : Inputs n) (ts : S U64) (ys : Outputs) (width : Width n)
     (nx : xs.val.length = ys.val.length) (nt : ts.val.length = ys.val.length)
     (fits : (xs.val.flatMap Std.Array.val).length ≤ Usize.max) :
     ∃ zs, s.compress_many_at_trunc16 xs ts ys = ok zs ∧ zs.val.length = xs.val.length ∧

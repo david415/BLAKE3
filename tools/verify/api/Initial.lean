@@ -23,8 +23,8 @@ variable [host : Runtime] [pending : Pending] [hot : RootCalls]
 /-- Constructor through byte accessor. The Bool chooses whether to call
     on_this_core. The only observation after as_bytes is a change of byte type. -/
 noncomputable def call (m : Mode) (own : Bool) (x : S U8) (t : U64) : Result (List UInt8) := do
-  let s ← TreeHasher.new m
-  let s ← if own then TreeHasher.impl.on_this_core s else ok s
+  let s ← Compressor.new m
+  let s ← if own then Compressor.impl.on_this_core s else ok s
   let y ← s.compress_at x t
   let z ← Hash.as_bytes y
   ok (z.val.map byte)
@@ -59,6 +59,11 @@ theorem setup (mode : DomainOf host m k f) :
     ∃ d, TreeHasher.new m = ok ⟨d,false⟩ ∧ words d.key = k ∧ d.flags.val.toUInt32 = f := by
   obtain ⟨d,found,key,flags⟩ := load mode
   exact ⟨d,by rw [TreeHasher.new,found,bind_ok],key,flags⟩
+
+theorem setup_compressor (mode : DomainOf host m k f) :
+    ∃ d, Compressor.new m = ok ⟨d,false⟩ ∧ words d.key = k ∧ d.flags.val.toUInt32 = f := by
+  obtain ⟨d,found,key,flags⟩ := load mode
+  exact ⟨d,by rw [Compressor.new,found,bind_ok],key,flags⟩
 
 /-- `Mode::key` borrows the IV and leaves scratch unchanged for `Plain`.
     Every other mode writes the returned key, including a derived key. -/

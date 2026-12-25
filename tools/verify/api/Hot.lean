@@ -129,11 +129,11 @@ theorem hash (ready : Ready host) (native : C1out hot) (s : TreeHasher) (x : S U
     under their *separate* native contracts, including on a full block. -/
 theorem same (ready : Ready host) (unrolled : C1out hot) (packed : C1 host)
     (s : TreeHasher) (x : S U8) (h : x.val.length ≤ 64) :
-    s.hash x = s.compress_at x 0#u64 := by
+    s.hash x = Std.bind s.compressor (fun c => c.compress_at x 0#u64) := by
   obtain ⟨a,run,post⟩ := single unrolled x s.domain.key s.domain.flags h
-  obtain ⟨b,other,value⟩ := compress_at ready packed s x 0#u64 h
+  obtain ⟨b,other,value⟩ := compress_at ready packed ⟨s.domain, s.on_this_core⟩ x 0#u64 h
   obtain ⟨p,hp⟩ := ready
-  rw [route,ite_eq_left h,hp,bind_ok,run,other]
+  rw [route,ite_eq_left h,hp,bind_ok,run,TreeHasher.compressor,bind_ok,other]
   apply congrArg ok; apply Std.Array.ext
   apply (List.map_injective_iff.mpr (show Function.Injective byte from
     fun a b e => congrArg (fun u : UInt8 => (⟨u.toBitVec⟩ : U8)) e))

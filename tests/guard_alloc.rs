@@ -163,24 +163,24 @@ fn core_operations_never_overread_or_overwrite_under_guard_pages() {
         assert_eq!(packed64_out32[i], official(Mode::Plain, msg), "packed64 full32 {i}");
     }
 
-    let tree = TreeHasher::new(Mode::Plain);
+    let comp = TreeHasher::new(Mode::Plain).compressor();
     let in16: Vec<[u8; 16]> = (0..35).map(|i| core::array::from_fn(|j| low_byte(i * 11 + j))).collect();
     let ctrs: Vec<u64> = (0..35).map(|i| 0x0001_0000_FFFF_FFF0u64 + u64::try_from(i).unwrap()).collect();
     let mut out16 = vec![[0u8; 16]; 35];
-    tree.compress_many_at_trunc16(&in16, &ctrs, &mut out16);
+    comp.compress_many_at_trunc16(&in16, &ctrs, &mut out16);
     for i in 0..35 {
-        assert_eq!(out16[i], tree.compress_at(&in16[i], ctrs[i]).as_bytes()[..16], "tweak16 {i}");
+        assert_eq!(out16[i], comp.compress_at(&in16[i], ctrs[i]).as_bytes()[..16], "tweak16 {i}");
     }
     let in32: Vec<[u8; 32]> = (0..35).map(|i| core::array::from_fn(|j| low_byte(i * 17 + j * 3))).collect();
-    tree.compress_many_32_sequential_trunc16(&in32, 0x0001_0000_FFFF_FFF8, &mut out16);
+    comp.compress_many_32_sequential_trunc16(&in32, 0x0001_0000_FFFF_FFF8, &mut out16);
     for i in 0..35 {
-        assert_eq!(out16[i], tree.compress_at(&in32[i], 0x0001_0000_FFFF_FFF8 + u64::try_from(i).unwrap()).as_bytes()[..16], "seq32 {i}");
+        assert_eq!(out16[i], comp.compress_at(&in32[i], 0x0001_0000_FFFF_FFF8 + u64::try_from(i).unwrap()).as_bytes()[..16], "seq32 {i}");
     }
-    tree.compress_chains_16_trunc16(&in16, &ctrs, 3, &mut out16);
-    tree.compress_chains_16_strided_trunc16(&in16, 100, 16, 3, &mut out16);
+    comp.compress_chains_16_trunc16(&in16, &ctrs, 3, &mut out16);
+    comp.compress_chains_16_strided_trunc16(&in16, 100, 16, 3, &mut out16);
     let mut out32 = vec![[0u8; 32]; 35];
-    tree.compress_counter_range(&in16[0], 0x0001_0000_FFFF_FFF8, &mut out32);
+    comp.compress_counter_range(&in16[0], 0x0001_0000_FFFF_FFF8, &mut out32);
     for i in 0..35 {
-        assert_eq!(out32[i], *tree.compress_at(&in16[0], 0x0001_0000_FFFF_FFF8 + u64::try_from(i).unwrap()).as_bytes(), "range16 {i}");
+        assert_eq!(out32[i], *comp.compress_at(&in16[0], 0x0001_0000_FFFF_FFF8 + u64::try_from(i).unwrap()).as_bytes(), "range16 {i}");
     }
 }

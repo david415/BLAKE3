@@ -44,17 +44,17 @@ fn every_platform_constructor_before_initialize_panics() {
         let tree = blake3_servil_core::throughput::TreeHasher::new(blake3_servil_core::Mode::Plain).on_this_core();
         let _ = tree.hash(&[0u8; 65]);
     });
-    // Counter-tweaked BLINCS-0x63 TreeHasher methods must enforce initialize() even on empty slices.
-    assert_panic_contains("empty TreeHasher::compress_many_at_trunc16", "initialize()", || {
-        let tree = blake3_servil_core::throughput::TreeHasher::new(blake3_servil_core::Mode::Plain);
-        tree.compress_many_at_trunc16::<16>(&[], &[], &mut []);
+    // Counter-tweaked BLINCS-0x63 Compressor methods must enforce initialize() even on empty slices.
+    assert_panic_contains("empty Compressor::compress_many_at_trunc16", "initialize()", || {
+        let comp = blake3_servil_core::throughput::Compressor::new(blake3_servil_core::Mode::Plain);
+        comp.compress_many_at_trunc16::<16>(&[], &[], &mut []);
     });
-    assert_panic_contains("empty TreeHasher::compress_chains_16_strided_trunc16", "initialize()", || {
-        let tree = blake3_servil_core::throughput::TreeHasher::new(blake3_servil_core::Mode::Plain);
-        tree.compress_chains_16_strided_trunc16(&[], 0, 1, 0, &mut []);
+    assert_panic_contains("empty Compressor::compress_chains_16_strided_trunc16", "initialize()", || {
+        let comp = blake3_servil_core::throughput::Compressor::new(blake3_servil_core::Mode::Plain);
+        comp.compress_chains_16_strided_trunc16(&[], 0, 1, 0, &mut []);
     });
-    assert_panic_contains("empty TreeHasher::compress_counter_range", "initialize()", || {
-        let tree = blake3_servil_core::throughput::TreeHasher::new(blake3_servil_core::Mode::Plain);
-        tree.compress_counter_range(&[0u8; 16], 0, &mut []);
+    assert_panic_contains("empty Compressor::compress_counter_range", "initialize()", || {
+        let comp = blake3_servil_core::throughput::Compressor::new(blake3_servil_core::Mode::Plain);
+        comp.compress_counter_range(&[0u8; 16], 0, &mut []);
     });
 }

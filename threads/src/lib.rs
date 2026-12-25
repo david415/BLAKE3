@@ -746,7 +746,9 @@ pub mod __private {
 pub mod throughput {
     pub use crate::block::{Batch, Block, OwnedBatch, Packed, Part, Prepared};
     pub use crate::pipeline::{Event, Lent, Limits, Message, Pipeline, ROOM_LEN, Room, block_on};
-    pub use blake3_servil_core::throughput::{Cv, LastCv, TreeHasher, context_key, hash_blocks, hash_each, hash_many, hash_many_keyed_one, left_len, level_of};
+    pub use blake3_servil_core::throughput::{
+        Compressor, Cv, LastCv, TreeHasher, context_key, hash_blocks, hash_each, hash_many, hash_many_keyed_one, left_len, level_of,
+    };
 
     use crate::{Hash, Hasher, Mode, OUT_LEN};
 

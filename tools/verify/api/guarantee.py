@@ -25,8 +25,8 @@ RUST = 'actual_api.'
 # Callable public items. Type names and their fields are in most statements and say nothing.
 PUBLIC = ('convenience.hash', 'convenience.hash_with', 'convenience.hash_xof', 'throughput.hash_blocks',
           'throughput.hash_many', 'throughput.context_key', 'throughput.TreeHasher.hash',
-          'throughput.TreeHasher.root_hash', 'throughput.TreeHasher.compress_at',
-          'throughput.TreeHasher.compress_many_at_trunc16', 'initialize')
+          'throughput.TreeHasher.root_hash', 'throughput.Compressor.compress_at',
+          'throughput.Compressor.compress_many_at_trunc16', 'initialize')
 ARM, X86 = 'arm-chunk', 'x86-chunk'
 CHECKED, BUNDLE, ASSUMED, CALLER, STD = 'checked', 'bundle', 'assumed', 'caller', 'std'
 # Every label used by an entry driver. `X if Y` is reported as X.

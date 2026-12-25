@@ -28,7 +28,7 @@ PROOF_PATHS = {
                         'actual_api.convenience.hash_with', 'Blake3.DERIVE_KEY_MATERIAL'),
     'Entry.receiver': ('Entry.prepare', 'Entry.mode', 'OneBlock.setup', 'HashAll.hash', 'Backend.serial',
                        'actual_api.throughput.TreeHasher.hash'),
-    'Entry.window': ('OneBlock.derive', 'Entry.context', 'actual_api.throughput.TreeHasher.compress_at',
+    'Entry.window': ('OneBlock.derive', 'Entry.context', 'actual_api.throughput.Compressor.compress_at',
                      'Blake3.derive_key'),
 }
 # Require actual use of the publication and compression results. Unused

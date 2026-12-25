@@ -3,7 +3,7 @@
 //! and binary Merkle authentication path / forest walkers.
 //!
 //! The entry points here are internal `pub(crate)` dispatch helpers called by
-//! [`crate::throughput::TreeHasher`]; core `Packed<16/32/64>` and per-lane
+//! [`crate::throughput::Compressor`]; core `Packed<16/32/64>` and per-lane
 //! `compress_many_at_on` live in [`crate::ffi_packed`].
 
 #[cfg(target_arch = "aarch64")]
@@ -1449,8 +1449,8 @@ mod tests {
         for (w, ch) in key_words.iter_mut().zip(key.chunks_exact(4)) {
             *w = u32::from_le_bytes(ch.try_into().unwrap());
         }
-        let th = crate::throughput::TreeHasher::new(Mode::Keyed(&key));
-        let th_core = crate::throughput::TreeHasher::new(Mode::Keyed(&key)).on_this_core();
+        let th = crate::throughput::Compressor::new(Mode::Keyed(&key));
+        let th_core = crate::throughput::Compressor::new(Mode::Keyed(&key)).on_this_core();
         for len in [0usize, 1, 15, 16, 31, 32, 48, 64] {
             let mut input = std::vec![0u8; len];
             for (j, b) in input.iter_mut().enumerate() {
@@ -1520,8 +1520,8 @@ mod tests {
         for (w, ch) in key_words.iter_mut().zip(key.chunks_exact(4)) {
             *w = u32::from_le_bytes(ch.try_into().unwrap());
         }
-        let th = crate::throughput::TreeHasher::new(Mode::Keyed(&key));
-        let th_core = crate::throughput::TreeHasher::new(Mode::Keyed(&key)).on_this_core();
+        let th = crate::throughput::Compressor::new(Mode::Keyed(&key));
+        let th_core = crate::throughput::Compressor::new(Mode::Keyed(&key)).on_this_core();
         for start in [((0x9u64) << 54) | (0x60u64 << 46), 0x0001_0000_FFFF_FFCCu64, 0x0001_0000_FFFF_FFFEu64] {
             for stride in [0u32, 1, 4, 7] {
                 for steps in [0u32, 1, 3] {
@@ -1560,8 +1560,8 @@ mod tests {
         for (w, ch) in key_words.iter_mut().zip(key.chunks_exact(4)) {
             *w = u32::from_le_bytes(ch.try_into().unwrap());
         }
-        let th = crate::throughput::TreeHasher::new(Mode::Keyed(&key));
-        let th_core = crate::throughput::TreeHasher::new(Mode::Keyed(&key)).on_this_core();
+        let th = crate::throughput::Compressor::new(Mode::Keyed(&key));
+        let th_core = crate::throughput::Compressor::new(Mode::Keyed(&key)).on_this_core();
         for start in [((0x6u64) << 54) | (0x60u64 << 46), 0x0001_0000_FFFF_FFFAu64] {
             for count in [0usize, 1, 2, 3, 7, 8, 9, 11, 16, 17, 20, 22, 31, 32, 33, 40, 48, 64, 67] {
                 let mut inputs = std::vec![[0u8; 32]; count];
@@ -1642,7 +1642,7 @@ mod tests {
         // Public TreeHasher::compress_counter_range(&[], ...) API + causal SIMD dispatch witness:
         // on x86-64 (AVX2/AVX-512) and AArch64 (NEON/SME2), 64-lane empty-input range must stay
         // on SIMD `range0` kernels (at most 1 trailing scalar fallback vs 64 on pre-range0 code).
-        let th = crate::throughput::TreeHasher::new(Mode::Keyed(&key));
+        let th = crate::throughput::Compressor::new(Mode::Keyed(&key));
         let mut pub32 = std::vec![[0u8; 32]; 64];
         #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         let scalar_before = crate::COUNTED.with(|c| c[crate::Counted::CompressInPlace as usize].get());
@@ -1817,7 +1817,7 @@ mod tests {
         }
 
         // 3. Public TreeHasher APIs + causal witness (zero CompressInPlace on 16-lane FORS & 14-level HT on SIMD hosts).
-        let th = crate::throughput::TreeHasher::new(Mode::Keyed(&key)).on_this_core();
+        let th = crate::throughput::Compressor::new(Mode::Keyed(&key)).on_this_core();
         let leaf = [0xABu8; 16];
         let auth = [[0xCDu8; 16]; 14];
         #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
@@ -1859,7 +1859,7 @@ mod tests {
         // 4. Exercise >= 76-lane batches (triggers Apple SME2 sep-hybrid h18/h19 & AVX2 p9+p8 Frobenius).
         for count in [72usize, 76, 95, 113, 144] {
             let mut r0_out = std::vec![[0u8; 32]; count];
-            let th_bulk = crate::throughput::TreeHasher::new(Mode::Keyed(&key));
+            let th_bulk = crate::throughput::Compressor::new(Mode::Keyed(&key));
             th_bulk.compress_counter_range(&[], (0x8u64) << 54, &mut r0_out);
             for (i, got) in r0_out.iter().enumerate() {
                 assert_eq!(*got, ref_compress_at(&key_words, crate::KEYED_HASH, &[], ((0x8u64) << 54) + i as u64));
@@ -1891,7 +1891,7 @@ mod tests {
                 assert_eq!(q64_out[i], f[..16], "packed_tweak64 h19 count={count} i={i}");
             }
         }
-        let th_bulk = crate::throughput::TreeHasher::new(Mode::Keyed(&key));
+        let th_bulk = crate::throughput::Compressor::new(Mode::Keyed(&key));
         let mut out16_bulk = [[0u8; 16]; 16];
         th_bulk.compress_merkle_paths_trunc16(&records, 12, 11, &indices, Some(&leaf_ctrs), &node_bases, 1u64 << 11, &mut out16_bulk);
         assert_eq!(out16_bulk, out16, "bulk SME2 FORS 16x11 mismatch vs on_this_core");
@@ -1900,7 +1900,7 @@ mod tests {
     #[test]
     fn merkle_paths_single_lane_ignores_unused_stride_bytes() {
         crate::initialize();
-        let th = crate::throughput::TreeHasher::new(Mode::Plain);
+        let th = crate::throughput::Compressor::new(Mode::Plain);
         let leaf = [42u8; 16];
         let mut out = [[0u8; 16]];
         // Single lane (n == 1, height == 0) satisfies the documented contract even with

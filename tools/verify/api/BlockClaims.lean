@@ -11,8 +11,8 @@ theorem complete (startup : Ready host) (native : C1 host) (mode : DomainOf host
     (own : Bool) (x : S U8) (t : U64) :
     call m own x t = if x.val.length ≤ 64 then ok (root32 k f (bytes x.val) t.val.toUInt64)
       else fail .panic := by
-  obtain ⟨d,init,keys,flags⟩ := setup mode
-  have useCore : (if own then throughput.TreeHasher.impl.on_this_core ⟨d,false⟩ else ok ⟨d,false⟩) = ok ⟨d,own⟩ := by
+  obtain ⟨d,init,keys,flags⟩ := setup_compressor mode
+  have useCore : (if own then throughput.Compressor.impl.on_this_core ⟨d,false⟩ else ok ⟨d,false⟩) = ok ⟨d,own⟩ := by
     cases own <;> rfl
   simp only [call,init,bind_ok,useCore]
   split

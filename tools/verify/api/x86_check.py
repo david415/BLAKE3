@@ -40,7 +40,8 @@ AENEAS = 'nightly-2026.12.12-b89ab1e'
 
 ROOTS = [
     'throughput::TreeHasher::new', 'throughput::TreeHasher::on_this_core',
-    'throughput::TreeHasher::compress_at', 'Hash::as_bytes',
+    'throughput::Compressor::new', 'throughput::Compressor::on_this_core',
+    'throughput::Compressor::compress_at', 'Hash::as_bytes',
     'tree::wide', 'tree::root_children', 'tree::hash', 'tree::left_chunks',
     'throughput::level_of', 'throughput::Cv::at', 'throughput::LastCv::at',
     'throughput::Cv::unset', 'throughput::TreeHasher::root_hash', 'hash_serial_on',

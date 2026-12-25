@@ -593,16 +593,16 @@ fn single_threaded_calls_allocate_as_the_memory_section_says() {
     for (item, digest) in longs.iter().zip(&digests).take(5) {
         assert_eq!(*digest, *blake3::hash(&Block::bytes(item.0)[..item.1]).as_bytes());
     }
-    // Counter-tweaked BLINCS-0x63 primitives allocate nothing across Plain, Keyed, and TreeHasher.
+    // Counter-tweaked BLINCS-0x63 primitives allocate nothing across Plain, Keyed, and Compressor.
     let t_key = [0x7eu8; 32];
-    let t_tree = throughput::TreeHasher::new(Mode::Keyed(&t_key)).on_this_core();
+    let t_comp = throughput::Compressor::new(Mode::Keyed(&t_key)).on_this_core();
     let chain_in = vec![[0x3au8; 16]; 64];
     let mut chain_out = vec![[0u8; 16]; 64];
     let mut rng_out = vec![[0u8; 32]; 64];
     assert_eq!(
         counts(|| {
-            t_tree.compress_chains_16_strided_trunc16(&chain_in, 100, 16, 4, &mut chain_out);
-            t_tree.compress_counter_range(&[], 100, &mut rng_out);
+            t_comp.compress_chains_16_strided_trunc16(&chain_in, 100, 16, 4, &mut chain_out);
+            t_comp.compress_counter_range(&[], 100, &mut rng_out);
         }),
         Counts::default(),
         "counter-tweaked chains and counter range allocate nothing"
