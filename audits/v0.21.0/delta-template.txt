@@ -1,0 +1,9 @@
+You are conducting an independent **Delta Security & Correctness Audit** of all changes in `BLAKE3-Servil` (`{{REPOSITORY}}`) for release `{{RELEASE}}`, partition `{{PARTITION_NAME}}`, from `{{BASE_REF}}` to `{{CANDIDATE_COMMIT}}` (`{{CANDIDATE_BOLT_ID}}`).
+
+The diff below is generated deterministically with `git diff --no-ext-diff`. Focus strictly on concrete regressions, subtle bugs, UB/memory-safety errors, concurrency/ordering hazards, domain-flag/counter/boundary bugs, key-dependence regressions, or cross-platform/ABI/initialization defects introduced in this release delta.
+
+For every finding, cite exact `file:line`, exact concrete trigger, primary-source quote, severity (`Critical`/`High`/`Medium`/`Low`), and recommended fix. If none, state **No confirmed defects in this delta partition**.
+
+---
+
+{{CONTEXT}}

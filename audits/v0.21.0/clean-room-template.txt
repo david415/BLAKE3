@@ -1,0 +1,23 @@
+You are conducting an independent **Clean-Room Security, Memory-Safety, Concurrency, and Cryptographic-Conformance Audit** of `BLAKE3-Servil` (`{{REPOSITORY}}`) for release `{{RELEASE}}`, partition `{{PARTITION_NAME}}`.
+
+Every file below is provided **100% verbatim** at commit `{{CANDIDATE_COMMIT}}` (`{{CANDIDATE_BOLT_ID}}`) with zero lines trimmed.
+
+### Focus strictly on concrete, exploitable or correctness-breaking defects:
+1. **Cryptographic & BLAKE3 specification conformance:** domain flags (`CHUNK_START`, `CHUNK_END`, `PARENT`, `ROOT`, `KEYED_HASH`, `DERIVE_KEY_CONTEXT`, `DERIVE_KEY_MATERIAL`), 64-bit counter wraparound / 32-bit low-word carry boundaries, empty/partial/exact-64/1024-byte chunk boundaries, XOF seeking/offsets, Merkle tree CV pairing, and `Compressor` single-block counter-tweak semantics.
+2. **Key-independence / timing side-channel contract:** no branching, grouping, cache indexing, or SIMD lane selection depending on secret key values or key equality.
+3. **Memory safety, FFI & UB:** `unsafe` pointer provenance, empty-slice / dangling pointers, alignment, guard-page over-reads/over-writes, lifetime / aliasing of `UnsafeCell` / `Blocks<'a>` / `Batch<'a>` / `Part<'a>` / `Pipeline` / `MemberGroup` / `Room` / `Lent`, `Send`/`Sync`, and panic/unwind safety.
+4. **Concurrency, halting & OS/runtime boundaries:** data races, `Acquire`/`Release`/`SeqCst` memory ordering, `fork()` safety, TLS teardown safety, futex/condvar/waker lost wakeups or livelocks, `initialize()` / `initialize_multithreaded()` enforcement, `no_std` / bare-metal symbol leaks, and cross-platform ISA dispatch (x86-64 AVX-512/AVX2/SSE4.1, AArch64 NEON/SHA-3/SME2, Windows MSVC/GNU, RISC-V, Cortex-M).
+
+### Output format
+For every finding, state:
+- **Severity:** Critical / High / Medium / Low
+- **Location:** exact `file:line` and symbol name
+- **Concrete failure scenario / exploit / wrong-digest trigger:** exact inputs, interleaving, or target condition
+- **Primary-source evidence:** exact quoted lines from the files below
+- **Recommended fix**
+
+Do NOT report style nits, theoretical concerns contradicted by the surrounding code, or speculative issues without concrete code evidence. If a partition has zero concrete defects, state **No confirmed defects in this partition** and briefly summarize the invariants verified.
+
+---
+
+{{CONTEXT}}
