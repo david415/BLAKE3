@@ -36,7 +36,7 @@ pub(crate) fn copy_wide(mut reader: impl io::Read, hasher: &mut crate::convenien
         #[cfg(not(target_arch = "aarch64"))]
         let cap = {
             let c = usize::try_from(cap).unwrap_or(HINTED_MAX_HEAP_LEN).min(HINTED_MAX_HEAP_LEN);
-            if c >= 2 * MEDIUM_HEAP_LEN { ((c + STAGE_ALIGN - 1) & !(STAGE_ALIGN - 1)).min(HINTED_MAX_HEAP_LEN) } else { c }
+            if c > MEDIUM_HEAP_LEN { ((c + STAGE_ALIGN - 1) & !(STAGE_ALIGN - 1)).min(HINTED_MAX_HEAP_LEN) } else { c }
         };
         let mut buffer = std::vec![0u8; cap];
         return stream_heap(&mut reader, &mut buffer, 0, hasher);
@@ -199,8 +199,9 @@ mod test {
         h1m.update_reader(&mut r1m).unwrap();
         assert_eq!(h1m.finalize(), crate::convenience::hash(&d1m));
         assert_eq!(r1m.read_caps[0], expected_max, "1 MiB hint should request full hinted heap cap on first read: {:?}", r1m.read_caps);
+        assert!(r1m.read_caps.iter().all(|&c| c <= expected_max && c > 0), "unexpected subsequent read caps: {:?}", r1m.read_caps);
 
-        // On non-AArch64, hints >= 128 KiB align to 16 KiB (`STAGE_LEN`) multiples up to 256 KiB;
+        // On non-AArch64, hints > 64 KiB align to 16 KiB (`STAGE_ALIGN`) multiples up to 256 KiB;
         // on AArch64, 140_000 B keeps its page-rounded 140 KiB (143_360 B) capacity.
         let expected_140k = if cfg!(target_arch = "aarch64") { 143_360 } else { 144 * 1024 };
         let d140k: Vec<u8> = (0usize..140_000).map(|i| (i.wrapping_mul(19) ^ 0x3c) as u8).collect();
@@ -209,6 +210,15 @@ mod test {
         h140k.update_reader(&mut r140k).unwrap();
         assert_eq!(h140k.finalize(), crate::convenience::hash(&d140k));
         assert_eq!(r140k.read_caps[0], expected_140k, "140_000 B hint read cap mismatch: {:?}", r140k.read_caps);
+
+        // On non-AArch64, the 64..128 KiB hint band (e.g. 100_000 B) also aligns to 16 KiB multiples.
+        let expected_100k = if cfg!(target_arch = "aarch64") { 102_400 } else { 112 * 1024 };
+        let d100k: Vec<u8> = (0usize..100_000).map(|i| (i.wrapping_mul(29) ^ 0x51) as u8).collect();
+        let mut r100k = RecordingReader { rest: &d100k, read_caps: Vec::new() };
+        let mut h100k = crate::convenience::Hasher::new(crate::Mode::Plain, Some(d100k.len() as u64));
+        h100k.update_reader(&mut r100k).unwrap();
+        assert_eq!(h100k.finalize(), crate::convenience::hash(&d100k));
+        assert_eq!(r100k.read_caps[0], expected_100k, "100_000 B hint read cap mismatch: {:?}", r100k.read_caps);
 
         // Small hint (< 8 KiB) uses the zero-alloc 8 KiB stack buffer.
         let d100 = vec![0x42u8; 100];

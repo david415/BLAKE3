@@ -589,6 +589,7 @@ fn family() -> &'static Family {
 /// bytes (under a chunk) runs on `fam`: derived directly from `fam`'s chunk
 /// and parent kernel entries so prefetching can never drift from execution.
 fn prefetch_tree_code_for(fam: &Family, whole: usize, partial: usize, parent_values: usize, mut sink: impl FnMut((usize, usize))) {
+    let whole = whole.min(GROUP);
     if partial > 0 && fam.has_sha3 && partial_pays_for(whole, partial, fam.apple) {
         if whole == 1 {
             sink(fam.chunk_kernels[2].expect("chunk kernel 2 exists").code_range());
@@ -604,11 +605,12 @@ fn prefetch_tree_code_for(fam: &Family, whole: usize, partial: usize, parent_val
             sink(fam.chunk_kernels[n].expect("plan names an existing chunk kernel").code_range());
         }
     }
-    prefetch_parent_code_for(fam, parent_values.min(32), sink);
+    prefetch_parent_code_for(fam, parent_values, sink);
 }
 
 /// Prefetch the code that merges `values` chaining values to the root on `fam`.
-fn prefetch_parent_code_for(fam: &Family, mut values: usize, mut sink: impl FnMut((usize, usize))) {
+fn prefetch_parent_code_for(fam: &Family, values: usize, mut sink: impl FnMut((usize, usize))) {
+    let mut values = values.min(32);
     while values > 2 {
         for &n in fam.parent_plans[values / 2] {
             sink(fam.parent_kernels[n].expect("plan names an existing parent kernel").code_range());
@@ -1082,7 +1084,7 @@ fn partial_pays_for(n: usize, len: usize, apple: bool) -> bool {
 /// cold by `-1.5%` to `-14.3%` and on AmpereOne by `-7.0%` to `-17.5%`).
 /// On non-Apple cores, `q2` covers `n == 2` while `3..=15` use `OTHER_PLANS`.
 pub fn partial_pays(n: usize, len: usize) -> bool {
-    partial_pays_for(n, len, apple_cores())
+    sha3_detected() && partial_pays_for(n, len, apple_cores())
 }
 
 /// The chaining values of `chunks` (whole, at `counter` on) and of
@@ -1106,7 +1108,9 @@ pub unsafe fn hash_chunks_with_partial(
 ) {
     assert!(partial_covers(chunks.len()), "1 to 15 whole chunks but 10");
     assert!(!partial.is_empty() && partial.len() < CHUNK_LEN, "a partial chunk holds 1 to 1023 bytes");
+    assert!(chunks.len() != 1 || partial.len() > BLOCK_LEN, "n == 1 requires a partial chunk of more than one block (> 64 B)");
     assert!(out.len() >= (chunks.len() + 1) * OUT_LEN);
+    assert!(sha3_detected(), "hash_chunks_with_partial requires AArch64 SHA-3");
     // Ten whole chunks and more: the first ones through the usual plans,
     // so the q kernel takes the last nine or fewer.
     let lead = chunks.len().saturating_sub(9);
@@ -1125,7 +1129,6 @@ pub unsafe fn hash_chunks_with_partial(
         // `k2` (2-lane NEON `xar` pair, zero duplicate lane and zero stack copy),
         // then finish the whole chunk's remaining `16 - paired` blocks and the
         // partial chunk's single final block on `c1`.
-        assert!(partial.len() > BLOCK_LEN, "n == 1 requires a partial chunk of more than one block (> 64 B)");
         let paired = partial.len().div_ceil(BLOCK_LEN) - 1;
         let mut halfway = [0u8; 2 * OUT_LEN];
         let table = [chunks[0].as_ptr(), partial.as_ptr()];
@@ -1449,6 +1452,7 @@ pub unsafe fn hash_last_lanes(
         }
         return;
     }
+    assert!(sha3_detected(), "hash_last_lanes with count > 1 requires AArch64 SHA-3");
     let mut done = 0;
     for &size in LAST_PLANS[count] {
         let kernel = LAST_KERNELS[size].expect("an l kernel for every size a plan of two or more names");
@@ -1982,6 +1986,19 @@ mod test {
                     .chaining_value();
                 assert_eq!(&g_out.as_bytes()[2 * OUT_LEN..], &want_p, "guard n=2 partial plen={plen} at_end={at_end}");
             }
+        }
+    }
+
+    #[test]
+    fn prefetch_helpers_clamp_out_of_range_counts_without_panicking() {
+        let mut count = 0usize;
+        prefetch_tree_code_for(&PLAIN, GROUP + 5, 100, 99, |_| count += 1);
+        assert!(count > 0);
+        let mut pcount = 0usize;
+        prefetch_parent_code_for(&PLAIN, 99, |_| pcount += 1);
+        assert!(pcount > 0);
+        if !sha3_detected() {
+            assert!(!partial_pays(2, 100), "partial_pays must require SHA-3");
         }
     }
 }

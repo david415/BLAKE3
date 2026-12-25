@@ -10,6 +10,16 @@ pub fn compress_in_place(cv: &mut CVWords, block: &[u8; BLOCK_LEN], block_len: u
 pub fn compress_xof(cv: &CVWords, block: &[u8; BLOCK_LEN], block_len: u8, counter: u64, flags: u8) -> [u8; 64] {
     let out = compress_asm(cv, block, block_len, counter, flags);
     let mut bytes = [0u8; 64];
+    #[cfg(target_arch = "arm")]
+    {
+        let ptr = bytes.as_mut_ptr();
+        for (i, &word) in out.iter().enumerate() {
+            // Sound: `bytes` is 64 writable bytes and `i * 4 + 4 <= 64`;
+            // alignment-safe store preserves `CCR.UNALIGN_TRP = 1` safety.
+            unsafe { write_le_u32_unalign(ptr.add(i * 4), word) };
+        }
+    }
+    #[cfg(not(target_arch = "arm"))]
     for (i, word) in out.iter().enumerate() {
         bytes[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
     }
@@ -69,6 +79,16 @@ pub fn hash_many<const N: usize>(
             compress_in_place(&mut cv, block.try_into().expect("whole block"), blen, input_counter, block_flags);
         }
         let dest = &mut out[idx * OUT_LEN..(idx + 1) * OUT_LEN];
+        #[cfg(target_arch = "arm")]
+        {
+            let ptr = dest.as_mut_ptr();
+            for (i, &word) in cv.iter().enumerate() {
+                // Sound: `dest` is `OUT_LEN == 32` writable bytes and `i * 4 + 4 <= 32`;
+                // alignment-safe store preserves `CCR.UNALIGN_TRP = 1` safety.
+                unsafe { write_le_u32_unalign(ptr.add(i * 4), word) };
+            }
+        }
+        #[cfg(not(target_arch = "arm"))]
         for (i, word) in cv.iter().enumerate() {
             dest[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
         }

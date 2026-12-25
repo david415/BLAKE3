@@ -43,7 +43,7 @@ unsafe extern "C" {
     #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "riscv64")))]
     pub(crate) fn getauxval(kind: core::ffi::c_ulong) -> core::ffi::c_ulong;
 
-    #[cfg(all(target_arch = "aarch64", target_vendor = "apple"))]
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
     pub(crate) fn sysctlbyname(
         name: *const core::ffi::c_char,
         oldp: *mut core::ffi::c_void,

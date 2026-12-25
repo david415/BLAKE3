@@ -796,6 +796,7 @@ impl PipeStorage {
                 short_idx[n_short] = i;
                 n_short += 1;
             } else {
+                assert_ne!(slots[i], NONE, "custom member slot must be populated");
                 let tree = self.tree_for_worker(slots[i] as usize, true, use_sme2);
                 // Sound: the submission keeps each member's input bytes readable and
                 // its 32-byte digest slot writable until `group_completed` publishes.
@@ -808,7 +809,11 @@ impl PipeStorage {
         if n_short >= 2 {
             blake3_servil_core::__private::hash_independent_one_block(
                 n_short,
-                |j| self.tree_for(slots[short_idx[j]] as usize, true),
+                |j| {
+                    let s = slots[short_idx[j]];
+                    assert_ne!(s, NONE, "custom member slot must be populated");
+                    self.tree_for(s as usize, true)
+                },
                 |j| {
                     let m = members[short_idx[j]];
                     // Sound: each member's bytes stay readable until `group_completed` publishes.
@@ -823,7 +828,8 @@ impl PipeStorage {
         } else if n_short == 1 {
             let i = short_idx[0];
             let m = members[i];
-            let tree = self.tree_for(slots[i] as usize, true);
+            assert_ne!(slots[i], NONE, "custom member slot must be populated");
+            let tree = self.tree_for_worker(slots[i] as usize, true, use_sme2);
             // Sound: the submission keeps `m.input` readable and `m.out` writable until completion.
             let bytes = unsafe { core::slice::from_raw_parts(m.input, m.len) };
             let digest = *tree.hash(bytes).as_bytes();
@@ -2267,11 +2273,10 @@ impl<T, B, P> Pipeline<T, B, P> {
             None => self.open_new_group(slot, slot_mode, batch),
         };
         let idx = self.local_count;
+        assert!(slot_mode == self.local_group_mode, "open group mode must match member mode");
         self.bufs.local_members[idx] = Member { input, len, out };
         self.bufs.local_rooms[idx] = room;
-        if slot_mode == SlotMode::Custom {
-            self.bufs.local_slots[idx] = u32::try_from(slot).expect("slot fits u32");
-        }
+        self.bufs.local_slots[idx] = if slot_mode == SlotMode::Custom { u32::try_from(slot).expect("slot fits u32") } else { NONE };
         let after = idx + 1;
         let work_len = match batch {
             Some((_, slot)) => (len / slot).saturating_mul(slot.max(crate::BLOCK_LEN)),

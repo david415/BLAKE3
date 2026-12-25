@@ -1128,7 +1128,7 @@ fn sme2_detect_uncached() -> bool {
     }
 }
 
-#[cfg(all(target_arch = "aarch64", target_vendor = "apple"))]
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 fn sme2_reported() -> bool {
     use core::ffi::c_void;
     let mut value: u32 = 0;
@@ -1239,8 +1239,43 @@ fn riscv_rvv_reported() -> (bool, bool) {
         // `Zve32x` cores and full-`V` cores across Linux 6.4+. `vlenb >= 16` is checked
         // immediately afterward before advertising RVV capability.
         let has_zve32x = (pair.value & (RISCV_HWPROBE_IMA_V | RISCV_HWPROBE_EXT_ZVE32X)) != 0;
-        let has_zvkb = has_zve32x && (pair.value & RISCV_HWPROBE_EXT_ZVKB) != 0;
-        return (has_zve32x, has_zvkb);
+        if !has_zve32x {
+            return (false, false);
+        }
+        // Check Linux 6.5+ per-process vector access control (`PR_RISCV_V_GET_CONTROL`):
+        // `riscv_hwprobe` reports hardware capability even when `abi.riscv_v_default_allow=0`
+        // or `PR_RISCV_V_SET_CONTROL` disabled vector instructions for this process, in which
+        // case executing `csrr vlenb` would raise `SIGILL`. On pre-6.5 kernels `prctl` returns
+        // `-EINVAL`, in which case we keep `hwprobe`'s answer.
+        const SYS_PRCTL: usize = 167;
+        const PR_RISCV_V_GET_CONTROL: usize = 70;
+        const PR_RISCV_V_VSTATE_CTRL_CUR_MASK: isize = 0x3;
+        const PR_RISCV_V_VSTATE_CTRL_OFF: isize = 1;
+        const EINVAL: isize = 22;
+        let vctrl: isize;
+        // Sound: Linux `prctl(PR_RISCV_V_GET_CONTROL, 0, 0, 0, 0)` takes no pointers and
+        // returns either a non-negative bitmask or a negative errno.
+        unsafe {
+            core::arch::asm!(
+                "ecall",
+                in("a7") SYS_PRCTL,
+                inout("a0") PR_RISCV_V_GET_CONTROL => vctrl,
+                in("a1") 0usize,
+                in("a2") 0usize,
+                in("a3") 0usize,
+                in("a4") 0usize,
+                options(nostack),
+            );
+        }
+        if vctrl < 0 {
+            if vctrl != -EINVAL {
+                return (false, false);
+            }
+        } else if (vctrl & PR_RISCV_V_VSTATE_CTRL_CUR_MASK) == PR_RISCV_V_VSTATE_CTRL_OFF {
+            return (false, false);
+        }
+        let has_zvkb = (pair.value & RISCV_HWPROBE_EXT_ZVKB) != 0;
+        return (true, has_zvkb);
     }
 
     // Fallback for pre-6.4 Linux kernels lacking `riscv_hwprobe`: check AT_HWCAP 'V' bit.
@@ -1341,23 +1376,36 @@ mod detected_test {
 
     /// x86-64 feature flags live in the high byte of `DETECTED` (one atomic
     /// word and one cache line with `Platform::detect`) and never pollute the
-    /// low platform byte.
+    /// low platform byte. Runs in an isolated subprocess so mutating the
+    /// process-global `DETECTED` word cannot race parallel `cargo test` threads.
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn test_x86_features_cached_in_detected_high_byte() {
-        let fresh = super::read_x86_features();
-        assert_ne!(fresh & super::x86_bits::READ, 0);
-        // A high-byte bit without READ (e.g. test seed 0x0200) must still trigger
-        // a full CPUID read rather than returning an incomplete feature mask.
-        super::seed_high_bits_for_test(0x0200);
-        assert_eq!(super::x86_features(), fresh);
-        assert_eq!((super::high_bits_for_test() >> 8) as u8, fresh);
-        assert!(!super::is_initialized(), "feature query must not set low platform byte");
-        // After initialize(), both the high feature byte and low platform byte are set.
-        crate::initialize();
-        assert!(super::is_initialized());
-        assert_eq!((super::high_bits_for_test() >> 8) as u8, fresh);
-        assert_eq!(super::x86_features(), fresh);
+        const CHILD: &str = "BLAKE3_SERVIL_TEST_X86_DETECTED_CACHE";
+        if std::env::var_os(CHILD).is_some() {
+            let fresh = super::read_x86_features();
+            assert_ne!(fresh & super::x86_bits::READ, 0);
+            // A high-byte bit without READ (e.g. test seed 0x0200) must still trigger
+            // a full CPUID read rather than returning an incomplete feature mask.
+            super::seed_high_bits_for_test(0x0200);
+            assert_eq!(super::x86_features(), fresh);
+            assert_eq!((super::high_bits_for_test() >> 8) as u8, fresh);
+            assert!(!super::is_initialized(), "feature query must not set low platform byte");
+            // After initialize(), both the high feature byte and low platform byte are set.
+            crate::initialize();
+            assert!(super::is_initialized());
+            assert_eq!((super::high_bits_for_test() >> 8) as u8, fresh);
+            assert_eq!(super::x86_features(), fresh);
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(CHILD, "1")
+            .args(["--exact", "platform::detected_test::test_x86_features_cached_in_detected_high_byte", "--nocapture"])
+            .output()
+            .expect("spawn isolated x86 feature cache test");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "isolated x86 feature cache test failed: {out:?}");
+        assert!(stdout.contains("1 passed"), "isolated test filter matched zero tests: {stdout}");
     }
 
     /// `Platform::xof_many` rejects non-block-multiple output slices in every

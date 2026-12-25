@@ -129,7 +129,6 @@ unsafe fn read_le_u32_unalign(ptr: *const u8) -> u32 {
     }
 }
 
-#[cfg(blake3_cortex_m_mve)]
 #[inline]
 unsafe fn write_le_u32_unalign(ptr: *mut u8, word: u32) {
     if (ptr as usize) & 3 == 0 {
@@ -350,6 +349,9 @@ pub(crate) fn compress_merkle_paths_mve(
         }
         if let Some(lc) = leaf_counters {
             msg4[..4].copy_from_slice(&cur4);
+            // Clear stale words 4..8 left by a prior quad's Merkle levels so
+            // `compress4_short_mve_at` upholds its zero-high-words precondition.
+            msg4[4..8].fill([0u32; 4]);
             let c4 = [lc[idxs[0]], lc[idxs[1]], lc[idxs[2]], lc[idxs[3]]];
             let cv4 = compress4_short_mve_at(&msg4, 16, c4, key, root_flags);
             cur4.copy_from_slice(&cv4[..4]);

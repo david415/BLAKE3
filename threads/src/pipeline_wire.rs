@@ -4,6 +4,8 @@
 
 pub(crate) use crate::lanes::sources::ACTION_SME2;
 
+const _: () = assert!(ACTION_SME2 == 1 << 63);
+
 /// High bit stamped onto `Rooms::refs[i]` by `Pipeline::drop` after all worker
 /// tasks have finished, marking any still-live [`Room`] that outlives its
 /// `Pipeline` so `Room::drop` releases `PipeStorage::holders` only in that rare

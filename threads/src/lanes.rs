@@ -477,6 +477,7 @@ pub(crate) fn hash_many_over_pool(tree: &TreeHasher, batch: crate::throughput::P
 /// thread. An item of MIN_SPLIT_LEN or more is skipped here (its output slot
 /// left untouched) and hashed by the caller over the whole pool after.
 pub(crate) fn hash_each(tree: &TreeHasher, items: &[crate::throughput::Blocks<'_>], small_bytes: u128, out: &mut [[u8; crate::OUT_LEN]]) {
+    assert_eq!(items.len(), out.len(), "one output per item");
     run_ranges(tree, places::Kind::Each, usize::try_from(small_bytes).unwrap_or(usize::MAX), RangeInput::Each(items), out, |pieces, threads| {
         cut_items(pieces, items, small_bytes, threads, |item| {
             let n = item.len();
@@ -3237,6 +3238,9 @@ impl Pool {
     /// thread's prefix; the workers' pieces start after it). A caller that
     /// finds no source slot free hashes every piece itself.
     fn run_job(&self, work: Work, pieces: usize, own: usize, threads: usize, near: bool) {
+        if pieces == 0 {
+            return;
+        }
         crate::ran(crate::Ran::Pool);
         #[cfg(test)]
         WAKES_WANTED.with(|w| w.set(None));
@@ -3258,7 +3262,7 @@ impl Pool {
             // A worker for each piece past the caller's first (none for a
             // job of one past its own: a wake for none is nothing); for a
             // tree, within the wide kernel's thread budget.
-            let wanted = (pieces - own - 1).min(threads.saturating_sub(1));
+            let wanted = pieces.saturating_sub(own + 1).min(threads.saturating_sub(1));
             #[cfg(test)]
             WAKES_WANTED.with(|w| w.set(Some(wanted)));
             if near {
@@ -3677,8 +3681,13 @@ pub(crate) mod sources {
     struct Held(&'static Source);
 
     impl Drop for Held {
-        /// A thread's exit gives its source back, never freed.
+        /// A thread's exit gives its source back, never freed. In a forked
+        /// child, skip locking `FREE_JOBS` so an exiting thread cannot deadlock
+        /// if the parent held the mutex across `fork()`.
         fn drop(&mut self) {
+            if super::FORKED.load(core::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
             FREE_JOBS.lock().unwrap().push(self.0);
         }
     }
@@ -3693,11 +3702,16 @@ pub(crate) mod sources {
         MINE.try_with(|_| ()).is_ok()
     }
 
-    /// This thread's source for its one-shot jobs, or `None` during TLS teardown.
+    /// This thread's source for its one-shot jobs, or `None` during TLS teardown
+    /// or in a forked child (where `FREE_JOBS` could be inherited locked).
     pub(crate) fn try_job_source() -> Option<&'static Source> {
+        if super::FORKED.load(core::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
         MINE.try_with(|mine| {
             mine.get_or_init(|| {
-                let source = FREE_JOBS.lock().unwrap().pop().unwrap_or_else(|| Box::leak(Box::new(Source::new())));
+                let reused = FREE_JOBS.lock().unwrap().pop();
+                let source = reused.unwrap_or_else(|| Box::leak(Box::new(Source::new())));
                 source.finish.own();
                 Held(source)
             })

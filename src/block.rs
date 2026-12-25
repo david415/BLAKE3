@@ -139,9 +139,10 @@ impl<'a> Blocks<'a> {
         let ptr = if used == 0 {
             core::ptr::NonNull::dangling()
         } else {
-            // Sound: `blocks` is non-empty (`used > 0`) so its pointer is non-null,
-            // 64-byte aligned, and valid for `used` `Block`s for lifetime `'a`.
-            core::ptr::NonNull::from(&blocks[0])
+            // Sound: `&blocks[..used]` is non-empty (`used > 0`) so its slice pointer is
+            // non-null, 64-byte aligned, and retains full provenance for all `used` `Block`s
+            // across lifetime `'a` (unlike `&blocks[0]`, which would narrow provenance to 1 block).
+            core::ptr::NonNull::from(&blocks[..used]).cast::<Block>()
         };
         Blocks { ptr, len, _borrow: core::marker::PhantomData }
     }

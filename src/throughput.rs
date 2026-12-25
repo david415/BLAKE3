@@ -138,7 +138,7 @@ pub fn hash_many<P: Prepared + ?Sized>(mode: Mode, batch: &P, out: &mut [[u8; OU
 /// ```
 pub fn hash_many_keyed_one(keys: &[[u8; KEY_LEN]], input: &[u8], out: &mut [[u8; OUT_LEN]]) {
     assert_eq!(keys.len(), out.len(), "one digest per key");
-    let platform = crate::platform::Platform::detect();
+    let plat = crate::platform::Platform::detect();
     if out.is_empty() {
         return;
     }
@@ -147,18 +147,20 @@ pub fn hash_many_keyed_one(keys: &[[u8; KEY_LEN]], input: &[u8], out: &mut [[u8;
         let done = {
             let mut block = [0u8; BLOCK_LEN];
             block[..input.len()].copy_from_slice(input);
-            crate::ffi_output::hash_many_keyed_one_block(keys, &block, input.len() as u8, out, platform)
+            crate::ffi_output::hash_many_keyed_one_block(keys, &block, input.len() as u8, out, plat)
         };
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         let done = 0usize;
         for i in done..out.len() {
             let cv = crate::platform::words_from_le_bytes_32(&keys[i]);
-            out[i] = crate::ffi_packed::compress_one_at::<OUT_LEN>(input, 0, &cv, KEYED_HASH, platform);
+            out[i] = crate::ffi_packed::compress_one_at::<OUT_LEN>(input, 0, &cv, KEYED_HASH, plat);
         }
     } else {
+        let turn = crate::platform::Sme2Turn::take(plat, input.len() >= crate::SME2_SIZED_LEN);
+        let run_plat = turn.platform();
         for (key, dst) in keys.iter().zip(out.iter_mut()) {
             let cv = crate::platform::words_from_le_bytes_32(key);
-            *dst = *crate::hash_serial_on(input, &cv, KEYED_HASH, platform).as_bytes();
+            *dst = *crate::hash_serial_on(input, &cv, KEYED_HASH, run_plat).as_bytes();
         }
     }
 }
