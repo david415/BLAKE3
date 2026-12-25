@@ -28,7 +28,10 @@ pub(crate) unsafe fn hash32<const N: usize>(
     assert!(out.len() >= 32 * OUT_LEN);
     type Kernel = unsafe extern "sysv64" fn(*const *const u8, u64, *const u32, u64, u64, *mut u8);
     let kernel: Kernel = if increment.yes() { blake3_servil_avx512_k32 } else { blake3_servil_avx512_p32 };
-    let packed = flags as u64 | (start as u64) << 8 | (end as u64) << 16 | (BLOCK_LEN as u64) << 24;
+    // Non-faulting stream-position heuristic (not a next-tile readability
+    // precondition): enable cross-tile `prefetcht0` once past the first 64 KiB.
+    let cross_tile_pf = u64::from(N == crate::CHUNK_LEN && increment.yes() && counter >= 64) << 34;
+    let packed = flags as u64 | (start as u64) << 8 | (end as u64) << 16 | (BLOCK_LEN as u64) << 24 | cross_tile_pf;
     crate::ran_kernel_width(kernel as *const (), 32);
     // Sound: every input points at N readable bytes, the key has 8 words,
     // and the bounds above provide 32 outputs. The caller detected AVX-512.
@@ -236,6 +239,48 @@ mod tests {
                     assert_eq!(&input[1 + 32 * OUT_LEN..], &data[1 + 32 * OUT_LEN..], "trailing input untouched");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn k32_cross_tile_prefetch_bit_matches_reference() {
+        if !crate::platform::avx512_detected() {
+            return;
+        }
+        let blocks = 16usize;
+        let n = blocks * BLOCK_LEN;
+        let mut data = vec![0u8; 64 * n];
+        for (i, b) in data.iter_mut().enumerate() {
+            *b = ((i * 29 + i / 251) % 251) as u8;
+        }
+        let key = [11, 22, 33, 44, 55, 66, 77, 88];
+        let counter = 64u64;
+        let mut want = [0u8; 32 * OUT_LEN];
+        for i in 0..32 {
+            let mut cv = key;
+            for b in 0..blocks {
+                let at = i * n + b * BLOCK_LEN;
+                crate::platform::Platform::SSE41.compress_in_place(
+                    &mut cv,
+                    data[at..at + BLOCK_LEN].try_into().unwrap(),
+                    BLOCK_LEN as u8,
+                    counter + i as u64,
+                    if b == 0 { 1 } else { 0 } | if b + 1 == blocks { 2 } else { 0 },
+                );
+            }
+            for w in 0..8 {
+                want[i * OUT_LEN + 4 * w..][..4].copy_from_slice(&cv[w].to_le_bytes());
+            }
+        }
+        let pointers: [*const u8; 32] = core::array::from_fn(|i| data[i * n..].as_ptr());
+        let packed = (1 << 8) | (2 << 16) | ((BLOCK_LEN as u64) << 24);
+        for pf_bit in [0u64, 1u64 << 34] {
+            let mut out = [0u8; 32 * OUT_LEN];
+            // Sound: `pointers` names 32 full chunks inside `data`, `key` is 8 words, and `out` is 32 CVs.
+            unsafe {
+                blake3_servil_avx512_k32(pointers.as_ptr(), blocks as u64, key.as_ptr(), counter, packed | pf_bit, out.as_mut_ptr());
+            }
+            assert_eq!(out, want, "pf_bit={pf_bit:#x}");
         }
     }
 

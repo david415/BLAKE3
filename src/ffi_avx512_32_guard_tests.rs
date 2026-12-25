@@ -63,25 +63,28 @@ fn guarded_kernel_bounds(width: usize) {
                             want[i * OUT_LEN + 4 * w..][..4].copy_from_slice(&cv[w].to_le_bytes());
                         }
                     }
-                    out.bytes().fill(0xa5);
-                    unsafe {
-                        let kernel = if width == 16 {
-                            blake3_servil_avx512_p16
-                        } else if inc {
-                            blake3_servil_avx512_k32
-                        } else {
-                            blake3_servil_avx512_p32
-                        };
-                        kernel(
-                            table.as_bytes().as_ptr().cast(),
-                            blocks as u64,
-                            key.as_bytes().as_ptr().cast(),
-                            counter,
-                            packed,
-                            out.bytes().as_mut_ptr(),
-                        );
+                    let pf_bits: &[u64] = if width == 32 && inc { &[0u64, 1u64 << 34] } else { &[0u64] };
+                    for &pf_bit in pf_bits {
+                        out.bytes().fill(0xa5);
+                        unsafe {
+                            let kernel = if width == 16 {
+                                blake3_servil_avx512_p16
+                            } else if inc {
+                                blake3_servil_avx512_k32
+                            } else {
+                                blake3_servil_avx512_p32
+                            };
+                            kernel(
+                                table.as_bytes().as_ptr().cast(),
+                                blocks as u64,
+                                key.as_bytes().as_ptr().cast(),
+                                counter,
+                                packed | pf_bit,
+                                out.bytes().as_mut_ptr(),
+                            );
+                        }
+                        assert_eq!(out.bytes(), &want, "width={width} at_end={at_end} blocks={blocks} last_len={last_len} increment={inc} pf={pf_bit:#x}");
                     }
-                    assert_eq!(out.as_bytes(), &want, "width={width} at_end={at_end} blocks={blocks} last_len={last_len} increment={inc}");
                 }
             }
         }

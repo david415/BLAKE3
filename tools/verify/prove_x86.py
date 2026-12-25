@@ -241,7 +241,7 @@ def wide_workers():
 
 
 
-def prove_wide(so, kernel, blocks):
+def prove_wide(so, kernel, blocks, cross_tile_pf=False):
     """blake3_servil_avx512_{k32,p32,p16}(inputs, blocks, key, counter,
     packed, out), the AArch64 kernel family's ABI (tools/gen_avx512_32.py):
     input i, at inputs[i], is `blocks` blocks hashed from key at counter + i
@@ -262,6 +262,8 @@ def prove_wide(so, kernel, blocks):
     counter = BitVec("counter", 64)
     flags, start, end, last_len = u8("flags"), u8("start"), u8("end"), u8("last_len")
     packed = ZeroExt(32, Concat(last_len, end, start, flags))
+    if cross_tile_pf:
+        packed = packed | BitVecVal(1 << 34, 64)
     args = [Ptr("table", 0), BitVecVal(blocks, 64), Ptr("key", 0), counter, packed, Ptr("out", 0)]
     s = Setup(so, f"blake3_servil_avx512_{kernel}", regions, args)
     d_row_facts(s.m, counter, n if increment else 1,
@@ -447,6 +449,7 @@ def cases(only):
     out += [(isa, "chunk_root", whole) for isa in ("sse41", "avx2", "avx512") for whole in range(16)]
     out += [(isa, "root32", None) for isa in ("sse41", "avx2", "avx512")]
     out += [("wide", "wide", (kernel, blocks)) for kernel in WIDE for blocks in range(1, 17)]
+    out.append(("wide", "wide", ("k32", 16, True)))
     for kisa in ("sse41", "avx2", "avx512_4", "avx512_8", "avx512_16"):
         for last in range(16):
             out.append(("partial", "partial", (kisa, last)))
@@ -476,6 +479,7 @@ def representative_cases():
     out += [(isa, "chunk_root", whole) for isa in ("sse41", "avx2", "avx512") for whole in range(16)]
     out += [(isa, "root32", None) for isa in ("sse41", "avx2", "avx512")]
     out += [("wide", "wide", (kernel, blocks)) for kernel in WIDE for blocks in range(1, 17)]
+    out.append(("wide", "wide", ("k32", 16, True)))
     return out
 
 
@@ -496,8 +500,9 @@ def prove_case(case):
             kisa, last = arg
             steps, what = prove_partial(so, kisa, last), f"{kisa}, snapshot after block {last}"
         elif kind == "wide":
-            kernel, blocks = arg
-            steps, what = prove_wide(so, kernel, blocks), f"{kernel}, {WIDE[kernel][0]} inputs of {blocks} blocks"
+            kernel, blocks, pf = arg if len(arg) == 3 else (*arg, False)
+            suffix = ", cross-tile pf" if pf else ""
+            steps, what = prove_wide(so, kernel, blocks, cross_tile_pf=pf), f"{kernel}, {WIDE[kernel][0]} inputs of {blocks} blocks{suffix}"
         elif kind == "xof_many":
             steps, what = prove_xof_many(so, arg), f"xof_many, {arg} blocks"
         elif kind in ("compress", "xof"):
