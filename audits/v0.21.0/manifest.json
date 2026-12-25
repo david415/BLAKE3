@@ -1,0 +1,315 @@
+{
+  "schema": "ssf-preregistered-audit-v1",
+  "release": "v0.21.0",
+  "repository": "https://github.com/servil-software-factory/BLAKE3",
+  "base_ref": "v0.20.0+blake3-fe0acd928abee9e8997d74321e5a7ed944fb6a87e2ded43b677803d089d38ac1",
+  "candidate_commit": "db6038ea73c1f6182558020337d558ac26c8bc08",
+  "candidate_bolt_id": "b3:g8kz7srtc3qa7stw1kvd0kmm7c750ga8n0j7e4g8x7whwjmvtar1",
+  "models": [
+    {
+      "id": "openai/gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "temperature": 0.2
+    },
+    {
+      "id": "anthropic/claude-fable-5.2",
+      "reasoning_effort": "high",
+      "temperature": 0.2
+    }
+  ],
+  "partitions": [
+    {
+      "name": "cr-01-core-entry",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "Cargo.toml",
+        "build.rs",
+        "version/build.rs",
+        "version/src/lib.rs",
+        "src/asm.rs",
+        "src/convenience.rs",
+        "src/ct.rs",
+        "src/os.rs",
+        "src/stack_vec.rs",
+        "src/lib.rs"
+      ]
+    },
+    {
+      "name": "cr-02-block-selftest",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "src/block.rs",
+        "src/self_test.rs"
+      ]
+    },
+    {
+      "name": "cr-03-hasher-tree",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "src/hasher.rs",
+        "src/tree.rs"
+      ]
+    },
+    {
+      "name": "cr-04-platform-trace-pair",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "src/platform.rs",
+        "src/trace.rs",
+        "src/pair.rs",
+        "src/output_common.rs"
+      ]
+    },
+    {
+      "name": "cr-05-incremental",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "src/incremental.rs"
+      ]
+    },
+    {
+      "name": "cr-06-throughput",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "src/throughput.rs"
+      ]
+    },
+    {
+      "name": "cr-07-many",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "src/many.rs"
+      ]
+    },
+    {
+      "name": "cr-08-each",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "allow_oversized_partition": true,
+      "paths": [
+        "src/each.rs"
+      ]
+    },
+    {
+      "name": "cr-09-ffi-x86-a",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "src/ffi_sse41.rs",
+        "src/ffi_avx2.rs",
+        "src/ffi_avx512.rs"
+      ]
+    },
+    {
+      "name": "cr-09-ffi-x86-b",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "src/ffi_avx512_32.rs",
+        "src/ffi_chunk_root.rs",
+        "src/ffi_partial.rs",
+        "src/ffi_output.rs"
+      ]
+    },
+    {
+      "name": "cr-10-ffi-neon-hybrid",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "src/ffi_neon_hybrid.rs"
+      ]
+    },
+    {
+      "name": "cr-11-ffi-sme2-arm-out",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "src/ffi_sme2.rs",
+        "src/ffi_output_aarch64.rs"
+      ]
+    },
+    {
+      "name": "cr-12-ffi-tweak",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "src/ffi_tweak.rs"
+      ]
+    },
+    {
+      "name": "cr-13-ffi-packed",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "src/ffi_packed.rs"
+      ]
+    },
+    {
+      "name": "cr-14-ffi-tier2",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "src/ffi_cortex_m.rs",
+        "src/ffi_riscv.rs",
+        "src/ffi_scalar_tier2.rs"
+      ]
+    },
+    {
+      "name": "cr-15-threads-api-io",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "threads/Cargo.toml",
+        "threads/src/lib.rs",
+        "threads/src/block.rs",
+        "threads/src/wrappers.rs",
+        "threads/src/io.rs",
+        "threads/src/aligned.rs"
+      ]
+    },
+    {
+      "name": "cr-16-threads-sync",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "paths": [
+        "threads/src/park.rs",
+        "threads/src/finish.rs",
+        "threads/src/waker.rs",
+        "threads/src/action_ring.rs",
+        "threads/src/pipeline_wire.rs"
+      ]
+    },
+    {
+      "name": "cr-17-threads-pipeline",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "allow_oversized_partition": true,
+      "paths": [
+        "threads/src/pipeline.rs"
+      ]
+    },
+    {
+      "name": "cr-18-threads-lanes",
+      "template": "clean-room-template.txt",
+      "mode": "git-files",
+      "allow_oversized_partition": true,
+      "paths": [
+        "threads/src/lanes.rs"
+      ]
+    },
+    {
+      "name": "delta-01-core-api-tree-a-1",
+      "template": "delta-template.txt",
+      "mode": "git-diff",
+      "paths": [
+        "Cargo.toml",
+        "build.rs",
+        "version/",
+        "src/lib.rs",
+        "src/block.rs"
+      ]
+    },
+    {
+      "name": "delta-01-core-api-tree-a-2",
+      "template": "delta-template.txt",
+      "mode": "git-diff",
+      "paths": [
+        "src/throughput.rs",
+        "src/each.rs",
+        "src/many.rs",
+        "src/incremental.rs",
+        "src/convenience.rs"
+      ]
+    },
+    {
+      "name": "delta-01-core-api-tree-b",
+      "template": "delta-template.txt",
+      "mode": "git-diff",
+      "paths": [
+        "src/hasher.rs",
+        "src/tree.rs",
+        "src/platform.rs",
+        "src/self_test.rs",
+        "src/os.rs",
+        "src/ct.rs",
+        "src/pair.rs",
+        "src/output_common.rs",
+        "src/stack_vec.rs",
+        "src/trace.rs",
+        "src/asm.rs"
+      ]
+    },
+    {
+      "name": "delta-02-ffi-kernels",
+      "template": "delta-template.txt",
+      "mode": "git-diff",
+      "paths": [
+        "src/ffi_neon_hybrid.rs",
+        "src/ffi_chunk_root.rs",
+        "src/ffi_output.rs",
+        "src/ffi_output_aarch64.rs",
+        "src/ffi_partial.rs",
+        "src/ffi_cortex_m.rs",
+        "src/ffi_avx512_32.rs",
+        "src/ffi_avx512.rs",
+        "src/ffi_avx2.rs",
+        "src/ffi_sse41.rs",
+        "src/ffi_sme2.rs",
+        "src/ffi_riscv.rs",
+        "src/ffi_scalar_tier2.rs"
+      ]
+    },
+    {
+      "name": "delta-03-ffi-tweak",
+      "template": "delta-template.txt",
+      "mode": "git-diff",
+      "paths": [
+        "src/ffi_tweak.rs"
+      ]
+    },
+    {
+      "name": "delta-04-ffi-packed",
+      "template": "delta-template.txt",
+      "mode": "git-diff",
+      "allow_oversized_partition": true,
+      "paths": [
+        "src/ffi_packed.rs"
+      ]
+    },
+    {
+      "name": "delta-05-threads-sync-io",
+      "template": "delta-template.txt",
+      "mode": "git-diff",
+      "paths": [
+        "threads/Cargo.toml",
+        "threads/src/lib.rs",
+        "threads/src/block.rs",
+        "threads/src/io.rs",
+        "threads/src/wrappers.rs",
+        "threads/src/finish.rs",
+        "threads/src/park.rs",
+        "threads/src/waker.rs",
+        "threads/src/lanes.rs",
+        "threads/src/action_ring.rs",
+        "threads/src/aligned.rs",
+        "threads/src/pipeline_wire.rs"
+      ]
+    },
+    {
+      "name": "delta-06-threads-pipeline",
+      "template": "delta-template.txt",
+      "mode": "git-diff",
+      "allow_oversized_partition": true,
+      "paths": [
+        "threads/src/pipeline.rs"
+      ]
+    }
+  ]
+}

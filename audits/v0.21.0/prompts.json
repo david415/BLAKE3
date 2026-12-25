@@ -1,0 +1,436 @@
+{
+  "schema": "ssf-preregistered-audit-v1",
+  "release": "v0.21.0",
+  "repository": "https://github.com/servil-software-factory/BLAKE3",
+  "base_ref": "v0.20.0+blake3-fe0acd928abee9e8997d74321e5a7ed944fb6a87e2ded43b677803d089d38ac1",
+  "candidate_commit": "db6038ea73c1f6182558020337d558ac26c8bc08",
+  "candidate_bolt_id": "b3:g8kz7srtc3qa7stw1kvd0kmm7c750ga8n0j7e4g8x7whwjmvtar1",
+  "models": [
+    {
+      "id": "openai/gpt-6.3-astra",
+      "reasoning_effort": "high",
+      "temperature": 0.2,
+      "resolved_budget": {
+        "max_tokens": 128000,
+        "min_output_tokens": 32000,
+        "reasoning": {
+          "effort": "high"
+        },
+        "reasoning_effort": "high",
+        "pinned_cap": null
+      }
+    },
+    {
+      "id": "anthropic/claude-fable-5.2",
+      "reasoning_effort": "high",
+      "temperature": 0.2,
+      "resolved_budget": {
+        "max_tokens": 128000,
+        "min_output_tokens": 32000,
+        "reasoning": {
+          "max_tokens": 64000
+        },
+        "reasoning_effort": "high",
+        "pinned_cap": null
+      }
+    }
+  ],
+  "prompts": [
+    {
+      "name": "cr-01-core-entry",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "Cargo.toml",
+        "build.rs",
+        "version/build.rs",
+        "version/src/lib.rs",
+        "src/asm.rs",
+        "src/convenience.rs",
+        "src/ct.rs",
+        "src/os.rs",
+        "src/stack_vec.rs",
+        "src/lib.rs"
+      ],
+      "bytes": 101874,
+      "lines": 2458,
+      "sha256": "b7573888b282dc48516f7e21df2b8e5735c35cbd4358868bcea588e5c2982df4",
+      "blake3": "b3b92006793c85f6ae2ba6d237ab0ba6c17abb8518d069b02481a336ac93ada8"
+    },
+    {
+      "name": "cr-02-block-selftest",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/block.rs",
+        "src/self_test.rs"
+      ],
+      "bytes": 97646,
+      "lines": 2053,
+      "sha256": "b71676ed67b465cd1f8d6bcaa4182a3f04d0c583b0e53336ecd81e2f257d0c9e",
+      "blake3": "fa65f708223266962cad5c6e85c70f0aa14c1e8ff4a2a1b736263d6eedbd3d40"
+    },
+    {
+      "name": "cr-03-hasher-tree",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/hasher.rs",
+        "src/tree.rs"
+      ],
+      "bytes": 90793,
+      "lines": 1899,
+      "sha256": "d65e23799338571645d80e432d0dd2d19f90f5f7de4b5e0a475a9aa824953933",
+      "blake3": "3b475a0657e80c87508c43d7e9b73cd7014a58c94859e3c145cafd3dc5641f41"
+    },
+    {
+      "name": "cr-04-platform-trace-pair",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/platform.rs",
+        "src/trace.rs",
+        "src/pair.rs",
+        "src/output_common.rs"
+      ],
+      "bytes": 98982,
+      "lines": 2190,
+      "sha256": "e235c9dc808087403a548cd28fbe1e4b588a08999f80229b9cc607dd459aec7f",
+      "blake3": "6abae20357f3747535b00ca98c244bae3a6f7738586e496749f465728763b398"
+    },
+    {
+      "name": "cr-05-incremental",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/incremental.rs"
+      ],
+      "bytes": 94272,
+      "lines": 1929,
+      "sha256": "16290786838ebc8c92c6c8358b0199c38bc1800b3f98991dabe8f90c119818c8",
+      "blake3": "18ed57427e8e7218f84b61f9ec0ee4c118da184fd556e30b0be1738c8bf24256"
+    },
+    {
+      "name": "cr-06-throughput",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/throughput.rs"
+      ],
+      "bytes": 109235,
+      "lines": 2163,
+      "sha256": "cc8f63796d2e05562b99e497629a5315f085c2f7f1c169af845c178b0fa553c4",
+      "blake3": "632a44ee440107b05967701c36a02eaf8372409b1b5eeae074e57f5f8834a215"
+    },
+    {
+      "name": "cr-07-many",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/many.rs"
+      ],
+      "bytes": 101608,
+      "lines": 1932,
+      "sha256": "bcf354a603bd4f76299dd348e3b1d0aa34a71dc86a9b98487a0cb768bec7e87f",
+      "blake3": "63a77fa62e5f6365b92deff0acb682175e315aa058c9cc91345794e4584f3cf9"
+    },
+    {
+      "name": "cr-08-each",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/each.rs"
+      ],
+      "bytes": 140975,
+      "lines": 2732,
+      "sha256": "066b640c413551a559cf31e3d84e78c375e1384b4dec0962bcbaacfa35d865e5",
+      "blake3": "9e8a2e15f52d278dc848663d1e100e8503309bf701ff9d03a71ff45d1579c11e"
+    },
+    {
+      "name": "cr-09-ffi-x86-a",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/ffi_sse41.rs",
+        "src/ffi_avx2.rs",
+        "src/ffi_avx512.rs"
+      ],
+      "bytes": 24687,
+      "lines": 516,
+      "sha256": "01d10a5f857562efc21f8931e5cbfd6ca6522fa68ec8eaf1e5331e4d035f7ce4",
+      "blake3": "8781271cb785a89d93e8d885820fc738e3be926c16ecc7918b75c7de3bbe9743"
+    },
+    {
+      "name": "cr-09-ffi-x86-b",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/ffi_avx512_32.rs",
+        "src/ffi_chunk_root.rs",
+        "src/ffi_partial.rs",
+        "src/ffi_output.rs"
+      ],
+      "bytes": 100004,
+      "lines": 2009,
+      "sha256": "b80078e547721f7a59e2d601b58bb0ef83166c21f3a0cca0e56ff0fa048dbbbb",
+      "blake3": "937dd096da4d7ac85e3e0c6b88c0cd12a97eb9f8c27ac386cea2d210298dd7ea"
+    },
+    {
+      "name": "cr-10-ffi-neon-hybrid",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/ffi_neon_hybrid.rs"
+      ],
+      "bytes": 100717,
+      "lines": 2012,
+      "sha256": "bc827f1fce49838c0cab1bfeab0c374935e1cc41c3f891f24a8a7f460513fdda",
+      "blake3": "694dcfa4dbe5835b3de75198d9a57f71e283d1f53d59d213a651de147e1d4034"
+    },
+    {
+      "name": "cr-11-ffi-sme2-arm-out",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/ffi_sme2.rs",
+        "src/ffi_output_aarch64.rs"
+      ],
+      "bytes": 105191,
+      "lines": 2178,
+      "sha256": "b94251f406c2780ffdf859a6841f98dd70642a513ca977d7b7f27193c93e36b4",
+      "blake3": "e105463c21fb03cec774373db4a448725d5915af7c6fe6fb85e55b8ca8aecbaf"
+    },
+    {
+      "name": "cr-12-ffi-tweak",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/ffi_tweak.rs"
+      ],
+      "bytes": 90513,
+      "lines": 1940,
+      "sha256": "c200a3830cdd582d95ff4344bc28ddd04f87a56f7aa7c60f0a0636d60a4b386d",
+      "blake3": "74033f3d0807d44d86b20edd42af657b7f579b52a9f7817ced28c84bad7cd0ea"
+    },
+    {
+      "name": "cr-13-ffi-packed",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/ffi_packed.rs"
+      ],
+      "bytes": 76042,
+      "lines": 1505,
+      "sha256": "7fdcc503e44d526049209b350fee30e12dcee10210572b3960515847b4f2c3c4",
+      "blake3": "672800efbf4714308da36e0a957049a84a6665c25e08dcbb765b96970ebe4d02"
+    },
+    {
+      "name": "cr-14-ffi-tier2",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "src/ffi_cortex_m.rs",
+        "src/ffi_riscv.rs",
+        "src/ffi_scalar_tier2.rs"
+      ],
+      "bytes": 50557,
+      "lines": 1136,
+      "sha256": "1cc9b20fd3c8b1af9b446928c388cef58d364b16de1af9368e9c57c2028a35b9",
+      "blake3": "85c2bb2e253e2c79b35e6c59b1d75c082350b7c81ff6281548fca446f60aa523"
+    },
+    {
+      "name": "cr-15-threads-api-io",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "threads/Cargo.toml",
+        "threads/src/lib.rs",
+        "threads/src/block.rs",
+        "threads/src/wrappers.rs",
+        "threads/src/io.rs",
+        "threads/src/aligned.rs"
+      ],
+      "bytes": 92184,
+      "lines": 2011,
+      "sha256": "a3bb5d94d1574be4cef9ed8001951dd1455e5ed244eceb5a7a6eafcf0b4ef770",
+      "blake3": "d5ff89c492167f7a24aa6f219281f40828f07348da5bff558acfe16b84e590cc"
+    },
+    {
+      "name": "cr-16-threads-sync",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "threads/src/park.rs",
+        "threads/src/finish.rs",
+        "threads/src/waker.rs",
+        "threads/src/action_ring.rs",
+        "threads/src/pipeline_wire.rs"
+      ],
+      "bytes": 50618,
+      "lines": 1140,
+      "sha256": "832203f278ef501165d869b1131869017ed61b0e9cf8c4a521bc59f0044dffc7",
+      "blake3": "6a3df6161cf1f0f6e61d6993dd5f63f7ccc7c4c99c5e643a680aa44bff8931c1"
+    },
+    {
+      "name": "cr-17-threads-pipeline",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "threads/src/pipeline.rs"
+      ],
+      "bytes": 138057,
+      "lines": 3079,
+      "sha256": "7ff7fc0f7105fd86ff8a3eb9dd643c765364eef9c0395c914c431f9b2dac8e86",
+      "blake3": "591a90c9bf46d900521f502e5e43ad85177731d567b6c3ac71437fc5e8760974"
+    },
+    {
+      "name": "cr-18-threads-lanes",
+      "mode": "git-files",
+      "template": "clean-room-template.txt",
+      "paths": [
+        "threads/src/lanes.rs"
+      ],
+      "bytes": 292890,
+      "lines": 5734,
+      "sha256": "27a2d60c36cb4f9dfa918245daca332ae7e719eb9f02c213fc478b942f9569ab",
+      "blake3": "5927f6aff5c56ed2ccf5e3e3ec9d9cdf00d6e8d07c706bfe24f6eb685942fcf6"
+    },
+    {
+      "name": "delta-01-core-api-tree-a-1",
+      "mode": "git-diff",
+      "template": "delta-template.txt",
+      "paths": [
+        "Cargo.toml",
+        "build.rs",
+        "version/",
+        "src/lib.rs",
+        "src/block.rs"
+      ],
+      "bytes": 62040,
+      "lines": 1333,
+      "sha256": "26ddaece6b3d1718fc3809bbadf4fcdaeeca105263f59dce749d54fc0885da95",
+      "blake3": "cca60159c24efcb02400cd15d0d34b0467f88c89a18b0c7a1481e3a4ada1bd80"
+    },
+    {
+      "name": "delta-01-core-api-tree-a-2",
+      "mode": "git-diff",
+      "template": "delta-template.txt",
+      "paths": [
+        "src/throughput.rs",
+        "src/each.rs",
+        "src/many.rs",
+        "src/incremental.rs",
+        "src/convenience.rs"
+      ],
+      "bytes": 87734,
+      "lines": 1651,
+      "sha256": "43e45211333ac44a552066d91bfc613e729b41fa39233e84a5cbfe349453a4d1",
+      "blake3": "73e6b955ae7b1ef1264cddc182fa352c63092ca25635943855e59e24b5818663"
+    },
+    {
+      "name": "delta-01-core-api-tree-b",
+      "mode": "git-diff",
+      "template": "delta-template.txt",
+      "paths": [
+        "src/hasher.rs",
+        "src/tree.rs",
+        "src/platform.rs",
+        "src/self_test.rs",
+        "src/os.rs",
+        "src/ct.rs",
+        "src/pair.rs",
+        "src/output_common.rs",
+        "src/stack_vec.rs",
+        "src/trace.rs",
+        "src/asm.rs"
+      ],
+      "bytes": 39750,
+      "lines": 849,
+      "sha256": "ebe509003c81f7dcd185260111ddc7753dc19b22522d91b1ec5bd17de77fd4cd",
+      "blake3": "8598b09a933a81a8bc4c73bb18a1876f47b385568959cdcfc1882f7d81d4e2c0"
+    },
+    {
+      "name": "delta-02-ffi-kernels",
+      "mode": "git-diff",
+      "template": "delta-template.txt",
+      "paths": [
+        "src/ffi_neon_hybrid.rs",
+        "src/ffi_chunk_root.rs",
+        "src/ffi_output.rs",
+        "src/ffi_output_aarch64.rs",
+        "src/ffi_partial.rs",
+        "src/ffi_cortex_m.rs",
+        "src/ffi_avx512_32.rs",
+        "src/ffi_avx512.rs",
+        "src/ffi_avx2.rs",
+        "src/ffi_sse41.rs",
+        "src/ffi_sme2.rs",
+        "src/ffi_riscv.rs",
+        "src/ffi_scalar_tier2.rs"
+      ],
+      "bytes": 109542,
+      "lines": 2233,
+      "sha256": "d5382cde00ccd2ac9a3a443663c9324b743c5c1eee1951663f5f962f1240ba1a",
+      "blake3": "637260095fffa0c90f58fa16b40107fd6694c3c58945e08c9dc76b98d9d325ba"
+    },
+    {
+      "name": "delta-03-ffi-tweak",
+      "mode": "git-diff",
+      "template": "delta-template.txt",
+      "paths": [
+        "src/ffi_tweak.rs"
+      ],
+      "bytes": 91073,
+      "lines": 1930,
+      "sha256": "dccdde0cbab02bcaf3516c7d320f731a9a40d8beac070da090fce711b668c8f4",
+      "blake3": "41cdf765347729c106a27e5803780e3af375e2b2d6d5a36a92aee376c1127654"
+    },
+    {
+      "name": "delta-04-ffi-packed",
+      "mode": "git-diff",
+      "template": "delta-template.txt",
+      "paths": [
+        "src/ffi_packed.rs"
+      ],
+      "bytes": 174498,
+      "lines": 3386,
+      "sha256": "519ea77ba3ebd78e59499022af29d7ba630a4de2e13dfb2bc1e7d715670f498a",
+      "blake3": "99f190b70689e489a16b8436a9b7a62b25f3d15cd0f0bb1e1e48804ba92ca210"
+    },
+    {
+      "name": "delta-05-threads-sync-io",
+      "mode": "git-diff",
+      "template": "delta-template.txt",
+      "paths": [
+        "threads/Cargo.toml",
+        "threads/src/lib.rs",
+        "threads/src/block.rs",
+        "threads/src/io.rs",
+        "threads/src/wrappers.rs",
+        "threads/src/finish.rs",
+        "threads/src/park.rs",
+        "threads/src/waker.rs",
+        "threads/src/lanes.rs",
+        "threads/src/action_ring.rs",
+        "threads/src/aligned.rs",
+        "threads/src/pipeline_wire.rs"
+      ],
+      "bytes": 75677,
+      "lines": 1547,
+      "sha256": "07493dd0ae289e151e59ad8a2492eb7e61329fd7d844d7ea93b250fe9b6ebb63",
+      "blake3": "9d7e65a3dbef6781a7812068c5ee3bcb2937c23b6cc6b6ed73eee78099264fa5"
+    },
+    {
+      "name": "delta-06-threads-pipeline",
+      "mode": "git-diff",
+      "template": "delta-template.txt",
+      "paths": [
+        "threads/src/pipeline.rs"
+      ],
+      "bytes": 221371,
+      "lines": 4284,
+      "sha256": "8e7c8d162b613b562138a8a69f951d679133d7434eea60e0920d48db544b31fa",
+      "blake3": "1193655abef0c32fe875ecd1b7ebef12a2381cc74c73dd65a8ac42e3844a5017"
+    }
+  ]
+}
