@@ -1307,7 +1307,7 @@ fn sme2_reported() -> bool {
     hwcap2 & HWCAP2_SME2 != 0
 }
 
-#[cfg(all(target_arch = "aarch64", any(target_os = "none", target_os = "windows")))]
+#[cfg(all(target_arch = "aarch64", any(target_os = "none", target_os = "windows", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
 fn sme2_reported() -> bool {
     false
 }

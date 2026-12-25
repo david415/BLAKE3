@@ -278,7 +278,7 @@ mod riscv;
 mod sse41;
 
 mod many;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
 mod os;
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod output_common;

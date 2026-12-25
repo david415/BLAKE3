@@ -15,7 +15,7 @@ include = ["/src", "/LICENSE-*"]
 # direct and grouped calls. This crate re-exports it whole.
 blake3-servil-core = { version = "=0.20.0+dev", path = ".." }
 
-[target.'cfg(any(target_vendor = "apple", target_os = "linux"))'.dev-dependencies]
+[target.'cfg(unix)'.dev-dependencies]
 libc = { version = "0.2", default-features = false }
 
 [dev-dependencies]

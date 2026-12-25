@@ -37,6 +37,11 @@ install_nextest() {
       sha=ca1f81a5b86533eb45ab97e0064aa88e925e53aab9a698ca6331a7cad1f85f07
       # BLAKE3: 5364c97094b42f458661d2b1e0626de7b0bb3beeb2e32ab82129d5d1c39af3ab
       ;;
+    "FreeBSD amd64")
+      target=x86_64-unknown-freebsd
+      sha=0b2bcb3ad7887140e6ca7a42a0277c14eaa2931aad080b5ca3796ce917c346df
+      # BLAKE3: bbd6583410f724e4cc6d38cc712aceb2419fefc2fe1bde7481e42cfb586518a5
+      ;;
     "Darwin arm64"|"Darwin x86_64")
       target=universal-apple-darwin
       sha=2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76

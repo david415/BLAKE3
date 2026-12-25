@@ -8,7 +8,7 @@
 2. **Reliability by construction:** make invalid states unrepresentable, keep critical invariant checks active in release builds, fail closed, prove critical kernels, and verify causality between code and tests with **Causal Testing** and planted-fault controls.
 3. **Radical honesty:** document what every check covers *and* what remains outside it (`QUALITY.md`), disclose AI authorship and lack of independent human audits plainly, never hide a slowdown, and publish frank after-action reports when serious bugs slip through.
 4. **Evidence over claims:** a commit lands only with every gate recorded on that exact commit (`tools/land.py`); speed is measured on quiet native machines kept for timing, and a virtual machine's timing never decides a landing or a release; an AI auditor counts toward a release once its recall has been measured on a tree of ours with known defects.
-5. **Clear boundaries:** support only Tier 1 platforms we build, prove, and time natively and Tier 2 platforms we build, prove, and CI-test (Intel macOS x86-64, Windows AArch64, RISC-V, and Arm Cortex-M, best-effort speed), stop the build on any other target with a message that names an alternative, and call a project supported from version 1.0.
+5. **Clear boundaries:** support only Tier 1 platforms we build, prove, and time natively and Tier 2 platforms we build, prove, and CI-test (Intel macOS x86-64, Windows AArch64, FreeBSD/OpenBSD/NetBSD, RISC-V, and Arm Cortex-M, best-effort speed), stop the build on any other target with a message that names an alternative, and call a project supported from version 1.0.
 
 ---
 
@@ -150,7 +150,8 @@ share of the CPUs, and caps each test process's memory, so a runaway
 mutant cannot take the machine.
 
 CI (`.github/workflows/ci.yml`) runs the suites on Linux x86-64 and arm64
-(without SME2, and without SHA-3 under QEMU), and macOS's C API, for
+(without SME2, and without SHA-3 under QEMU), FreeBSD, OpenBSD and NetBSD
+x86-64 in virtual machines, and macOS's C API, for
 every pull request, and by hand for a candidate that changes code for
 those targets. A build for any other target (32-bit x86/Windows,
 big-endian, WebAssembly and the rest) stops with a message naming
@@ -165,7 +166,8 @@ one CPU without SME2, warnings as errors, and compile checks for x86-64.
 The supported targets are Tier 1 64-bit Arm (Linux, macOS, bare-metal) and x86-64
 (Linux, Windows MSVC/GNU, bare-metal), plus Tier 2 Intel macOS (`x86_64-apple-darwin`,
 CI-tested on GitHub Actions Intel macOS), Windows AArch64 (build-verified MSVC/GNU),
-64-bit RISC-V (Linux, bare-metal), and Arm Cortex-M (Thumb-2 scalar and
+FreeBSD, OpenBSD, and NetBSD (x86-64 CI-tested in virtual machines, AArch64
+build-verified), 64-bit RISC-V (Linux, bare-metal), and Arm Cortex-M (Thumb-2 scalar and
 Helium MVE bare-metal), with the latest stable Rust (and any nightly feature
 BLAKE3-Servil chooses to use). Official BLAKE3 serves the rest.
 

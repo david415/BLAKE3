@@ -6,7 +6,7 @@
 //! `self_test.rs` because `tools/verify/api/Initialize.lean` binds those exact
 //! extracted paths.
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
 #[repr(C)]
 pub(crate) struct PollFd {
     pub fd: i32,
@@ -14,10 +14,11 @@ pub(crate) struct PollFd {
     pub revents: i16,
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
 pub(crate) const POLLOUT: i16 = 0x0004;
 
-#[cfg(target_os = "macos")]
+// `nfds_t`: `unsigned long` on Linux, `unsigned int` on macOS and the BSDs.
+#[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
 pub(crate) type Nfds = core::ffi::c_uint;
 #[cfg(target_os = "linux")]
 pub(crate) type Nfds = core::ffi::c_ulong;
@@ -31,7 +32,7 @@ pub(crate) type PthreadKey = u32;
 #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
 pub(crate) type AtomicPthreadKey = core::sync::atomic::AtomicU32;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
 #[cfg_attr(all(target_os = "linux", target_env = "musl", target_feature = "crt-static"), link(name = "c", kind = "static", modifiers = "-bundle"))]
 #[cfg_attr(not(all(target_os = "linux", target_env = "musl", target_feature = "crt-static")), link(name = "c"))]
 unsafe extern "C" {
@@ -52,7 +53,7 @@ unsafe extern "C" {
         newlen: usize,
     ) -> core::ffi::c_int;
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos")))]
     pub(crate) fn mmap(
         addr: *mut core::ffi::c_void,
         len: usize,
@@ -61,7 +62,7 @@ unsafe extern "C" {
         fd: core::ffi::c_int,
         offset: i64,
     ) -> *mut core::ffi::c_void;
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos")))]
     pub(crate) fn munmap(addr: *mut core::ffi::c_void, len: usize) -> core::ffi::c_int;
 }
 
