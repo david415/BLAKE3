@@ -32,13 +32,13 @@ fn run_test() {
     let blocks = vec![Block([7u8; 64]); (1 << 20) / 64];
     let bytes: Vec<u8> = blocks.iter().flat_map(|b| b.0).collect();
     let want = convenience::hash(&bytes);
-    assert_eq!(throughput::hash_multithreaded(Mode::Plain, &blocks, bytes.len()), want, "the parent, before the fork");
+    assert_eq!(throughput::hash_multithreaded(Mode::Plain, throughput::Blocks::from(&blocks[..])), want, "the parent, before the fork");
     // Sound: this process has a single OS thread (`harness = false` and a
     // one-thread pool), so full Rust execution after `fork()` is POSIX-valid.
     let pid = unsafe { libc::fork() };
     assert!(pid >= 0, "fork");
     if pid == 0 {
-        let multi = std::panic::catch_unwind(|| throughput::hash_multithreaded(Mode::Plain, &blocks, bytes.len()));
+        let multi = std::panic::catch_unwind(|| throughput::hash_multithreaded(Mode::Plain, throughput::Blocks::from(&blocks[..])));
         let flagged = blake3_servil::__private::is_forked();
         // Sound: `_exit` ends the child cleanly without duplicating parent stdio buffers.
         unsafe {
@@ -58,7 +58,7 @@ fn run_test() {
     assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
     assert!(libc::WIFEXITED(status), "the child exited (status {status})");
     assert_eq!(libc::WEXITSTATUS(status), 0, "1: the child's multithreaded call panicked, 2: its hash was wrong, 3: one-thread pool set FORKED");
-    assert_eq!(throughput::hash_multithreaded(Mode::Plain, &blocks, bytes.len()), want, "the parent, after the fork");
+    assert_eq!(throughput::hash_multithreaded(Mode::Plain, throughput::Blocks::from(&blocks[..])), want, "the parent, after the fork");
 }
 
 #[cfg(not(unix))]

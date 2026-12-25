@@ -269,9 +269,9 @@ pub(crate) fn pad_by_blocks_inputs<const GROUP: usize>(inputs: &mut crate::stack
 /// Finish counter-zero final blocks in `each::by_blocks_at_once` using
 /// 16-lane `output16` and 8-lane `output8` for chunks of `>= 4` items,
 /// returning how many leading entries of `order` were written into `out`.
-pub(crate) fn finish_last_blocks_order(
+pub(crate) fn finish_last_blocks_order<I: crate::each::Item>(
     order: &[u8],
-    items: &[&[u8]],
+    items: &[I],
     cvs: &[crate::CVWords],
     counter: u64,
     flags: u8,
@@ -286,21 +286,23 @@ pub(crate) fn finish_last_blocks_order(
     for_each_output_group(order.len(), width, |start, len, lane_width| {
         let chunk = &order[start..start + len];
         if lane_width == 16 {
-            finish_last_blocks_simd::<16>(platform, chunk, items, cvs, flags, flags_end, out);
+            finish_last_blocks_simd::<16, I>(platform, chunk, items, cvs, flags, flags_end, out);
         } else {
-            finish_last_blocks_simd::<8>(platform, chunk, items, cvs, flags, flags_end, out);
+            finish_last_blocks_simd::<8, I>(platform, chunk, items, cvs, flags, flags_end, out);
         }
     })
 }
 
 /// Compress `4..=W` (`W` in `{8, 16}`) counter-zero final blocks for
 /// `each::by_blocks_at_once` in a single `output8`/`output16` call, padding
-/// spare lanes by repeating the last item in `chunk`.
+/// spare lanes by repeating the last item in `chunk`. When `I::ZERO_PADDED`
+/// is true (`Blocks`), reads each item's aligned zero-padded final block
+/// directly in place with zero stack buffer or copy.
 #[inline(never)]
-fn finish_last_blocks_simd<const W: usize>(
+fn finish_last_blocks_simd<const W: usize, I: crate::each::Item>(
     platform: Platform,
     chunk: &[u8],
-    items: &[&[u8]],
+    items: &[I],
     cvs: &[crate::CVWords],
     flags: u8,
     flags_end: u8,
@@ -308,20 +310,37 @@ fn finish_last_blocks_simd<const W: usize>(
 ) {
     assert!((W == 8 && lanes(platform) >= 8) || (W == 16 && lanes(platform) == 16), "platform does not support {W}-lane output kernel");
     let count = chunk.len();
-    let mut blocks = [[0u8; BLOCK_LEN]; W];
     let mut lens = [0u8; W];
     let mut item_flags = [0u8; W];
-    for (j, &i) in chunk.iter().enumerate() {
-        let item = items[usize::from(i)];
-        let k = item.len().saturating_sub(1) / BLOCK_LEN;
-        let last = item.len() - k * BLOCK_LEN;
-        blocks[j][..last].copy_from_slice(&item[k * BLOCK_LEN..]);
-        lens[j] = u8::try_from(last).expect("last block <= 64");
-        let start = if k == 0 { CHUNK_START } else { 0 };
-        item_flags[j] = flags | start | flags_end;
-    }
     let mut scratch = [[0u8; OUT_LEN]; W];
-    hash_padded_group_into::<W>(platform, count, |idx| item_last(&blocks[idx], &cvs[usize::from(chunk[idx])], lens[idx], item_flags[idx]), &mut scratch);
+    if I::ZERO_PADDED {
+        for (j, &i) in chunk.iter().enumerate() {
+            let len = items[usize::from(i)].bytes().len();
+            let k = len.saturating_sub(1) / BLOCK_LEN;
+            let last = len - k * BLOCK_LEN;
+            lens[j] = u8::try_from(last).expect("last block <= 64");
+            let start = if k == 0 { CHUNK_START } else { 0 };
+            item_flags[j] = flags | start | flags_end;
+        }
+        hash_padded_group_into::<W>(
+            platform,
+            count,
+            |idx| item_last(items[usize::from(chunk[idx])].last_block_padded(), &cvs[usize::from(chunk[idx])], lens[idx], item_flags[idx]),
+            &mut scratch,
+        );
+    } else {
+        let mut blocks = [[0u8; BLOCK_LEN]; W];
+        for (j, &i) in chunk.iter().enumerate() {
+            let item = items[usize::from(i)].bytes();
+            let k = item.len().saturating_sub(1) / BLOCK_LEN;
+            let last = item.len() - k * BLOCK_LEN;
+            blocks[j][..last].copy_from_slice(&item[k * BLOCK_LEN..]);
+            lens[j] = u8::try_from(last).expect("last block <= 64");
+            let start = if k == 0 { CHUNK_START } else { 0 };
+            item_flags[j] = flags | start | flags_end;
+        }
+        hash_padded_group_into::<W>(platform, count, |idx| item_last(&blocks[idx], &cvs[usize::from(chunk[idx])], lens[idx], item_flags[idx]), &mut scratch);
+    }
     for (j, &i) in chunk.iter().enumerate() {
         out[usize::from(i)] = scratch[j];
     }

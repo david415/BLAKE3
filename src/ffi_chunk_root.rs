@@ -25,6 +25,16 @@ pub(crate) fn chunk_root(platform: Platform, input: &[u8], key: &CVWords, flags:
     call(platform, prefix, key, last, u8::try_from(BLOCK_LEN).unwrap(), flags)
 }
 
+/// `input`'s root output (its first 32 bytes), one chunk at counter 0,
+/// reading every block (including any partial final block) directly in place
+/// because [`Blocks`] guarantees trailing bytes in the final block are zero.
+#[inline(always)]
+pub(crate) fn chunk_root_blocks(platform: Platform, input: crate::throughput::Blocks<'_>, key: &CVWords, flags: u8) -> [u8; OUT_LEN] {
+    assert!(input.len() <= CHUNK_LEN, "blocks input fits in one chunk");
+    let (prefix, last, last_len) = input.split_last_block();
+    call(platform, prefix, key, last, last_len, flags)
+}
+
 /// An input that ends in a partial block, or is empty: the final block
 /// zero-padded in a 64-byte-aligned copy on this function's own stack.
 #[cold]

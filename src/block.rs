@@ -70,6 +70,224 @@ pub(crate) fn blocks_per(message_len: usize) -> usize {
     message_len.div_ceil(BLOCK_LEN).max(1)
 }
 
+/// One message borrowed in 64-byte-aligned [`Block`]s, with every byte past
+/// `len` in its final block guaranteed zero (or empty when `len == 0`).
+///
+/// The single-message counterpart to [`Batch`]: enforces 64-byte alignment,
+/// length bounds, and zero-padded final-block tails at construction time so
+/// [`hash_blocks`](crate::throughput::hash_blocks),
+/// [`hash_each`](crate::throughput::hash_each), `hash_multithreaded`, and
+/// `hash_each_multithreaded` read every block directly in place without
+/// stack-allocating or copying partial tails.
+///
+/// Construct with:
+/// - `Blocks::from(&blocks[..])` for whole-block messages (zero checks, zero copy),
+/// - [`Blocks::from_mut`] for arbitrary lengths in caller-owned mutable `[Block]`
+///   storage (zeros at most 63 trailing bytes in place),
+/// - [`Blocks::from_zero_padded`] or [`Blocks::from_bytes_zero_padded`] for
+///   read-only zero-padded memory (such as OS-zeroed `mmap` pages).
+///
+/// ```
+/// # blake3_servil_core::initialize();
+/// use blake3_servil_core::{Mode, convenience, throughput::{self, Block, Blocks}};
+/// let mut storage = [Block([0xff; 64]); 2];
+/// Block::bytes_mut(&mut storage)[..100].fill(7);
+/// let input = Blocks::from_mut(&mut storage, 100);
+/// assert_eq!(throughput::hash_blocks(Mode::Plain, input), convenience::hash(&[7u8; 100]));
+/// ```
+///
+/// # Trait implementations
+///
+/// - `Clone` copies the read-only borrow and byte length without copying blocks.
+/// - `Copy` preserves the read-only borrow and byte length.
+/// - `Debug` prints the message length and its constituent blocks.
+/// - `Eq` treats values as equal when their active blocks and byte lengths match.
+/// - `From` borrows a whole-block slice `&'a [Block]` with length `blocks.len() * 64`.
+/// - `PartialEq` compares active blocks and byte length without a constant-time guarantee.
+/// - `Send` shares read-only borrows across threads (equivalent to `&'a [Block]`).
+/// - `Sync` allows concurrent read-only access across threads (equivalent to `&'a [Block]`).
+#[derive(Clone, Copy)]
+pub struct Blocks<'a> {
+    ptr: core::ptr::NonNull<Block>,
+    len: usize,
+    _borrow: core::marker::PhantomData<&'a [Block]>,
+}
+
+// Sound: `Blocks<'a>` holds only a shared read-only borrow of `'a [Block]`
+// (`Block` is `Send + Sync`) and a byte length; it has no interior mutability.
+unsafe impl Send for Blocks<'_> {}
+// Sound: `Blocks<'a>` provides only shared read-only access to `'a [Block]`.
+unsafe impl Sync for Blocks<'_> {}
+
+impl PartialEq for Blocks<'_> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.len == other.len && self.blocks() == other.blocks()
+    }
+}
+
+impl Eq for Blocks<'_> {}
+
+impl<'a> Blocks<'a> {
+    /// An empty message (`0` bytes, `0` blocks).
+    pub const EMPTY: Blocks<'static> = Blocks { ptr: core::ptr::NonNull::dangling(), len: 0, _borrow: core::marker::PhantomData };
+
+    #[inline(always)]
+    fn from_parts(blocks: &'a [Block], len: usize) -> Self {
+        let used = len.div_ceil(BLOCK_LEN);
+        assert!(used <= blocks.len(), "blocks slice shorter than required block count");
+        let ptr = if used == 0 {
+            core::ptr::NonNull::dangling()
+        } else {
+            // Sound: `blocks` is non-empty (`used > 0`) so its pointer is non-null,
+            // 64-byte aligned, and valid for `used` `Block`s for lifetime `'a`.
+            core::ptr::NonNull::from(&blocks[0])
+        };
+        Blocks { ptr, len, _borrow: core::marker::PhantomData }
+    }
+
+    /// Prepare a `len`-byte message in `blocks` in place: panics if `len`
+    /// exceeds `blocks.len() * 64`, slices to `len.div_ceil(64)` blocks, and
+    /// zeros the trailing bytes past `len` in the final block (at most 63 bytes).
+    #[inline]
+    pub fn from_mut(blocks: &'a mut [Block], len: usize) -> Self {
+        let cap = blocks.len().saturating_mul(BLOCK_LEN);
+        assert!(len <= cap, "message length {len} exceeds {} block bytes", cap);
+        let used = len.div_ceil(BLOCK_LEN);
+        let rem = len % BLOCK_LEN;
+        if rem != 0 {
+            blocks[used - 1].0[rem..].fill(0);
+        }
+        Self::from_parts(&blocks[..used], len)
+    }
+
+    /// Borrow a `len`-byte message from read-only `blocks` without copying,
+    /// returning `None` if `len` exceeds `blocks.len() * 64` or any trailing
+    /// byte past `len` in the final block is non-zero.
+    #[inline]
+    pub fn from_zero_padded(blocks: &'a [Block], len: usize) -> Option<Self> {
+        if len > blocks.len().saturating_mul(BLOCK_LEN) {
+            return None;
+        }
+        let used = len.div_ceil(BLOCK_LEN);
+        let rem = len % BLOCK_LEN;
+        if rem != 0 && blocks[used - 1].0[rem..].iter().any(|&b| b != 0) {
+            return None;
+        }
+        Some(Self::from_parts(&blocks[..used], len))
+    }
+
+    /// Borrow a `len`-byte message from read-only 64-byte-aligned `bytes`
+    /// (such as an OS-zeroed `mmap` page) without copying, returning `None` if
+    /// `bytes` is misaligned, too short to cover `len.next_multiple_of(64)`
+    /// bytes, or has any non-zero trailing byte past `len` in the final block.
+    ///
+    /// For `len == 0`, returns `Some(Blocks::EMPTY)` regardless of `bytes`'s
+    /// alignment or length (matching [`Block::from_bytes`]).
+    #[inline]
+    pub fn from_bytes_zero_padded(bytes: &'a [u8], len: usize) -> Option<Self> {
+        if len == 0 {
+            return Some(Self::EMPTY);
+        }
+        let used_bytes = len.checked_next_multiple_of(BLOCK_LEN)?;
+        let covered = bytes.get(..used_bytes)?;
+        let blocks = Block::from_bytes(covered)?;
+        Self::from_zero_padded(blocks, len)
+    }
+
+    /// Construct from already-validated zero-padded `blocks` and `len` (used
+    /// internally by [`Batch`], which upholds the exact same zero-padding
+    /// invariant).
+    #[inline]
+    pub(crate) fn from_trusted_slot(blocks: &'a [Block], len: usize) -> Self {
+        let used = len.div_ceil(BLOCK_LEN);
+        assert!(used <= blocks.len(), "trusted slot length exceeds block count");
+        // Debug-only: O(64) tail-zero scan verifying `Batch`'s construction-time
+        // invariant on every `Batch::message_blocks` hot-path borrow.
+        debug_assert!(len % BLOCK_LEN == 0 || blocks[used - 1].0[len % BLOCK_LEN..].iter().all(|&b| b == 0));
+        Self::from_parts(&blocks[..used], len)
+    }
+
+    /// The active 64-byte-aligned blocks covering this message (`len.div_ceil(64)` blocks).
+    #[inline(always)]
+    pub fn blocks(&self) -> &'a [Block] {
+        let count = self.len.div_ceil(BLOCK_LEN);
+        if count == 0 {
+            return &[];
+        }
+        // Sound: `from_parts` initialized `self.ptr` from a valid `&'a [Block]`
+        // of at least `count` aligned `Block`s (`count == self.len.div_ceil(64)`).
+        unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), count) }
+    }
+
+    /// The message length in bytes.
+    #[inline(always)]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the message is empty (`len() == 0`).
+    #[inline(always)]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The message's exact `len()` bytes.
+    #[inline(always)]
+    pub fn as_bytes(&self) -> &'a [u8] {
+        &Block::bytes(self.blocks())[..self.len]
+    }
+
+    /// The zero-padded final 64-byte block (or `&Block::ZERO.0` when empty).
+    #[inline(always)]
+    pub(crate) fn last_block_padded(&self) -> &'a [u8; BLOCK_LEN] {
+        match self.blocks().last() {
+            Some(block) => &block.0,
+            None => &Block::ZERO.0,
+        }
+    }
+
+    /// Split a single-chunk (`<= 1024 B`) message into its whole prefix blocks,
+    /// its zero-padded final 64-byte block, and the final block's active byte
+    /// count (`0..=64`).
+    #[inline(always)]
+    pub(crate) fn split_last_block(&self) -> (&'a [[u8; BLOCK_LEN]], &'a [u8; BLOCK_LEN], u8) {
+        if self.len == 0 {
+            return (&[], &Block::ZERO.0, 0);
+        }
+        let prefix_count = (self.len - 1) / BLOCK_LEN;
+        let tail_len = (self.len - prefix_count * BLOCK_LEN) as u8;
+        let base: *const [u8; BLOCK_LEN] = self.ptr.as_ptr().cast();
+        // Sound: `self.len > 0` implies `prefix_count + 1 == self.len.div_ceil(64)`
+        // valid, 64-byte-aligned `Block`s live at `self.ptr` for lifetime `'a`,
+        // and `Block` is `#[repr(C, align(64))]` wrapping `[u8; 64]`.
+        unsafe { (core::slice::from_raw_parts(base, prefix_count), &*base.add(prefix_count), tail_len) }
+    }
+
+    /// Slice from whole chunk `chunk_index` onward, preserving 64-byte
+    /// alignment and trailing zero padding.
+    #[inline(always)]
+    pub(crate) fn chunk_tail(&self, chunk_index: usize) -> Self {
+        let chunk_blocks = chunk_index * (crate::CHUNK_LEN / BLOCK_LEN);
+        let chunk_bytes = chunk_index * crate::CHUNK_LEN;
+        Self::from_parts(&self.blocks()[chunk_blocks..], self.len - chunk_bytes)
+    }
+}
+
+impl<'a> From<&'a [Block]> for Blocks<'a> {
+    #[inline]
+    fn from(blocks: &'a [Block]) -> Self {
+        let len = blocks.len().checked_mul(BLOCK_LEN).expect("block slice length overflow");
+        Self::from_parts(blocks, len)
+    }
+}
+
+impl core::fmt::Debug for Blocks<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Blocks").field("len", &self.len).field("blocks", &self.blocks().len()).finish()
+    }
+}
+
 /// Messages of one length borrowed in [`Block`]s, the batch calls' block-aligned
 /// input: each message starts a block, and every byte past each nonempty
 /// message's end is zero.
@@ -183,6 +401,16 @@ impl<'a> Batch<'a> {
     #[inline]
     pub fn blocks(&self) -> &'a [Block] {
         self.blocks
+    }
+
+    /// Borrow message `i` directly as zero-padded [`Blocks`] with no copy and
+    /// no trailing-zero scan.
+    #[inline]
+    pub fn message_blocks(&self, i: usize) -> Blocks<'a> {
+        let per = blocks_per(self.message_len);
+        let end = i.checked_add(1).and_then(|next| next.checked_mul(per));
+        assert!(end.is_some_and(|end| end <= self.blocks.len()), "message {i} of a batch of {}", self.len());
+        Blocks::from_trusted_slot(&self.blocks[i * per..][..per], self.message_len)
     }
 }
 
@@ -462,6 +690,63 @@ mod test {
                     "expected layout assertion for message_len={message_len}, slot={slot}, got: {msg:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn blocks_constructors_enforce_zero_padded_tails_and_bounds() {
+        crate::initialize();
+        // EMPTY & whole-block From<&[Block]>
+        assert_eq!(Blocks::EMPTY.len(), 0);
+        assert!(Blocks::EMPTY.is_empty());
+        assert!(Blocks::EMPTY.blocks().is_empty());
+        assert_eq!(Blocks::EMPTY.as_bytes(), &[]);
+        assert_eq!(crate::throughput::hash_blocks(Mode::Plain, Blocks::EMPTY), crate::convenience::hash(&[]));
+
+        let whole = [Block([0x5au8; 64]); 3];
+        let wb = Blocks::from(&whole[..]);
+        assert_eq!(wb.len(), 192);
+        assert_eq!(wb.blocks().len(), 3);
+        assert_eq!(crate::throughput::hash_blocks(Mode::Plain, wb), crate::convenience::hash(&[0x5au8; 192]));
+
+        // from_mut zeros dirty trailing bytes in place across every remainder 0..=63
+        for len in [0usize, 1, 31, 32, 33, 63, 64, 65, 100, 127, 128, 1023, 1024, 1025] {
+            let mut storage = std::vec![Block([0xffu8; 64]); len.div_ceil(64) + 1];
+            for (i, b) in Block::bytes_mut(&mut storage)[..len].iter_mut().enumerate() {
+                *b = (i.wrapping_mul(31) ^ 0xa5) as u8;
+            }
+            let expected = crate::convenience::hash(&Block::bytes(&storage)[..len]);
+            let input = Blocks::from_mut(&mut storage, len);
+            assert_eq!(input.len(), len);
+            assert_eq!(input.blocks().len(), len.div_ceil(64));
+            assert_eq!(crate::throughput::hash_blocks(Mode::Plain, input), expected, "hash_blocks len={len}");
+            assert!(Blocks::from_zero_padded(&storage, len).is_some(), "from_zero_padded accepts after from_mut len={len}");
+
+            // Dirtying any trailing byte in the final block causes from_zero_padded to reject.
+            if len % 64 != 0 {
+                let last_idx = len / 64;
+                storage[last_idx].0[63] = 1;
+                assert!(Blocks::from_zero_padded(&storage, len).is_none(), "dirty tail byte must be rejected len={len}");
+                assert!(Blocks::from_bytes_zero_padded(Block::bytes(&storage), len).is_none(), "from_bytes_zero_padded rejects dirty tail len={len}");
+                storage[last_idx].0[63] = 0;
+                assert!(Blocks::from_bytes_zero_padded(Block::bytes(&storage), len).is_some(), "from_bytes_zero_padded accepts clean mmap-like page len={len}");
+            }
+        }
+
+        // Out-of-bounds length rejected cleanly; size_of::<Blocks<'_>>() matches &[u8] (16 B on 64-bit).
+        assert_eq!(core::mem::size_of::<Blocks<'_>>(), core::mem::size_of::<&[u8]>());
+        let two = [Block::ZERO; 2];
+        assert!(Blocks::from_zero_padded(&two, 129).is_none());
+        assert!(Blocks::from_bytes_zero_padded(&Block::bytes(&two)[1..], 64).is_none(), "misaligned bytes rejected");
+        assert!(Blocks::from_bytes_zero_padded(&Block::bytes(&two)[..64], 65).is_none(), "short bytes rejected");
+
+        // Batch::message_blocks preserves zero-padded tails cleanly
+        let mut batch_storage = [Block([0xee; 64]); 6];
+        let batch = Batch::from_blocks_with(&mut batch_storage, 100, |i, m| m.fill((i + 1) as u8));
+        for i in 0..3 {
+            let mb = batch.message_blocks(i);
+            assert_eq!(mb.len(), 100);
+            assert_eq!(crate::throughput::hash_blocks(Mode::Plain, mb), crate::convenience::hash(&[(i + 1) as u8; 100]));
         }
     }
 }

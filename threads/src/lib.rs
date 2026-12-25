@@ -655,7 +655,7 @@ pub(crate) fn ran(kind: Ran) {
 /// ```
 /// blake3_servil::initialize_multithreaded(None);
 /// let message = vec![blake3_servil::throughput::Block::ZERO; (1 << 20) / 64];
-/// let hash = blake3_servil::throughput::hash_multithreaded(blake3_servil::Mode::Plain, &message, 1 << 20);
+/// let hash = blake3_servil::throughput::hash_multithreaded(blake3_servil::Mode::Plain, blake3_servil::throughput::Blocks::from(&message[..]));
 /// assert_eq!(hash, blake3_servil::convenience::hash(&[0u8; 1 << 20]));
 /// ```
 pub fn initialize_multithreaded(threads: Option<core::num::NonZeroUsize>) {
@@ -744,7 +744,7 @@ pub mod __private {
 
 /// The throughput API: the core's, the owning batch helpers, and the calls that use other cores.
 pub mod throughput {
-    pub use crate::block::{Batch, Block, OwnedBatch, Packed, Part, Prepared};
+    pub use crate::block::{Batch, Block, Blocks, OwnedBatch, Packed, Part, Prepared};
     pub use crate::pipeline::{Event, Lent, Limits, Message, Pipeline, ROOM_LEN, Room, block_on};
     pub use blake3_servil_core::throughput::{
         Compressor, Cv, LastCv, TreeHasher, context_key, hash_blocks, hash_each, hash_many, hash_many_keyed_one, left_len, level_of,
@@ -844,9 +844,9 @@ pub mod throughput {
     ///
     /// ```
     /// # blake3_servil::initialize_multithreaded(None);
-    /// use blake3_servil::{Mode, throughput::{self, Block}};
+    /// use blake3_servil::{Mode, throughput::{self, Block, Blocks}};
     /// let message = vec![Block::ZERO; 1 << 14];
-    /// let hash = throughput::hash_multithreaded(Mode::Plain, &message, 1 << 20);
+    /// let hash = throughput::hash_multithreaded(Mode::Plain, Blocks::from(&message[..]));
     /// assert_eq!(hash, blake3_servil::convenience::hash(&[0u8; 1 << 20]));
     /// ```
     ///
@@ -875,20 +875,19 @@ pub mod throughput {
     ///
     /// # Panics
     ///
-    /// Panics if called before [`initialize_multithreaded`](crate::initialize_multithreaded)
-    /// or if `len` exceeds the number of bytes in `input`.
+    /// Panics if called before [`initialize_multithreaded`](crate::initialize_multithreaded).
     // Inlined, so a constant mode folds to its constants (as
     // convenience::hash is: no mode stored for the call to read).
     #[inline]
-    pub fn hash_multithreaded(mode: Mode, input: &[Block], len: usize) -> Hash {
+    pub fn hash_multithreaded(mode: Mode, input: Blocks<'_>) -> Hash {
         crate::lanes::require();
         // The short path first and inline, so a small input costs what
         // hash costs; everything the pool needs is behind the call after.
-        if len < crate::lanes::MIN_SPLIT_LEN {
-            return hash_blocks(mode, input, len);
+        if input.len() < crate::lanes::MIN_SPLIT_LEN {
+            return hash_blocks(mode, input);
         }
         let (kind, key, ctx_key, context) = crate::lanes::parts(mode);
-        crate::lanes::hash_in(kind, key, ctx_key, context, &Block::bytes(input)[..len])
+        crate::lanes::hash_in(kind, key, ctx_key, context, input.as_bytes())
     }
 
     /// [`hash_each`], using other CPU cores for collections whose small items
@@ -898,39 +897,32 @@ pub mod throughput {
     ///
     /// ```
     /// # blake3_servil::initialize_multithreaded(None);
-    /// use blake3_servil::{Mode, throughput::{self, Block}};
-    /// let blocks: Vec<Vec<Block>> = (0..100).map(|i| vec![Block([i as u8; 64]); (1000 * i as usize).div_ceil(64)]).collect();
-    /// let items: Vec<(&[Block], usize)> = blocks.iter().enumerate().map(|(i, b)| (&b[..], 1000 * i)).collect();
+    /// use blake3_servil::{Mode, throughput::{self, Block, Blocks}};
+    /// let mut storage: Vec<Vec<Block>> = (0..100).map(|i| vec![Block([i as u8; 64]); (1000 * i as usize).div_ceil(64)]).collect();
+    /// let items: Vec<Blocks<'_>> = storage.iter_mut().enumerate().map(|(i, b)| Blocks::from_mut(b, 1000 * i)).collect();
     /// let (mut a, mut b) = (vec![[0u8; 32]; 100], vec![[0u8; 32]; 100]);
     /// throughput::hash_each_multithreaded(Mode::Plain, &items, &mut a);
     /// throughput::hash_each(Mode::Plain, &items, &mut b);
     /// assert_eq!(a, b);
     /// ```
-    pub fn hash_each_multithreaded(mode: Mode, items: &[(&[Block], usize)], out: &mut [[u8; OUT_LEN]]) {
+    pub fn hash_each_multithreaded(mode: Mode, items: &[Blocks<'_>], out: &mut [[u8; OUT_LEN]]) {
         crate::lanes::require();
         assert_eq!(items.len(), out.len(), "one digest per item");
         let tree = TreeHasher::new(mode);
         let alone = |len: usize| len >= crate::lanes::MIN_SPLIT_LEN;
         // The items that hash alone are set aside in the collection's
-        // call and hashed after, each over the whole pool. Validate every
-        // item's slice bound upfront and compute the exact small-item byte
-        // total once in u128 so `lanes::hash_each` / `cut_items` never
-        // re-traverse the collection just to sum weights.
-        let small_bytes: u128 = items
-            .iter()
-            .map(|i| {
-                let n = Block::bytes(i.0)[..i.1].len();
-                if alone(n) { 0 } else { n as u128 }
-            })
-            .sum();
+        // call and hashed after, each over the whole pool. Compute the exact
+        // small-item byte total once in u128 so `lanes::hash_each` / `cut_items`
+        // never re-traverse the collection just to sum weights.
+        let small_bytes: u128 = items.iter().map(|i| if alone(i.len()) { 0 } else { i.len() as u128 }).sum();
         if small_bytes < crate::lanes::MIN_SPLIT_LEN as u128 {
             crate::lanes::hash_each_small(&tree, items, out);
         } else {
             crate::lanes::hash_each(&tree, items, small_bytes, out);
         }
         for (item, out) in items.iter().zip(out.iter_mut()) {
-            if alone(item.1) {
-                *out = *crate::lanes::hash_over_pool(&tree, &Block::bytes(item.0)[..item.1]).as_bytes();
+            if alone(item.len()) {
+                *out = *crate::lanes::hash_over_pool(&tree, item.as_bytes()).as_bytes();
             }
         }
     }

@@ -181,7 +181,7 @@ fn hash_each_shared_rounds_and_hash_many_calls_match_arithmetic() {
             blocks
         })
         .collect();
-    let items: Vec<(&[throughput::Block], usize)> = block_payloads.iter().map(|b| (b.as_slice(), LEN)).collect();
+    let items: Vec<throughput::Blocks<'_>> = block_payloads.iter().map(|b| throughput::Blocks::from(b.as_slice())).collect();
     let mut out = [[0u8; 32]; M];
 
     clear_counts();

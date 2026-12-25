@@ -393,11 +393,11 @@ The throughput API, for power users.
 
 - `fn finalize_each(hashers: &mut [Hasher], which: &[usize], out: &mut [[u8; 32]])`  
   The hash of each message `which` names.
-- `fn hash_each(mode: Mode<'_>, items: &[(&[Block], usize)], out: &mut [[u8; 32]])`  
+- `fn hash_each(mode: Mode<'_>, items: &[Blocks<'_>], out: &mut [[u8; 32]])`  
   The hash of each message, of any lengths, on the calling thread.
 - `fn update_each(hashers: &mut [Hasher], pieces: &[(usize, &[u8])])`  
   Feed each piece to its hasher.
-- `fn hash_blocks(mode: Mode<'_>, input: &[Block], len: usize) -> Hash`  
+- `fn hash_blocks(mode: Mode<'_>, input: Blocks<'_>) -> Hash`  
   The hash in `mode` of the message of `len` bytes that starts `input`.
 - `fn hash_many<P: Prepared + ?Sized>(mode: Mode<'_>, batch: &P, out: &mut [[u8; 32]])`  
   The hashes of a `Batch`'s messages, in `mode`, on the calling thread.
@@ -422,6 +422,7 @@ fn message_len(&self) -> usize
 fn len(&self) -> usize
 fn is_empty(&self) -> bool
 fn blocks(&self) -> &'a [Block]
+fn message_blocks(&self, i: usize) -> Blocks<'a>
 ```
 
 Implements: `Clone`, `Copy`, `Prepared`.
@@ -439,6 +440,24 @@ fn from_bytes(bytes: &[u8]) -> Option<&[Block]>
 ```
 
 Implements: `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`.
+
+
+### `struct Blocks<'a>`
+
+One message borrowed in 64-byte-aligned `Block`s, with every byte past `len` in its final block guaranteed zero (or empty when `len == 0`).
+
+```rust
+const EMPTY
+fn from_mut(blocks: &'a mut [Block], len: usize) -> Self
+fn from_zero_padded(blocks: &'a [Block], len: usize) -> Option<Self>
+fn from_bytes_zero_padded(bytes: &'a [u8], len: usize) -> Option<Self>
+fn blocks(&self) -> &'a [Block]
+fn len(&self) -> usize
+fn is_empty(&self) -> bool
+fn as_bytes(&self) -> &'a [u8]
+```
+
+Implements: `Clone`, `Copy`, `Debug`, `Eq`, `From`, `PartialEq`, `Send`, `Sync`.
 
 
 ### `struct Part<'a>`
@@ -496,7 +515,7 @@ fn on_this_core(self) -> Self
 fn hash(&self, input: &[u8]) -> Hash
 fn hash_many<P: Prepared + ?Sized>(&self, batch: &P, out: &mut [[u8; 32]])
 fn compressor(&self) -> Compressor
-fn hash_each(&self, items: &[(&[Block], usize)], out: &mut [[u8; 32]])
+fn hash_each(&self, items: &[Blocks<'_>], out: &mut [[u8; 32]])
 fn subtree_cv(&self, level: u32, index: u64, input: &[u8]) -> Cv
 fn last_cv(&self, first_chunk: u64, input: &[u8]) -> LastCv
 fn parent_cv(&self, left: &Cv, right: &Cv) -> Cv

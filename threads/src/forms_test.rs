@@ -31,7 +31,8 @@ fn test_pool_from_two_callers() {
                 let mut out = vec![[0u8; OUT_LEN]; batch_count];
                 ready.wait();
                 throughput::hash_many_multithreaded(Mode::Plain, &Batch::from_blocks(&crate::test::blocks(batch), 64), &mut out);
-                let tree_hash = throughput::hash_multithreaded(Mode::Plain, &crate::test::message(tree), tree.len());
+                let tree_hash =
+                    throughput::hash_multithreaded(Mode::Plain, crate::throughput::Blocks::from_zero_padded(&crate::test::message(tree), tree.len()).unwrap());
                 assert_eq!(&out, expected, "batch, caller {caller}");
                 assert_eq!(tree_hash, expected_tree, "tree, caller {caller}");
             });
@@ -57,9 +58,10 @@ fn test_hash_multithreaded_inside_guard_pages() {
         for at_end in [true, false] {
             if len >= 64 * CHUNK_LEN && len % 7 == 0 {
                 let mut blocks = filled(len.div_ceil(64) * 64, at_end);
+                blocks.bytes()[len..].fill(0);
                 let message = blocks.bytes()[..len].to_vec();
-                let input = Block::from_bytes(blocks.bytes()).expect("a page-end region of whole blocks starts aligned");
-                assert_eq!(throughput::hash_multithreaded(Mode::Plain, input, len), crate::convenience::hash(&message), "mt, {len} bytes");
+                let input = crate::throughput::Blocks::from_bytes_zero_padded(blocks.bytes(), len).expect("page-end region of zero-padded whole blocks");
+                assert_eq!(throughput::hash_multithreaded(Mode::Plain, input), crate::convenience::hash(&message), "mt, {len} bytes");
                 ran += 1;
             }
         }
@@ -112,10 +114,20 @@ fn test_hash_each_multithreaded_each_item_against_a_guard_page() {
         for &len in &lens {
             for at_end in [true, false] {
                 let lens: Vec<usize> = (0..count).map(|i| len + (i % 3)).collect();
-                let guarded: Vec<Guarded> = lens.iter().map(|&l| filled(l.div_ceil(64).max(1) * 64, at_end)).collect();
+                let guarded: Vec<Guarded> = lens
+                    .iter()
+                    .map(|&l| {
+                        let mut g = filled(l.div_ceil(64).max(1) * 64, at_end);
+                        g.bytes()[l..].fill(0);
+                        g
+                    })
+                    .collect();
                 let regions: Vec<&[u8]> = guarded.iter().map(Guarded::as_bytes).collect();
-                let in_blocks: Vec<(&[Block], usize)> =
-                    regions.iter().zip(&lens).map(|(r, &l)| (Block::from_bytes(r).expect("a page-end region of whole blocks starts aligned"), l)).collect();
+                let in_blocks: Vec<crate::throughput::Blocks<'_>> = regions
+                    .iter()
+                    .zip(&lens)
+                    .map(|(r, &l)| crate::throughput::Blocks::from_bytes_zero_padded(r, l).expect("page-end region of zero-padded whole blocks"))
+                    .collect();
                 let want: Vec<[u8; 32]> = regions.iter().zip(&lens).map(|(r, &l)| *crate::convenience::hash(&r[..l]).as_bytes()).collect();
                 let mut out_page = digests(count, at_end);
                 let got = out_page.digests();
@@ -151,11 +163,12 @@ fn test_every_multithreaded_call_inside_guard_pages() {
                 let message = flush.bytes().to_vec();
                 let what = format!("{name}, {len} B, at end {at_end}");
                 let want = *crate::convenience::hash_with(mode, &message).as_bytes();
-                // The message's whole blocks flush against the page.
+                // The message's whole blocks flush against the page, zero-padded past `len`.
                 let mut region = filled(len.div_ceil(64).max(1) * 64, at_end);
                 region.bytes()[..len].copy_from_slice(&message);
-                let blocks = Block::from_bytes(region.as_bytes()).expect("a page-end region of whole blocks starts aligned");
-                assert_eq!(*throughput::hash_multithreaded(mode, blocks, len).as_bytes(), want, "hash_multithreaded, {what}");
+                region.bytes()[len..].fill(0);
+                let blocks = crate::throughput::Blocks::from_bytes_zero_padded(region.as_bytes(), len).expect("page-end region of zero-padded whole blocks");
+                assert_eq!(*throughput::hash_multithreaded(mode, blocks).as_bytes(), want, "hash_multithreaded, {what}");
                 let mut hasher = Hasher::new(mode, None);
                 throughput::update_multithreaded(&mut hasher, flush.as_bytes());
                 assert_eq!(*hasher.finalize().as_bytes(), want, "update_multithreaded, {what}");
@@ -188,7 +201,7 @@ fn test_every_multithreaded_call_inside_guard_pages() {
                 let mut pipe: throughput::Pipeline<_> = throughput::Pipeline::new(mode, throughput::Limits { messages: 4, rooms: 2 });
                 throughput::block_on(async {
                     let m_lent = pipe.message(0u8, None).await;
-                    let guard = unsafe { pipe.lent(m_lent, &Block::bytes(blocks)[..len]) };
+                    let guard = unsafe { pipe.lent(m_lent, blocks.as_bytes()) };
 
                     let mut m_room = pipe.message(1u8, None).await;
                     for part in input.chunks(throughput::ROOM_LEN) {

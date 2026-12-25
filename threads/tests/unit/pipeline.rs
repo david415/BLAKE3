@@ -890,7 +890,7 @@ fn varied_room_counts_free_every_storage_and_share_pipe_slots() {
     let expected = convenience::hash(&vec![0x5Au8; 1 << 20]);
     let worker = std::thread::spawn(move || {
         while !stop_bg.load(Ordering::Relaxed) {
-            assert_eq!(crate::throughput::hash_multithreaded(Mode::Plain, &bg_input, 1 << 20), expected);
+            assert_eq!(crate::throughput::hash_multithreaded(Mode::Plain, crate::throughput::Blocks::from(&bg_input[..])), expected);
             let _ = tx.send(());
         }
     });

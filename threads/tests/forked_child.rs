@@ -21,7 +21,7 @@ fn a_forked_child_marks_the_fork_flag_while_the_parent_continues() {
     let bytes: Vec<u8> = blocks.iter().flat_map(|b| b.0).collect();
     let want = convenience::hash(&bytes);
     assert!(!blake3_servil::__private::is_forked(), "parent must not be marked forked before fork()");
-    assert_eq!(throughput::hash_multithreaded(Mode::Plain, &blocks, bytes.len()), want, "the parent, before the fork");
+    assert_eq!(throughput::hash_multithreaded(Mode::Plain, throughput::Blocks::from(&blocks[..])), want, "the parent, before the fork");
     // Sound: in the child, only an atomic load (`__private::is_forked`) and async-signal-safe `_exit` run.
     let pid = unsafe { libc::fork() };
     assert!(pid >= 0, "fork");
@@ -36,5 +36,5 @@ fn a_forked_child_marks_the_fork_flag_while_the_parent_continues() {
     assert!(libc::WIFEXITED(status), "the child exited (status {status})");
     assert_eq!(libc::WEXITSTATUS(status), 0, "1: pthread_atfork child handler did not set FORKED");
     assert!(!blake3_servil::__private::is_forked(), "parent must remain unmarked after fork()");
-    assert_eq!(throughput::hash_multithreaded(Mode::Plain, &blocks, bytes.len()), want, "the parent, after the fork");
+    assert_eq!(throughput::hash_multithreaded(Mode::Plain, throughput::Blocks::from(&blocks[..])), want, "the parent, after the fork");
 }

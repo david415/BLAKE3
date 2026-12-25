@@ -44,12 +44,13 @@ fn every_batch_slot_hashes_as_its_message_alone() {
                     check(mode, &Batch::from_blocks(batch.blocks(), len), &expected);
                 }
             }
-            let blocks: Vec<_> = (0..count).map(|i| vec![Block([i as u8; 64]); lengths[i % 8].div_ceil(64)]).collect();
-            let items: Vec<_> = blocks.iter().enumerate().map(|(i, b)| (b.as_slice(), lengths[i % 8])).collect();
+            let mut blocks: Vec<_> = (0..count).map(|i| vec![Block([i as u8; 64]); lengths[i % 8].div_ceil(64)]).collect();
+            let items: Vec<_> =
+                blocks.iter_mut().enumerate().map(|(i, b)| blake3_servil_core::throughput::Blocks::from_mut(b.as_mut_slice(), lengths[i % 8])).collect();
             let mut out = vec![[0; 32]; count];
             hash_each(mode, &items, &mut out);
-            for ((b, len), got) in items.into_iter().zip(out) {
-                assert_eq!(got, *hash_with(mode, &Block::bytes(b)[..len]).as_bytes());
+            for (item, got) in items.into_iter().zip(out) {
+                assert_eq!(got, *hash_with(mode, item.as_bytes()).as_bytes());
             }
         }
     }

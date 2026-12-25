@@ -23,7 +23,7 @@
 //! For one call per hash, any slice, the result returned, see the
 //! [`convenience`](crate::convenience) API.
 
-pub use crate::block::{Batch, Block, Part, Prepared};
+pub use crate::block::{Batch, Block, Blocks, Part, Prepared};
 pub use crate::each::{finalize_each, hash_each, update_each};
 
 use crate::{BLOCK_LEN, CHUNK_LEN, ContextKey, DERIVE_KEY_CONTEXT, Hash, IV, KEY_LEN, KEYED_HASH, Mode, OUT_LEN};
@@ -34,18 +34,15 @@ use crate::{BLOCK_LEN, CHUNK_LEN, ContextKey, DERIVE_KEY_CONTEXT, Hash, IV, KEY_
 /// Tuned for call after call: for a hash now and then amid other work,
 /// [`convenience::hash`](crate::convenience::hash) is the faster call.
 ///
-/// # Panics
-///
-/// Panics if `len` exceeds the number of bytes in `input`.
-///
 /// # Example
 ///
 /// ```
 /// # blake3_servil_core::initialize();
-/// use blake3_servil_core::{Mode, convenience, throughput::{self, Batch, Block}};
+/// use blake3_servil_core::{Mode, convenience, throughput::{self, Block, Blocks}};
 /// let mut storage = [Block::ZERO; 2];
-/// let message = Batch::from_blocks_with(&mut storage, 100, |_, m| m.fill(7));
-/// assert_eq!(throughput::hash_blocks(Mode::Plain, message.blocks(), 100), convenience::hash(&[7u8; 100]));
+/// Block::bytes_mut(&mut storage)[..100].fill(7);
+/// let message = Blocks::from_mut(&mut storage, 100);
+/// assert_eq!(throughput::hash_blocks(Mode::Plain, message), convenience::hash(&[7u8; 100]));
 /// ```
 // Inlined, so a constant mode folds to its constants (as
 // convenience::hash is: no mode stored for the call to read). Always:
@@ -53,10 +50,10 @@ use crate::{BLOCK_LEN, CHUNK_LEN, ContextKey, DERIVE_KEY_CONTEXT, Hash, IV, KEY_
 // left a call (64 B there 5 to 7% slower, a Ryzen 9700X, instructions
 // level within the half percent the check reports).
 #[inline(always)]
-pub fn hash_blocks(mode: Mode, input: &[Block], len: usize) -> Hash {
+pub fn hash_blocks(mode: Mode, input: Blocks<'_>) -> Hash {
     let mut room = core::mem::MaybeUninit::uninit();
     let (key, flags) = mode.key(&mut room);
-    crate::hash_serial(&Block::bytes(input)[..len], key, flags)
+    crate::hash_serial_blocks(input, key, flags)
 }
 
 /// The hashes of a [`Batch`]'s messages, in `mode`, on the calling thread:
@@ -973,13 +970,31 @@ impl TreeHasher {
     }
 
     /// The hash of each message, of any lengths, as [`hash_each`] gives
-    /// them, in this `TreeHasher`'s mode: `out[i]` becomes the hash of the
-    /// message of `items[i].1` bytes that starts `items[i].0`.
+    /// them, in this `TreeHasher`'s mode: `out[i]` becomes the hash of
+    /// `items[i]`.
     ///
     /// Requires `out.len() == items.len()`.
-    pub fn hash_each(&self, items: &[(&[Block], usize)], out: &mut [[u8; OUT_LEN]]) {
+    pub fn hash_each(&self, items: &[Blocks<'_>], out: &mut [[u8; OUT_LEN]]) {
         assert_eq!(items.len(), out.len(), "one digest per item");
-        crate::each::hash_each_on(self.domain.key(), self.domain.flags(), items, out, self.platform(), |item| self.hash(item));
+        crate::each::hash_each_on(self.domain.key(), self.domain.flags(), items, out, self.platform(), |item| self.hash_blocks_inner(item));
+    }
+
+    #[inline]
+    fn hash_blocks_inner(&self, input: Blocks<'_>) -> Hash {
+        if input.len() <= CHUNK_LEN {
+            #[cfg(target_arch = "x86_64")]
+            return Hash(crate::chunk_root::chunk_root_blocks(self.platform(), input, self.domain.key(), self.domain.flags()));
+            #[cfg(target_arch = "aarch64")]
+            {
+                let _ = self.platform();
+                let mut out = [0u8; OUT_LEN];
+                crate::neon_hybrid::hash_chunk_blocks::<true>(input, self.domain.key(), 0, self.domain.flags(), crate::CHUNK_END | crate::ROOT, &mut out);
+                return Hash(out);
+            }
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+            return self.hash(input.as_bytes());
+        }
+        self.hash(input.as_bytes())
     }
 
     /// The chaining value of the parent of two subtrees.
@@ -1450,7 +1465,8 @@ mod tree_test {
                         blocks
                     })
                     .collect();
-                let items: Vec<(&[Block], usize)> = blocks.iter().zip(lens.iter().chain(&lens)).map(|(b, &len)| (&b[..], len)).collect();
+                let items: Vec<Blocks<'_>> =
+                    blocks.iter().zip(lens.iter().chain(&lens)).map(|(b, &len)| Blocks::from_zero_padded(&b[..], len).expect("zero-padded")).collect();
                 let mut out = std::vec![[0u8; 32]; items.len()];
                 tree.hash_each(&items, &mut out);
                 for (digest, &len) in out.iter().zip(lens.iter().chain(&lens)) {
@@ -1465,7 +1481,8 @@ mod tree_test {
     fn a_collection_takes_one_output_an_item() {
         crate::initialize();
         let block = [Block([0; 64])];
-        TreeHasher::new(Mode::Plain).hash_each(&[(&block[..], 3), (&block[..], 4)], &mut [[0u8; 32]]);
+        TreeHasher::new(Mode::Plain)
+            .hash_each(&[Blocks::from_zero_padded(&block[..], 3).unwrap(), Blocks::from_zero_padded(&block[..], 4).unwrap()], &mut [[0u8; 32]]);
     }
 
     /// A batch's parts hash as the batch does, for messages in blocks and
@@ -1576,7 +1593,7 @@ mod tree_test {
         let blocks = Batch::from_blocks_with(&mut block_storage, 2 * CHUNK_LEN, |i, msg| {
             msg.copy_from_slice(&input[i * 37..i * 37 + 2 * CHUNK_LEN]);
         });
-        let items: std::vec::Vec<(&[Block], usize)> = (0..16).map(|i| (&blocks.blocks()[i * 32..(i + 1) * 32], 2 * CHUNK_LEN)).collect();
+        let items: std::vec::Vec<Blocks<'_>> = (0..16).map(|i| blocks.message_blocks(i)).collect();
         let mut expected_each = std::vec![[0u8; OUT_LEN]; 16];
         tree.clone().on_this_core().hash_each(&items, &mut expected_each);
         // Few-message parent-round boundary: 3 x 15 KiB = 21 pairs (>= 16),
@@ -1585,14 +1602,14 @@ mod tree_test {
         let big_raw: std::vec::Vec<std::vec::Vec<u8>> = (0..3).map(|k| (0..15 * CHUNK_LEN).map(|i| ((i + k * 29) & 0xff) as u8).collect()).collect();
         let big_slices: std::vec::Vec<&[u8]> = big_raw.iter().map(|v| v.as_slice()).collect();
         let big_blocks = crate::test::messages(&big_slices);
-        let items_3x15k: std::vec::Vec<(&[Block], usize)> = big_blocks.iter().map(|b| (b.as_slice(), 15 * CHUNK_LEN)).collect();
-        let items_16_pairs: std::vec::Vec<(&[Block], usize)> =
-            std::vec![(big_blocks[0].as_slice(), 15 * CHUNK_LEN), (big_blocks[1].as_slice(), 15 * CHUNK_LEN), (&big_blocks[2][..64], 4 * CHUNK_LEN)];
-        let items_15_pairs: std::vec::Vec<(&[Block], usize)> = std::vec![
-            (&big_blocks[0][..176], 11 * CHUNK_LEN),
-            (&big_blocks[1][..176], 11 * CHUNK_LEN),
-            (&big_blocks[2][..176], 11 * CHUNK_LEN),
-            (&big_blocks[0][..32], 2 * CHUNK_LEN),
+        let items_3x15k: std::vec::Vec<Blocks<'_>> = big_blocks.iter().map(|b| Blocks::from(b.as_slice())).collect();
+        let items_16_pairs: std::vec::Vec<Blocks<'_>> =
+            std::vec![Blocks::from(big_blocks[0].as_slice()), Blocks::from(big_blocks[1].as_slice()), Blocks::from(&big_blocks[2][..64])];
+        let items_15_pairs: std::vec::Vec<Blocks<'_>> = std::vec![
+            Blocks::from(&big_blocks[0][..176]),
+            Blocks::from(&big_blocks[1][..176]),
+            Blocks::from(&big_blocks[2][..176]),
+            Blocks::from(&big_blocks[0][..32]),
         ];
         let mut expected_3x15k = [[0u8; OUT_LEN]; 3];
         let mut expected_16_pairs = [[0u8; OUT_LEN]; 3];
@@ -1859,7 +1876,8 @@ mod tree_test {
             );
 
             crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());
-            let h_blk = hash_blocks(Mode::Plain, &blocks, len);
+            let mut blocks_copy = blocks;
+            let h_blk = hash_blocks(Mode::Plain, Blocks::from_mut(&mut blocks_copy, len));
             let ran_blk = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
             assert!(ran_blk.contains(&c1), "throughput::hash_blocks({len}) keeps rolled c1 for cold OneMessage/mt parity: {ran_blk:?}");
             assert!(

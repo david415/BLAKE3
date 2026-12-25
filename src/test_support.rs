@@ -27,10 +27,10 @@ pub(crate) fn messages(items: &[&[u8]]) -> std::vec::Vec<std::vec::Vec<crate::th
     items.iter().map(|i| message(i)).collect()
 }
 
-/// `owned`'s messages (from `message`) as hash_each's items, `items`'
-/// lengths.
-pub(crate) fn items<'a>(owned: &'a [std::vec::Vec<crate::throughput::Block>], items: &[&[u8]]) -> std::vec::Vec<(&'a [crate::throughput::Block], usize)> {
-    owned.iter().zip(items).map(|(b, i)| (&b[..], i.len())).collect()
+/// `owned`'s messages (from `message`) as `hash_each`'s zero-padded [`Blocks`]
+/// items with `items`' lengths.
+pub(crate) fn items<'a>(owned: &'a [std::vec::Vec<crate::throughput::Block>], items: &[&[u8]]) -> std::vec::Vec<crate::throughput::Blocks<'a>> {
+    owned.iter().zip(items).map(|(b, i)| crate::throughput::Blocks::from_zero_padded(&b[..], i.len()).expect("test message is zero-padded")).collect()
 }
 
 /// `bytes` (whole blocks) copied into blocks, as the batch calls take them.

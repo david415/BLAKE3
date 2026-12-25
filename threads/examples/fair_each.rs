@@ -3,7 +3,7 @@
 //! mixed) with `hash_each_multithreaded`, free-running for two seconds:
 //! how many collections each completed, and each call's time.
 use blake3_servil::Mode;
-use blake3_servil::throughput::{Block, hash_each_multithreaded};
+use blake3_servil::throughput::{Block, Blocks, hash_each_multithreaded};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant};
@@ -40,8 +40,8 @@ fn main() {
             let go = go.clone();
             let order = order.clone();
             std::thread::spawn(move || {
-                let blocks: Vec<Vec<Block>> = order.iter().enumerate().map(|(i, &l)| vec![Block([(i + who) as u8; 64]); l.div_ceil(64).max(1)]).collect();
-                let items: Vec<(&[Block], usize)> = blocks.iter().zip(&order).map(|(b, &l)| (&b[..], l)).collect();
+                let mut blocks: Vec<Vec<Block>> = order.iter().enumerate().map(|(i, &l)| vec![Block([(i + who) as u8; 64]); l.div_ceil(64).max(1)]).collect();
+                let items: Vec<Blocks<'_>> = blocks.iter_mut().zip(&order).map(|(b, &l)| Blocks::from_mut(&mut b[..], l)).collect();
                 let mut out = vec![[0u8; 32]; items.len()];
                 let mut times = Vec::new();
                 go.wait();

@@ -15,7 +15,7 @@
 //! shares fair, has its own test with no clock (lanes::sources::test).
 
 use blake3_servil::Mode;
-use blake3_servil::throughput::{Block, hash_each_multithreaded, hash_multithreaded};
+use blake3_servil::throughput::{Block, Blocks, hash_each_multithreaded, hash_multithreaded};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant};
@@ -101,7 +101,7 @@ fn two_callers_share_the_pool() {
     let (messages, cpus) = share(
         move |who| blocks(len, who as u8),
         move |b| {
-            std::hint::black_box(hash_multithreaded(Mode::Plain, b, len));
+            std::hint::black_box(hash_multithreaded(Mode::Plain, Blocks::from(&b[..])));
         },
     );
     assert!(
@@ -135,7 +135,7 @@ fn two_callers_share_the_pool() {
     let (collections, cpus) = share(
         move |who| o.iter().enumerate().map(|(i, &l)| (blocks(l, (i + who) as u8), l)).collect::<Vec<_>>(),
         |items: &Vec<(Vec<Block>, usize)>| {
-            let refs: Vec<(&[Block], usize)> = items.iter().map(|(b, l)| (&b[..], *l)).collect();
+            let refs: Vec<Blocks<'_>> = items.iter().map(|(b, l)| Blocks::from_zero_padded(&b[..], *l).unwrap()).collect();
             let mut out = vec![[0u8; 32]; refs.len()];
             hash_each_multithreaded(Mode::Plain, &refs, &mut out);
             std::hint::black_box(&out);

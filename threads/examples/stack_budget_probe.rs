@@ -12,7 +12,7 @@
 
 use std::hint::black_box;
 
-use blake3_servil::throughput::{Block, Limits, OwnedBatch, Pipeline, block_on, hash_many_multithreaded, hash_multithreaded, update_multithreaded};
+use blake3_servil::throughput::{Block, Blocks, Limits, OwnedBatch, Pipeline, block_on, hash_many_multithreaded, hash_multithreaded, update_multithreaded};
 use blake3_servil::{Mode, convenience};
 
 #[inline(never)]
@@ -50,7 +50,7 @@ fn probe_threads_update_mt(h: &mut convenience::Hasher, buf: &[u8]) {
 
 #[inline(never)]
 fn probe_threads_one_shot(blocks: &[Block], batch: &OwnedBatch) -> ([u8; 32], [[u8; 32]; 2]) {
-    let first = *hash_multithreaded(Mode::Plain, blocks, blocks.len() * 64).as_bytes();
+    let first = *hash_multithreaded(Mode::Plain, Blocks::from(blocks)).as_bytes();
     let mut outs = [[0u8; 32]; 2];
     hash_many_multithreaded(Mode::Plain, batch, &mut outs);
     (first, outs)

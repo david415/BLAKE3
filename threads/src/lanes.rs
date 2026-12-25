@@ -426,7 +426,7 @@ pub(crate) fn subtree_halves(tree: &TreeHasher, level: u32, index: u64, input: &
 
 enum RangeInput<'a> {
     Messages(crate::throughput::Part<'a>),
-    Each(&'a [(&'a [crate::throughput::Block], usize)]),
+    Each(&'a [crate::throughput::Blocks<'a>]),
 }
 
 /// Run a range-cut batch job (`Work::Messages` or `Work::Each`) over the pool,
@@ -476,10 +476,10 @@ pub(crate) fn hash_many_over_pool(tree: &TreeHasher, batch: crate::throughput::P
 /// [`next_piece_len`] of the bytes that remain, each range hashed by one
 /// thread. An item of MIN_SPLIT_LEN or more is skipped here (its output slot
 /// left untouched) and hashed by the caller over the whole pool after.
-pub(crate) fn hash_each(tree: &TreeHasher, items: &[(&[crate::throughput::Block], usize)], small_bytes: u128, out: &mut [[u8; crate::OUT_LEN]]) {
+pub(crate) fn hash_each(tree: &TreeHasher, items: &[crate::throughput::Blocks<'_>], small_bytes: u128, out: &mut [[u8; crate::OUT_LEN]]) {
     run_ranges(tree, places::Kind::Each, usize::try_from(small_bytes).unwrap_or(usize::MAX), RangeInput::Each(items), out, |pieces, threads| {
         cut_items(pieces, items, small_bytes, threads, |item| {
-            let n = crate::throughput::Block::bytes(item.0)[..item.1].len();
+            let n = item.len();
             if n >= MIN_SPLIT_LEN { 0 } else { n }
         })
     });
@@ -489,9 +489,9 @@ pub(crate) fn hash_each(tree: &TreeHasher, items: &[(&[crate::throughput::Block]
 /// thread, in `tree`'s mode: each run of them between the longer items
 /// is a collection of its own. An item of MIN_SPLIT_LEN or more is left
 /// as it was: the caller hashes it over the pool after.
-pub(crate) fn hash_each_small(tree: &TreeHasher, items: &[(&[crate::throughput::Block], usize)], out: &mut [[u8; crate::OUT_LEN]]) {
+pub(crate) fn hash_each_small(tree: &TreeHasher, items: &[crate::throughput::Blocks<'_>], out: &mut [[u8; crate::OUT_LEN]]) {
     let mut start = 0;
-    for run in items.split(|item| item.1 >= MIN_SPLIT_LEN) {
+    for run in items.split(|item| item.len() >= MIN_SPLIT_LEN) {
         tree.hash_each(run, &mut out[start..start + run.len()]);
         // Past the run and the longer item that ended it.
         start += run.len() + 1;
@@ -655,7 +655,7 @@ enum Work<'a> {
     Messages { batch: crate::throughput::Part<'a>, tree: TreeHasher, pieces: &'a [Piece], outputs: *mut [u8; crate::OUT_LEN] },
     /// Ranges of a collection's items (`offset` and `len` count items),
     /// each under MIN_SPLIT_LEN; one digest each.
-    Each { items: &'a [(&'a [crate::throughput::Block], usize)], tree: TreeHasher, pieces: &'a [Piece], outputs: *mut [u8; crate::OUT_LEN] },
+    Each { items: &'a [crate::throughput::Blocks<'a>], tree: TreeHasher, pieces: &'a [Piece], outputs: *mut [u8; crate::OUT_LEN] },
 }
 
 use crate::aligned::Aligned128;
@@ -874,7 +874,7 @@ fn merge_to_children(pieces: &[Piece], cvs: &mut [ChainingValue], mut last: Last
 fn hash_mt(input: &[u8], mode: crate::Mode) -> Hash {
     let mut blocks = std::vec![crate::throughput::Block([0; 64]); input.len().div_ceil(64)];
     crate::throughput::Block::bytes_mut(&mut blocks)[..input.len()].copy_from_slice(input);
-    crate::throughput::hash_multithreaded(mode, &blocks, input.len())
+    crate::throughput::hash_multithreaded(mode, crate::throughput::Blocks::from_mut(&mut blocks, input.len()))
 }
 
 /// The tests' way to the pool for a batch: the public call, on `input`'s
@@ -2603,7 +2603,11 @@ pub(crate) mod places {
             let each_before_1m = learned(Kind::Each, 1 << 20);
             let tree_before_512k = learned(Kind::Tree, 512 << 10);
             let mut outs = [[0u8; crate::OUT_LEN]; 3];
-            crate::throughput::hash_each_multithreaded(crate::Mode::Plain, &[(small_a, 256 << 10), (big, 512 << 10), (small_b, 256 << 10)], &mut outs);
+            crate::throughput::hash_each_multithreaded(
+                crate::Mode::Plain,
+                &[crate::throughput::Blocks::from(small_a), crate::throughput::Blocks::from(big), crate::throughput::Blocks::from(small_b)],
+                &mut outs,
+            );
             assert_eq!(outs[0], *crate::convenience::hash(crate::throughput::Block::bytes(small_a)).as_bytes());
             assert_eq!(outs[1], *crate::convenience::hash(crate::throughput::Block::bytes(big)).as_bytes());
             assert_eq!(outs[2], *crate::convenience::hash(crate::throughput::Block::bytes(small_b)).as_bytes());
@@ -4463,7 +4467,11 @@ mod test {
         let pool = pool();
         let input = std::vec![0x3Cu8; MIN_SPLIT_LEN];
         crate::RAN.with(|r| r.set(0));
-        assert_eq!(crate::throughput::hash_multithreaded(crate::Mode::Plain, &crate::test::message(&input), input.len()), crate::convenience::hash(&input));
+        let input_blocks = crate::test::message(&input);
+        assert_eq!(
+            crate::throughput::hash_multithreaded(crate::Mode::Plain, crate::throughput::Blocks::from_zero_padded(&input_blocks, input.len()).unwrap()),
+            crate::convenience::hash(&input)
+        );
         assert_past_the_split("the call");
         assert_eq!(pool.callers.load(Ordering::SeqCst), 0, "the caller's place given back");
     }
@@ -4798,12 +4806,12 @@ mod test {
             let blocks = std::vec![crate::throughput::Block([7u8; 64]); (1 << 20) / 64];
             let bytes: std::vec::Vec<u8> = blocks.iter().flat_map(|b| b.0).collect();
             let want = crate::convenience::hash(&bytes);
-            assert_eq!(crate::throughput::hash_multithreaded(crate::Mode::Plain, &blocks, bytes.len()), want);
+            assert_eq!(crate::throughput::hash_multithreaded(crate::Mode::Plain, crate::throughput::Blocks::from(&blocks[..])), want);
             assert!(!is_forked());
             let _fork_guard = mark_forked_for_test();
             assert!(is_forked());
             assert_eq!(crate::convenience::hash(&bytes), want, "single-threaded hash must work when FORKED is set");
-            let err = std::panic::catch_unwind(|| crate::throughput::hash_multithreaded(crate::Mode::Plain, &blocks, bytes.len()))
+            let err = std::panic::catch_unwind(|| crate::throughput::hash_multithreaded(crate::Mode::Plain, crate::throughput::Blocks::from(&blocks[..])))
                 .expect_err("multithreaded hash must panic when FORKED is set");
             let msg = err.downcast_ref::<&str>().copied().or_else(|| err.downcast_ref::<std::string::String>().map(|s| s.as_str())).unwrap_or("");
             assert!(msg.contains("forked"), "unexpected fork panic message: {msg}");
@@ -5648,13 +5656,13 @@ mod test {
                 let data = vec![crate::throughput::Block([0x5Au8; 64]); (MIN_SPLIT_LEN + 1024) / 64];
                 let bytes = crate::throughput::Block::bytes(&data);
                 let expected = *blake3::hash(bytes).as_bytes();
-                let got_whole = crate::throughput::hash_multithreaded(crate::Mode::Plain, &data, bytes.len());
+                let got_whole = crate::throughput::hash_multithreaded(crate::Mode::Plain, crate::throughput::Blocks::from(&data[..]));
                 let batch = crate::throughput::Batch::from_blocks(&data, 64);
                 let mut batch_out = vec![[0u8; 32]; batch.len()];
                 crate::throughput::hash_many_multithreaded(crate::Mode::Plain, &batch, &mut batch_out);
                 let expected_block = *blake3::hash(&[0x5Au8; 64]).as_bytes();
                 let item_blocks = vec![crate::throughput::Block([0x3Cu8; 64]); 32];
-                let items = vec![(&item_blocks[..], 2048); 300];
+                let items = vec![crate::throughput::Blocks::from(&item_blocks[..]); 300];
                 let mut each_out = vec![[0u8; 32]; items.len()];
                 crate::throughput::hash_each_multithreaded(crate::Mode::Plain, &items, &mut each_out);
                 let expected_item = *blake3::hash(&[0x3Cu8; 2048]).as_bytes();
@@ -5674,7 +5682,7 @@ mod test {
             EARLIER.with(|slot| *slot.borrow_mut() = Some(OnExit { ran: ran_c, ok: ok_c }));
             crate::initialize_multithreaded(None);
             let warmup = vec![crate::throughput::Block([0x11u8; 64]); (MIN_SPLIT_LEN + 1024) / 64];
-            let _ = crate::throughput::hash_multithreaded(crate::Mode::Plain, &warmup, crate::throughput::Block::bytes(&warmup).len());
+            let _ = crate::throughput::hash_multithreaded(crate::Mode::Plain, crate::throughput::Blocks::from(&warmup[..]));
         })
         .join()
         .expect("pool calls during TLS teardown must not panic");

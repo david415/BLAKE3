@@ -4,7 +4,7 @@
 
 use crate::BLOCK_LEN;
 use blake3_servil_core::__private::{PreparedSealed, blocks_per};
-pub use blake3_servil_core::throughput::{Batch, Block, Part, Prepared};
+pub use blake3_servil_core::throughput::{Batch, Block, Blocks, Part, Prepared};
 
 /// Heap-backed owning batch of messages of one length in [`Block`]s: each
 /// message starts a 64-byte block, and every byte past each message's end is
@@ -76,6 +76,19 @@ impl OwnedBatch {
     #[inline]
     pub fn into_blocks(self) -> Vec<Block> {
         self.blocks
+    }
+
+    /// Borrow message `i` directly as zero-padded [`Blocks`] with no copy and
+    /// no trailing-zero scan.
+    #[inline]
+    pub fn message_blocks(&self, i: usize) -> Blocks<'_> {
+        let per = blocks_per(self.message_len);
+        let end = i.checked_add(1).and_then(|next| next.checked_mul(per));
+        assert!(end.is_some_and(|end| end <= self.blocks.len()), "message {i} of a batch of {}", self.len());
+        // Sound: `OwnedBatch` initializes every slot with `Block::ZERO` and
+        // `message_mut` exposes only `..self.message_len`, so trailing padding
+        // bytes are always zero.
+        unsafe { blake3_servil_core::__private::blocks_from_trusted_slot(&self.blocks[i * per..][..per], self.message_len) }
     }
 
     /// Message `i`'s bytes, for writing: `message_len` of them, no more.

@@ -5,7 +5,7 @@
 //! a second, call after call: how many calls each completed (fair sharing
 //! completes about as many each). `fair_probe LEN ROUNDS`.
 use blake3_servil::Mode;
-use blake3_servil::throughput::{Block, hash_multithreaded};
+use blake3_servil::throughput::{Block, Blocks, hash_multithreaded};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::time::Instant;
@@ -29,7 +29,7 @@ fn main() {
                 for r in 0..=rounds {
                     barrier.wait();
                     let t = Instant::now();
-                    let h = hash_multithreaded(Mode::Plain, &blocks, len);
+                    let h = hash_multithreaded(Mode::Plain, Blocks::from(&blocks[..]));
                     out.copy_from_slice(h.as_bytes());
                     std::hint::black_box(&out);
                     if r > 0 {
@@ -70,7 +70,7 @@ fn main() {
     let mut alone: Vec<f64> = (0..rounds)
         .map(|_| {
             let t = Instant::now();
-            std::hint::black_box(hash_multithreaded(Mode::Plain, &blocks, len));
+            std::hint::black_box(hash_multithreaded(Mode::Plain, Blocks::from(&blocks[..])));
             t.elapsed().as_nanos() as f64 / 1e6
         })
         .collect();
@@ -91,7 +91,7 @@ fn main() {
                 go.wait();
                 let end = Instant::now() + std::time::Duration::from_secs(1);
                 while Instant::now() < end {
-                    std::hint::black_box(hash_multithreaded(Mode::Plain, &blocks, len));
+                    std::hint::black_box(hash_multithreaded(Mode::Plain, Blocks::from(&blocks[..])));
                     counts[who].fetch_add(1, Ordering::Relaxed);
                 }
             })

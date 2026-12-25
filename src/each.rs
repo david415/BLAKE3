@@ -11,7 +11,7 @@
 
 use crate::many::TABLE;
 use crate::platform::Platform;
-use crate::throughput::Block;
+use crate::throughput::Blocks;
 use crate::{CHUNK_END, CHUNK_LEN, CHUNK_START, CVBytes, CVWords, ChunkState, Hash, Hasher, IncrementCounter, Mode, OUT_LEN};
 
 // Many messages arriving at once, such as a server's uploads, each with
@@ -427,8 +427,8 @@ const STAGE_PARENTS: usize = ALONE_CHUNKS / 2;
 /// the other buffer. Block supplies the existing 64-byte alignment.
 #[cfg(not(target_arch = "arm"))]
 pub(crate) struct HeldWorkspace<const N: usize> {
-    level: crate::stack_vec::StackVec<[Block; STAGE_PARENTS], N>,
-    next: crate::stack_vec::StackVec<[Block; STAGE_PARENTS / 2], N>,
+    level: crate::stack_vec::StackVec<[crate::throughput::Block; STAGE_PARENTS], N>,
+    next: crate::stack_vec::StackVec<[crate::throughput::Block; STAGE_PARENTS / 2], N>,
 }
 
 #[cfg(not(target_arch = "arm"))]
@@ -446,10 +446,10 @@ impl<const N: usize> HeldWorkspace<N> {
     /// workspace's final place, then borrow its two CV levels.
     pub(crate) fn buffers(&mut self, count: usize) -> (&mut [CVBytes], &mut [CVBytes]) {
         assert!(count > 0 && count <= N && self.level.is_empty() && self.next.is_empty(), "one fresh HeldWorkspace per cohort");
-        self.level.extend(core::iter::repeat_n([Block::ZERO; STAGE_PARENTS], count));
-        self.next.extend(core::iter::repeat_n([Block::ZERO; STAGE_PARENTS / 2], count));
-        let (level, _) = Block::bytes_mut(self.level.as_mut_slice().as_flattened_mut()).as_chunks_mut::<OUT_LEN>();
-        let (next, _) = Block::bytes_mut(self.next.as_mut_slice().as_flattened_mut()).as_chunks_mut::<OUT_LEN>();
+        self.level.extend(core::iter::repeat_n([crate::throughput::Block::ZERO; STAGE_PARENTS], count));
+        self.next.extend(core::iter::repeat_n([crate::throughput::Block::ZERO; STAGE_PARENTS / 2], count));
+        let (level, _) = crate::throughput::Block::bytes_mut(self.level.as_mut_slice().as_flattened_mut()).as_chunks_mut::<OUT_LEN>();
+        let (next, _) = crate::throughput::Block::bytes_mut(self.next.as_mut_slice().as_flattened_mut()).as_chunks_mut::<OUT_LEN>();
         (level, next)
     }
 }
@@ -562,27 +562,26 @@ fn hash_cohort_on<const N: usize>(hashers: &mut [Hasher], alike: &[usize], platf
 const ALONE_CHUNKS: usize = 16;
 
 /// The hash of each message, of any lengths, on the calling thread:
-/// `out[i]` is [`hash_blocks`](crate::throughput::hash_blocks)`(mode, items[i].0,
-/// items[i].1)`, each item a message of `items[i].1` bytes starting its
-/// blocks (the bytes past its end ignored). Short messages hash together,
-/// so a collection of small items (a directory's files, a repository's
-/// objects) takes less time than one call each. Requires `out.len() ==
-/// items.len()`.
+/// `out[i]` is [`hash_blocks`](crate::throughput::hash_blocks)`(mode, items[i])`,
+/// each item a zero-padded whole-block [`Blocks`] message. Short messages hash
+/// together without copying or zero-padding partial tails, so a collection of
+/// small items (a directory's files, a repository's objects) takes less time
+/// than one call each. Requires `out.len() == items.len()`.
 ///
 /// ```
 /// # blake3_servil_core::initialize();
-/// use blake3_servil_core::{Mode, convenience, throughput::{self, Block}};
-/// let blocks: Vec<Vec<Block>> = (0..100).map(|i| vec![Block([i as u8; 64]); (100 * i as usize).div_ceil(64)]).collect();
-/// let items: Vec<(&[Block], usize)> = blocks.iter().enumerate().map(|(i, b)| (&b[..], 100 * i)).collect();
+/// use blake3_servil_core::{Mode, convenience, throughput::{self, Block, Blocks}};
+/// let mut storage: Vec<Vec<Block>> = (0..100).map(|i| vec![Block([i as u8; 64]); (100 * i as usize).div_ceil(64)]).collect();
+/// let items: Vec<Blocks<'_>> = storage.iter_mut().enumerate().map(|(i, b)| Blocks::from_mut(b, 100 * i)).collect();
 /// let mut out = vec![[0u8; 32]; items.len()];
 /// throughput::hash_each(Mode::Plain, &items, &mut out);
 /// assert_eq!(&out[42], convenience::hash(&[42u8; 4200]).as_bytes());
 /// ```
-pub fn hash_each(mode: Mode, items: &[(&[Block], usize)], out: &mut [[u8; OUT_LEN]]) {
+pub fn hash_each(mode: Mode, items: &[Blocks<'_>], out: &mut [[u8; OUT_LEN]]) {
     assert_eq!(items.len(), out.len(), "one digest per item");
     let mut room = core::mem::MaybeUninit::uninit();
     let (key, flags) = mode.key(&mut room);
-    hash_each_on(key, flags, items, out, Platform::detect(), |item| crate::hash_serial(item, key, flags));
+    hash_each_on(key, flags, items, out, Platform::detect(), |item| crate::hash_serial_blocks(item, key, flags));
 }
 
 /// The most items [`hash_by_blocks`] sorts at once: a stream task's
@@ -600,21 +599,23 @@ pub(crate) const BY_BLOCKS_AT_ONCE: usize = 64;
 /// prefix with CHUNK_START on the first block and no end, leaving each its
 /// chaining value; then each one's last block (1 to 64 bytes, zero-padded;
 /// an empty message's is empty) compressed on its own with CHUNK_END and
-/// ROOT, CHUNK_START too where k is 0. Up to BY_BLOCKS_AT_ONCE items are
-/// sorted at once, on the stack. Requires AVX2 or AVX-512 on x86-64; NEON on AArch64.
-pub(crate) fn hash_by_blocks(items: &[&[u8]], key: &CVWords, flags: u8, out: &mut [[u8; OUT_LEN]], platform: Platform) {
+/// ROOT, CHUNK_START too where k is 0. When `I::ZERO_PADDED` is true
+/// (`Blocks`), final blocks are read directly in place without stack buffers
+/// or `copy_from_slice`. Up to BY_BLOCKS_AT_ONCE items are sorted at once, on
+/// the stack. Requires AVX2 or AVX-512 on x86-64; NEON on AArch64.
+pub(crate) fn hash_by_blocks<I: Item>(items: &[I], key: &CVWords, flags: u8, out: &mut [[u8; OUT_LEN]], platform: Platform) {
     hash_chunks_by_blocks(items, key, 0, flags, CHUNK_END | crate::ROOT, out, platform);
 }
 
-fn hash_chunks_by_blocks(items: &[&[u8]], key: &CVWords, counter: u64, flags: u8, flags_end: u8, out: &mut [[u8; OUT_LEN]], platform: Platform) {
+fn hash_chunks_by_blocks<I: Item>(items: &[I], key: &CVWords, counter: u64, flags: u8, flags_end: u8, out: &mut [[u8; OUT_LEN]], platform: Platform) {
     assert_eq!(items.len(), out.len(), "one digest per item");
-    assert!(items.iter().all(|i| i.len() <= CHUNK_LEN), "items of up to a chunk");
+    assert!(items.iter().all(|i| i.bytes().len() <= CHUNK_LEN), "items of up to a chunk");
     for (items, out) in items.chunks(BY_BLOCKS_AT_ONCE).zip(out.chunks_mut(BY_BLOCKS_AT_ONCE)) {
         by_blocks_at_once(items, key, counter, flags, flags_end, out, platform);
     }
 }
 
-fn by_blocks_at_once(items: &[&[u8]], key: &CVWords, counter: u64, flags: u8, flags_end: u8, out: &mut [[u8; OUT_LEN]], platform: Platform) {
+fn by_blocks_at_once<I: Item>(items: &[I], key: &CVWords, counter: u64, flags: u8, flags_end: u8, out: &mut [[u8; OUT_LEN]], platform: Platform) {
     const GROUP: usize = 16;
     const BINS: usize = 16;
     const { assert!(BINS * crate::BLOCK_LEN == crate::CHUNK_LEN) };
@@ -631,16 +632,16 @@ fn by_blocks_at_once(items: &[&[u8]], key: &CVWords, counter: u64, flags: u8, fl
     // (BY_BLOCKS_AT_ONCE of 64 bytes is under SME2_SIZED_LEN).
     #[cfg(target_arch = "aarch64")]
     {
-        let len = items[0].len();
+        let len = items[0].bytes().len();
         if counter == 0
             && matches!(platform, Platform::SME2)
             && items.len() * len >= crate::SME2_SIZED_LEN
             && len % crate::BLOCK_LEN == 0
-            && items.iter().all(|item| item.len() == len)
+            && items.iter().all(|item| item.bytes().len() == len)
         {
             let turn = crate::platform::Sme2Turn::take(platform, true);
             if matches!(turn.platform(), Platform::SME2) {
-                let mut lanes: crate::stack_vec::StackVec<*const u8, BY_BLOCKS_AT_ONCE> = items.iter().map(|item| item.as_ptr()).collect();
+                let mut lanes: crate::stack_vec::StackVec<*const u8, BY_BLOCKS_AT_ONCE> = items.iter().map(|item| item.bytes().as_ptr()).collect();
                 let last = *lanes.last().unwrap();
                 while lanes.len() % GROUP != 0 {
                     lanes.push(last);
@@ -656,9 +657,9 @@ fn by_blocks_at_once(items: &[&[u8]], key: &CVWords, counter: u64, flags: u8, fl
             }
         }
     }
-    let whole = |item: &[u8]| item.len().saturating_sub(1) / crate::BLOCK_LEN;
+    let whole = |item: &I| item.bytes().len().saturating_sub(1) / crate::BLOCK_LEN;
     let mut order = [0u8; BY_BLOCKS_AT_ONCE];
-    if items.is_sorted_by_key(|item| whole(item)) {
+    if items.is_sorted_by_key(whole) {
         for (slot, i) in order[..n].iter_mut().zip(0u8..) {
             *slot = i;
         }
@@ -674,7 +675,7 @@ fn by_blocks_at_once(items: &[&[u8]], key: &CVWords, counter: u64, flags: u8, fl
         }
         let n_u8 = u8::try_from(n).expect("chunk <= BY_BLOCKS_AT_ONCE");
         for i in (0..n_u8).rev() {
-            let bin = whole(items[usize::from(i)]);
+            let bin = whole(&items[usize::from(i)]);
             ends[bin] -= 1;
             order[usize::from(ends[bin])] = i;
         }
@@ -689,37 +690,65 @@ fn by_blocks_at_once(items: &[&[u8]], key: &CVWords, counter: u64, flags: u8, fl
     let mut cvs = [*key; BY_BLOCKS_AT_ONCE];
     // chunk_by always advances and returns nonempty groups, even if a
     // changed predicate groups the wrong items; no mutable loop bound.
-    for same_blocks in order.chunk_by(|&a, &b| whole(items[usize::from(a)]) == whole(items[usize::from(b)])) {
-        let k = whole(items[usize::from(same_blocks[0])]);
+    for same_blocks in order.chunk_by(|&a, &b| whole(&items[usize::from(a)]) == whole(&items[usize::from(b)])) {
+        let k = whole(&items[usize::from(same_blocks[0])]);
         #[cfg(target_arch = "aarch64")]
         if last_lanes {
             for group in same_blocks.chunks(GROUP) {
-                let inputs: crate::stack_vec::StackVec<*const u8, GROUP> = group.iter().map(|&i| items[usize::from(i)].as_ptr()).collect();
-                let mut last_blocks = [[0u8; crate::BLOCK_LEN]; GROUP];
+                let inputs: crate::stack_vec::StackVec<*const u8, GROUP> = group.iter().map(|&i| items[usize::from(i)].bytes().as_ptr()).collect();
                 let mut lengths = [0u32; GROUP];
-                for ((&i, block), len) in group.iter().zip(&mut last_blocks).zip(&mut lengths) {
-                    let tail = &items[usize::from(i)][k * crate::BLOCK_LEN..];
-                    block[..tail.len()].copy_from_slice(tail);
-                    *len = u32::from(u8::try_from(tail.len()).expect("tail block <= 64"));
-                }
-                let lasts: crate::stack_vec::StackVec<*const u8, GROUP> = last_blocks[..group.len()].iter().map(|b| b.as_ptr()).collect();
                 let mut digests = [0u8; GROUP * OUT_LEN];
-                crate::counted(crate::Counted::ByBlocksCall);
-                // Sound: SHA-3 is present; these items share k whole blocks
-                // before their separately padded last block, 0 to 64 bytes.
-                unsafe {
-                    crate::neon_hybrid::hash_last_lanes(
-                        &inputs,
-                        &lasts,
-                        &lengths[..group.len()],
-                        k + 1,
-                        key,
-                        counter,
-                        flags,
-                        CHUNK_START,
-                        flags_end,
-                        &mut digests[..group.len() * OUT_LEN],
-                    );
+                if I::ZERO_PADDED {
+                    let mut lasts = crate::stack_vec::StackVec::<*const u8, GROUP>::new();
+                    for (&i, len) in group.iter().zip(&mut lengths) {
+                        let item = &items[usize::from(i)];
+                        let tail_len = item.bytes().len() - k * crate::BLOCK_LEN;
+                        lasts.push(item.last_block_padded().as_ptr());
+                        *len = u32::from(u8::try_from(tail_len).expect("tail block <= 64"));
+                    }
+                    crate::counted(crate::Counted::ByBlocksCall);
+                    // Sound: SHA-3 is present; every `Blocks` item holds k whole
+                    // blocks followed by an initialized, zero-padded 64-byte final
+                    // block (or `&Block::ZERO` for empty items).
+                    unsafe {
+                        crate::neon_hybrid::hash_last_lanes(
+                            &inputs,
+                            &lasts,
+                            &lengths[..group.len()],
+                            k + 1,
+                            key,
+                            counter,
+                            flags,
+                            CHUNK_START,
+                            flags_end,
+                            &mut digests[..group.len() * OUT_LEN],
+                        );
+                    }
+                } else {
+                    let mut last_blocks = [[0u8; crate::BLOCK_LEN]; GROUP];
+                    for ((&i, block), len) in group.iter().zip(&mut last_blocks).zip(&mut lengths) {
+                        let tail = &items[usize::from(i)].bytes()[k * crate::BLOCK_LEN..];
+                        block[..tail.len()].copy_from_slice(tail);
+                        *len = u32::from(u8::try_from(tail.len()).expect("tail block <= 64"));
+                    }
+                    let lasts: crate::stack_vec::StackVec<*const u8, GROUP> = last_blocks[..group.len()].iter().map(|b| b.as_ptr()).collect();
+                    crate::counted(crate::Counted::ByBlocksCall);
+                    // Sound: SHA-3 is present; these items share k whole blocks
+                    // before their separately padded last block, 0 to 64 bytes.
+                    unsafe {
+                        crate::neon_hybrid::hash_last_lanes(
+                            &inputs,
+                            &lasts,
+                            &lengths[..group.len()],
+                            k + 1,
+                            key,
+                            counter,
+                            flags,
+                            CHUNK_START,
+                            flags_end,
+                            &mut digests[..group.len() * OUT_LEN],
+                        );
+                    }
                 }
                 for (&i, digest) in group.iter().zip(digests.chunks_exact(OUT_LEN)) {
                     out[usize::from(i)].copy_from_slice(digest);
@@ -730,7 +759,7 @@ fn by_blocks_at_once(items: &[&[u8]], key: &CVWords, counter: u64, flags: u8, fl
         if k > 0 {
             for group in same_blocks.chunks(GROUP) {
                 #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut, unused_variables))]
-                let mut inputs: crate::stack_vec::StackVec<*const u8, GROUP> = group.iter().map(|&i| items[usize::from(i)].as_ptr()).collect();
+                let mut inputs: crate::stack_vec::StackVec<*const u8, GROUP> = group.iter().map(|&i| items[usize::from(i)].bytes().as_ptr()).collect();
                 #[cfg(target_arch = "x86_64")]
                 let padded = crate::ffi_output::pad_by_blocks_inputs(&mut inputs, platform);
                 #[cfg_attr(not(any(target_arch = "x86_64", target_arch = "aarch64")), allow(unused_mut, unused_variables))]
@@ -764,7 +793,7 @@ fn by_blocks_at_once(items: &[&[u8]], key: &CVWords, counter: u64, flags: u8, fl
                 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
                 for &i in group {
                     let mut cv = *key;
-                    platform.compress_blocks(&mut cv, &items[usize::from(i)][..k * crate::BLOCK_LEN], k, counter, flags, CHUNK_START);
+                    platform.compress_blocks(&mut cv, &items[usize::from(i)].bytes()[..k * crate::BLOCK_LEN], k, counter, flags, CHUNK_START);
                     cvs[usize::from(i)] = cv;
                 }
                 // On Tier 2 scalar targets the loop above already stored each CV directly;
@@ -785,22 +814,32 @@ fn by_blocks_at_once(items: &[&[u8]], key: &CVWords, counter: u64, flags: u8, fl
     let serial_start = 0usize;
     for &i in &order[serial_start..] {
         let i = usize::from(i);
-        let item = items[i];
+        let item = &items[i];
         let k = whole(item);
         let mut cv = cvs[i];
-        let mut block = [0u8; crate::BLOCK_LEN];
-        let last = item.len() - k * crate::BLOCK_LEN;
-        block[..last].copy_from_slice(&item[k * crate::BLOCK_LEN..]);
+        let last = item.bytes().len() - k * crate::BLOCK_LEN;
         let start = if k == 0 { CHUNK_START } else { 0 };
-        platform.compress_in_place(&mut cv, &block, u8::try_from(last).expect("last block <= 64"), counter, flags | start | flags_end);
+        let last_u8 = u8::try_from(last).expect("last block <= 64");
+        if I::ZERO_PADDED {
+            platform.compress_in_place(&mut cv, item.last_block_padded(), last_u8, counter, flags | start | flags_end);
+        } else {
+            let mut block = [0u8; crate::BLOCK_LEN];
+            block[..last].copy_from_slice(&item.bytes()[k * crate::BLOCK_LEN..]);
+            platform.compress_in_place(&mut cv, &block, last_u8, counter, flags | start | flags_end);
+        }
         out[i] = crate::hasher::le_bytes(&cv);
     }
 }
 
-/// An item of a collection, as hash_each_on reads it: its bytes. The
-/// public calls' items are messages in blocks; the pool's ranges, bytes.
-pub(crate) trait Item {
+/// An item of a collection, as `hash_each_on` reads it: its bytes, plus
+/// optional compile-time zero-padded final-block access (`Blocks`).
+pub(crate) trait Item: Copy {
+    const ZERO_PADDED: bool = false;
     fn bytes(&self) -> &[u8];
+    fn last_block_padded(&self) -> &[u8; crate::BLOCK_LEN] {
+        unreachable!("last_block_padded requires ZERO_PADDED")
+    }
+    fn chunk_tail(&self, chunk_index: usize) -> Self;
 }
 
 impl Item for &[u8] {
@@ -808,19 +847,36 @@ impl Item for &[u8] {
     fn bytes(&self) -> &[u8] {
         self
     }
+
+    #[inline(always)]
+    fn chunk_tail(&self, chunk_index: usize) -> Self {
+        &self[chunk_index * CHUNK_LEN..]
+    }
 }
 
-impl Item for (&[Block], usize) {
+impl Item for Blocks<'_> {
+    const ZERO_PADDED: bool = true;
+
     #[inline(always)]
     fn bytes(&self) -> &[u8] {
-        &Block::bytes(self.0)[..self.1]
+        self.as_bytes()
+    }
+
+    #[inline(always)]
+    fn last_block_padded(&self) -> &[u8; crate::BLOCK_LEN] {
+        Blocks::last_block_padded(self)
+    }
+
+    #[inline(always)]
+    fn chunk_tail(&self, chunk_index: usize) -> Self {
+        Blocks::chunk_tail(self, chunk_index)
     }
 }
 
 /// [`hash_each`] in the mode of `key` and `flags`, the lanes on
 /// `platform`, each message that fills the lanes alone (or is a chunk or
 /// less) through `alone`.
-pub(crate) fn hash_each_on<I: Item>(key: &CVWords, flags: u8, items: &[I], out: &mut [[u8; OUT_LEN]], platform: Platform, alone: impl Fn(&[u8]) -> Hash) {
+pub(crate) fn hash_each_on<I: Item>(key: &CVWords, flags: u8, items: &[I], out: &mut [[u8; OUT_LEN]], platform: Platform, alone: impl Fn(I) -> Hash) {
     let key = *key;
     // Items of up to a chunk, two or more, by their blocks (hash_by_blocks).
     #[cfg(target_arch = "x86_64")]
@@ -841,9 +897,9 @@ pub(crate) fn hash_each_on<I: Item>(key: &CVWords, flags: u8, items: &[I], out: 
         while small.peek().is_some() {
             let part: crate::stack_vec::StackVec<usize, BY_BLOCKS_AT_ONCE> = small.by_ref().take(BY_BLOCKS_AT_ONCE).collect();
             small_done += part.len();
-            let bytes: crate::stack_vec::StackVec<&[u8], BY_BLOCKS_AT_ONCE> = part.iter().map(|&i| items[i].bytes()).collect();
+            let batch: crate::stack_vec::StackVec<I, BY_BLOCKS_AT_ONCE> = part.iter().map(|&i| items[i]).collect();
             let mut digests = [[0u8; OUT_LEN]; BY_BLOCKS_AT_ONCE];
-            hash_by_blocks(&bytes, &key, flags, &mut digests[..part.len()], platform);
+            hash_by_blocks(&batch, &key, flags, &mut digests[..part.len()], platform);
             for (&i, digest) in part.iter().zip(&digests) {
                 out[i] = *digest;
             }
@@ -882,7 +938,7 @@ fn hash_each_middle<I: Item>(
     platform: Platform,
     by_blocks: bool,
     platform_takes: bool,
-    alone: &impl Fn(&[u8]) -> Hash,
+    alone: &impl Fn(I) -> Hash,
 ) {
     #[cfg(target_arch = "aarch64")]
     let last_lanes = crate::neon_hybrid::sha3_detected();
@@ -899,13 +955,14 @@ fn hash_each_middle<I: Item>(
     let mut partial_seen = [0u16; ALONE_CHUNKS];
     let mut partial_shared = [false; ALONE_CHUNKS];
 
-    for (i, item) in items.iter().map(Item::bytes).enumerate() {
+    for (i, &raw_item) in items.iter().enumerate() {
+        let item = raw_item.bytes();
         let chunks = item.len().div_ceil(CHUNK_LEN);
         if chunks <= 1 && by_blocks {
             continue;
         }
         if chunks <= 1 || chunks >= ALONE_CHUNKS {
-            out[i] = *alone(item).as_bytes();
+            out[i] = *alone(raw_item).as_bytes();
         } else {
             if messages.is_full() || slots + chunks > WAVE_CVS {
                 hash_each_middle_wave(
@@ -994,9 +1051,9 @@ fn hash_each_middle_wave<I: Item>(
             continue;
         }
         if platform_takes && partial_shared[c] {
-            let mut slices = crate::stack_vec::StackVec::<&[u8], BY_BLOCKS_AT_ONCE>::new();
+            let mut slices = crate::stack_vec::StackVec::<I, BY_BLOCKS_AT_ONCE>::new();
             let mut owners = crate::stack_vec::StackVec::<usize, BY_BLOCKS_AT_ONCE>::new();
-            let mut flush_partial = |slices: &mut crate::stack_vec::StackVec<&[u8], BY_BLOCKS_AT_ONCE>,
+            let mut flush_partial = |slices: &mut crate::stack_vec::StackVec<I, BY_BLOCKS_AT_ONCE>,
                                      owners: &mut crate::stack_vec::StackVec<usize, BY_BLOCKS_AT_ONCE>| {
                 let mut digests = [[0u8; OUT_LEN]; BY_BLOCKS_AT_ONCE];
                 hash_chunks_by_blocks(slices, key, c as u64, flags, CHUNK_END, &mut digests[..slices.len()], platform);
@@ -1007,10 +1064,11 @@ fn hash_each_middle_wave<I: Item>(
                 owners.clear();
             };
             for &(i, at) in messages.iter() {
-                let item = items[i].bytes();
-                let full = item.len() / CHUNK_LEN;
-                if full == c && item.len() > c * CHUNK_LEN {
-                    slices.push(&item[c * CHUNK_LEN..]);
+                let item = items[i];
+                let len = item.bytes().len();
+                let full = len / CHUNK_LEN;
+                if full == c && len > c * CHUNK_LEN {
+                    slices.push(item.chunk_tail(c));
                     owners.push(at + c);
                     if slices.is_full() {
                         flush_partial(&mut slices, &mut owners);

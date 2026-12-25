@@ -917,6 +917,23 @@ fn hash_chunk_tail<const UNROLLED: bool>(
     unsafe { hash_chunk_with::<UNROLLED>(input.as_ptr(), blocks, last, last_len, key, counter, flags, crate::CHUNK_START, end_flags, out) }
 }
 
+/// Safe single-chunk (`0..=1024 B`) hash of zero-padded [`Blocks`], reading
+/// every block (including a partial final block) directly in place with zero
+/// stack copy or zero-fill.
+#[inline(always)]
+pub fn hash_chunk_blocks<const UNROLLED: bool>(
+    input: crate::throughput::Blocks<'_>,
+    key: &CVWords,
+    counter: u64,
+    flags: u8,
+    end_flags: u8,
+    out: &mut [u8; OUT_LEN],
+) {
+    assert!(input.len() <= CHUNK_LEN, "blocks input fits in one chunk");
+    let (prefix, last, last_len) = input.split_last_block();
+    hash_chunk_tail::<UNROLLED>(input.as_bytes(), prefix.len() + 1, last, usize::from(last_len), key, counter, flags, end_flags, out);
+}
+
 /// [`hash_chunk_slice`] on unrolled `c1u` for `TreeHasher`.
 pub fn hash_chunk_slice_unrolled(input: &[u8], key: &CVWords, counter: u64, flags: u8, end_flags: u8, out: &mut [u8; OUT_LEN]) {
     hash_chunk_slice::<true>(input, key, counter, flags, end_flags, out);

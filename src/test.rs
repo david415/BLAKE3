@@ -1622,16 +1622,24 @@ pub(crate) mod guard_pages {
         for count in [1, 2, 3, 4, 5, 7, 8, 9, 16, 17, 33] {
             for &len in &lens {
                 for at_end in [true, false] {
-                    // Each item's whole blocks flush against a page of its own:
-                    // a throughput call may read to their end, no further.
+                    // Each item's whole blocks flush against a page of its own,
+                    // with trailing bytes in its final block zeroed as `Blocks`
+                    // requires: a throughput call may read to their end, no further.
                     let lens: Vec<usize> = (0..count).map(|i| len + (i % 3)).collect();
-                    let guarded: Vec<Guarded> = lens.iter().map(|&l| filled(l.div_ceil(64).max(1) * 64, at_end)).collect();
+                    let guarded: Vec<Guarded> = lens
+                        .iter()
+                        .map(|&l| {
+                            let mut g = filled(l.div_ceil(64).max(1) * 64, at_end);
+                            g.bytes()[l..].fill(0);
+                            g
+                        })
+                        .collect();
                     let regions: Vec<&[u8]> = guarded.iter().map(Guarded::as_bytes).collect();
                     let items: Vec<&[u8]> = regions.iter().zip(&lens).map(|(r, &l)| &r[..l]).collect();
-                    let in_blocks: Vec<(&[crate::throughput::Block], usize)> = regions
+                    let in_blocks: Vec<crate::throughput::Blocks<'_>> = regions
                         .iter()
                         .zip(&lens)
-                        .map(|(r, &l)| (crate::throughput::Block::from_bytes(r).expect("a page-end region of whole blocks starts aligned"), l))
+                        .map(|(r, &l)| crate::throughput::Blocks::from_bytes_zero_padded(r, l).expect("page-end region of zero-padded whole blocks"))
                         .collect();
                     let want: Vec<[u8; 32]> = items.iter().map(|m| *crate::convenience::hash(m).as_bytes()).collect();
                     golden.add(want.as_flattened(), || items.iter().flat_map(|m| crate::test::official::hash(Mode::Plain, m)).collect());
@@ -1719,11 +1727,13 @@ pub(crate) mod guard_pages {
                         let material = Mode::DeriveKeyWith(&context_key);
                         assert_eq!(*crate::convenience::hash_with(material, flush.bytes()).as_bytes(), want, "hash_with, its context hashed once, {what}");
                     }
-                    // The message's whole blocks flush against the page.
+                    // The message's whole blocks flush against the page, zero-padded past `len`.
                     let mut region = filled(len.div_ceil(64).max(1) * 64, at_end);
                     region.bytes()[..len].copy_from_slice(&message);
-                    let blocks = crate::throughput::Block::from_bytes(region.as_bytes()).expect("a page-end region of whole blocks starts aligned");
-                    assert_eq!(*crate::throughput::hash_blocks(mode, blocks, len).as_bytes(), want, "throughput::hash_blocks, {what}");
+                    region.bytes()[len..].fill(0);
+                    let blocks =
+                        crate::throughput::Blocks::from_bytes_zero_padded(region.as_bytes(), len).expect("page-end region of zero-padded whole blocks");
+                    assert_eq!(*crate::throughput::hash_blocks(mode, blocks).as_bytes(), want, "throughput::hash_blocks, {what}");
                     let mut hasher = crate::Hasher::new(mode, None);
                     hasher.update(flush.bytes());
                     assert_eq!(*hasher.clone().finalize().as_bytes(), want, "update, {what}");
@@ -2353,7 +2363,7 @@ mod prefetch_counts {
         assert!(!taken().0.is_empty(), "convenience::hash prefetches");
         std::hint::black_box(crate::convenience::hash_with(crate::Mode::Keyed(&[3; 32]), &crate::throughput::Block::bytes(&blocks)[..len]));
         assert!(!taken().0.is_empty(), "convenience::hash_with prefetches (Sam, #253)");
-        std::hint::black_box(crate::throughput::hash_blocks(crate::Mode::Plain, &blocks, len));
+        std::hint::black_box(crate::throughput::hash_blocks(crate::Mode::Plain, crate::throughput::Blocks::from(&blocks[..])));
         assert_eq!(taken().0, [], "throughput::hash_blocks prefetches nothing");
     }
 

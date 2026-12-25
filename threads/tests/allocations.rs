@@ -472,17 +472,17 @@ fn prepared_pool_calls_allocate_nothing() {
     // Items of 1, 3, 7 and 12 chunks in turn: the small ones go by their
     // blocks and the others share the lanes, on every worker's range.
     let item_chunks = [1usize, 3, 7, 12];
-    let mut items: Vec<(&[Block], usize)> = Vec::new();
+    let mut items: Vec<throughput::Blocks<'_>> = Vec::new();
     let mut at = 0;
     while at + 12 * 16 <= message.len() {
         let chunks = item_chunks[items.len() % item_chunks.len()];
-        items.push((&message[at..at + chunks * 16], chunks * 1024));
+        items.push(throughput::Blocks::from(&message[at..at + chunks * 16]));
         at += chunks * 16;
     }
     let mut out = vec![[0u8; 32]; items.len()];
     for round in 0..3 {
         let whole = counts_with_workers(|| {
-            std::hint::black_box(throughput::hash_multithreaded(Mode::Plain, &message, 4 << 20));
+            std::hint::black_box(throughput::hash_multithreaded(Mode::Plain, throughput::Blocks::from(&message[..])));
         });
         assert_eq!(whole, Counts::default(), "a whole message over the pool, round {round}");
         let many = counts_with_workers(|| throughput::hash_many_multithreaded(Mode::Plain, &batch, &mut digests));
@@ -490,31 +490,35 @@ fn prepared_pool_calls_allocate_nothing() {
         let each = counts_with_workers(|| throughput::hash_each_multithreaded(Mode::Plain, &items, &mut out));
         assert_eq!(each, Counts::default(), "a collection over the pool, round {round}");
     }
-    assert_eq!(throughput::hash_multithreaded(Mode::Plain, &message, 4 << 20), convenience::hash(Block::bytes(&message)));
+    assert_eq!(throughput::hash_multithreaded(Mode::Plain, throughput::Blocks::from(&message[..])), convenience::hash(Block::bytes(&message)));
     assert_eq!(digests[3], *blake3::hash(&Block::bytes(&message)[3 * 16 * 1024..4 * 16 * 1024]).as_bytes());
     for (item, digest) in items.iter().zip(&out).step_by(97) {
-        assert_eq!(*digest, *blake3::hash(&Block::bytes(item.0)[..item.1]).as_bytes());
+        assert_eq!(*digest, *blake3::hash(item.as_bytes()).as_bytes());
     }
     // Worst-case CV-per-byte ratio: 127 items of 1,025 bytes (two chunks each)
     // followed by a 15-chunk item (15,360 bytes) = 269 CVs in one 128 KiB piece.
-    let mut dense_items: Vec<(&[Block], usize)> = Vec::new();
+    let mut dense_buf = message.clone();
+    let mut dense_ranges = Vec::new();
     let mut off = 0;
     for _ in 0..8 {
         for _ in 0..127 {
             let blks = 1025usize.div_ceil(64);
-            dense_items.push((&message[off..off + blks], 1025));
+            let _ = throughput::Blocks::from_mut(&mut dense_buf[off..off + blks], 1025);
+            dense_ranges.push((off, blks, 1025usize));
             off += blks;
         }
         let blks = (15 * 1024) / 64;
-        dense_items.push((&message[off..off + blks], 15 * 1024));
+        dense_ranges.push((off, blks, 15 * 1024));
         off += blks;
     }
+    let dense_items: Vec<throughput::Blocks<'_>> =
+        dense_ranges.iter().map(|&(o, b, l)| throughput::Blocks::from_zero_padded(&dense_buf[o..o + b], l).unwrap()).collect();
     let mut dense_out = vec![[0u8; 32]; dense_items.len()];
     let dense = counts_with_workers(|| throughput::hash_each_multithreaded(Mode::Plain, &dense_items, &mut dense_out));
     assert_eq!(dense, Counts::default(), "worst-case 1,025 B + 15 KiB pooled collection allocates nothing");
     for (idx, (item, digest)) in dense_items.iter().zip(&dense_out).enumerate() {
         if idx % 64 == 0 || idx % 128 == 127 {
-            assert_eq!(*digest, *blake3::hash(&Block::bytes(item.0)[..item.1]).as_bytes(), "dense item {idx}");
+            assert_eq!(*digest, *blake3::hash(item.as_bytes()).as_bytes(), "dense item {idx}");
         }
     }
 }
@@ -548,9 +552,11 @@ fn single_threaded_calls_allocate_as_the_memory_section_says() {
             0,
             "repeated convenience::hash of {len} B"
         );
+        let mut padded_input = input.clone();
+        let blocks_input = throughput::Blocks::from_mut(&mut padded_input, len);
         assert_eq!(
             allocated(|| {
-                std::hint::black_box(throughput::hash_blocks(Mode::Plain, &input, len));
+                std::hint::black_box(throughput::hash_blocks(Mode::Plain, blocks_input));
             }),
             0,
             "throughput::hash_blocks of {len} B"
@@ -573,12 +579,15 @@ fn single_threaded_calls_allocate_as_the_memory_section_says() {
     // Every collection call — both short items and multi-chunk middle items —
     // uses bounded stack waves and allocates zero bytes on the heap.
     let lens = [0usize, 1, 63, 64, 65, 300, 700, 1000, 1024];
-    let small: Vec<Vec<Block>> = (0..100).map(|i| blocks(lens[i % lens.len()], i as u8)).collect();
-    let items: Vec<(&[Block], usize)> = small.iter().zip((0..100).map(|i| lens[i % lens.len()])).map(|(b, l)| (&b[..], l)).collect();
+    let mut small: Vec<Vec<Block>> = (0..100).map(|i| blocks(lens[i % lens.len()], i as u8)).collect();
+    let items: Vec<throughput::Blocks<'_>> =
+        small.iter_mut().zip((0..100).map(|i| lens[i % lens.len()])).map(|(b, l)| throughput::Blocks::from_mut(&mut b[..], l)).collect();
     let mut digests = vec![[0u8; 32]; items.len()];
     assert_eq!(allocated(|| throughput::hash_each(Mode::Plain, &items, &mut digests)), 0, "hash_each of 100 items of up to a chunk");
-    let long = blocks(20 * 1024, 9);
-    let longs: Vec<(&[Block], usize)> = (0..150).map(|i| (&long[..], [2 * 1024, 5 * 1024 + 1, 15 * 1024, 20 * 1024, 1024 + 1][i % 5])).collect();
+    let long_lens = [2 * 1024, 5 * 1024 + 1, 15 * 1024, 20 * 1024, 1024 + 1];
+    let mut long_bufs: Vec<Vec<Block>> = long_lens.iter().map(|&l| blocks(l, 9)).collect();
+    let long_views: Vec<throughput::Blocks<'_>> = long_bufs.iter_mut().zip(long_lens).map(|(b, l)| throughput::Blocks::from_mut(&mut b[..], l)).collect();
+    let longs: Vec<throughput::Blocks<'_>> = (0..150).map(|i| long_views[i % 5]).collect();
     let mut digests = vec![[0u8; 32]; longs.len()];
     assert_eq!(
         counts(|| throughput::hash_each(Mode::Plain, &longs, &mut digests)),
@@ -587,11 +596,12 @@ fn single_threaded_calls_allocate_as_the_memory_section_says() {
     );
     assert_eq!(counts(|| throughput::hash_each(Mode::Plain, &longs, &mut digests)), Counts::default(), "the same collection again");
     let mut mixed = items.clone();
-    mixed.push((&long[..5 * 16], 5 * 1024));
+    let five_k = blocks(5 * 1024, 9);
+    mixed.push(throughput::Blocks::from(&five_k[..5 * 16]));
     let mut digests_mixed = vec![[0u8; 32]; mixed.len()];
     assert_eq!(counts(|| throughput::hash_each(Mode::Plain, &mixed, &mut digests_mixed)), Counts::default(), "a smaller collection after it");
     for (item, digest) in longs.iter().zip(&digests).take(5) {
-        assert_eq!(*digest, *blake3::hash(&Block::bytes(item.0)[..item.1]).as_bytes());
+        assert_eq!(*digest, *blake3::hash(item.as_bytes()).as_bytes());
     }
     // Counter-tweaked BLINCS-0x63 primitives allocate nothing across Plain, Keyed, and Compressor.
     let t_key = [0x7eu8; 32];
@@ -702,7 +712,7 @@ fn pipeline_allocates_nothing_after_creation() {
 fn prepare_after_large_and_empty_collection_allocates_nothing() {
     pool_ready(1);
     let data = blocks(2 * 1024, 9);
-    let items: Vec<(&[Block], usize)> = vec![(&data, 2 * 1024); 4096];
+    let items: Vec<throughput::Blocks<'_>> = vec![throughput::Blocks::from(&data[..]); 4096];
     let mut out = vec![[0u8; 32]; 4096];
     throughput::hash_each(Mode::Plain, &items, &mut out);
     assert_eq!(out[0], *blake3::hash(Block::bytes(&data)).as_bytes());
@@ -718,7 +728,7 @@ fn prepare_after_large_and_empty_collection_allocates_nothing() {
 fn prepare_after_pooled_job_allocates_nothing() {
     pool_ready(4);
     let data = blocks(1 << 20, 13);
-    let got = throughput::hash_multithreaded(Mode::Plain, &data, 1 << 20);
+    let got = throughput::hash_multithreaded(Mode::Plain, throughput::Blocks::from(&data[..]));
     assert_eq!(got, convenience::hash(Block::bytes(&data)));
     let prep = counts(|| blake3_servil::initialize_multithreaded(std::num::NonZeroUsize::new(4)));
     assert_eq!(prep, Counts::default(), "already-sufficient pool scratch must not reallocate after pooled job: {prep:?}");

@@ -1044,6 +1044,39 @@ fn hash_one_chunk_root(input: &[u8], key: &CVWords, flags: u8) -> Hash {
     Hash(crate::hasher::le_bytes(&cv))
 }
 
+// Zero-copy single-chunk root hash for zero-padded [`Blocks`]: reads the
+// final block directly in place without stack padding or `copy_from_slice`.
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+fn hash_one_chunk_root_blocks(input: crate::throughput::Blocks<'_>, key: &CVWords, flags: u8) -> Hash {
+    Hash(chunk_root::chunk_root_blocks(Platform::detect(), input, key, flags))
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(never)]
+fn hash_one_chunk_root_blocks(input: crate::throughput::Blocks<'_>, key: &CVWords, flags: u8) -> Hash {
+    let _ = Platform::detect();
+    let mut out = [0u8; OUT_LEN];
+    let end_flags = CHUNK_END | ROOT;
+    neon_hybrid::hash_chunk_blocks::<false>(input, key, 0, flags, end_flags, &mut out);
+    Hash(out)
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[inline(never)]
+fn hash_one_chunk_root_blocks(input: crate::throughput::Blocks<'_>, key: &CVWords, flags: u8) -> Hash {
+    assert!(input.len() <= CHUNK_LEN, "one chunk or less");
+    let platform = Platform::detect();
+    let (prefix, last, last_len) = input.split_last_block();
+    let mut cv = *key;
+    if !prefix.is_empty() {
+        platform.compress_blocks(&mut cv, prefix.as_flattened(), prefix.len(), 0, flags, CHUNK_START);
+    }
+    let last_flags = flags | if prefix.is_empty() { CHUNK_START } else { 0 } | CHUNK_END | ROOT;
+    platform.compress_in_place(&mut cv, last, last_len, 0, last_flags);
+    Hash(crate::hasher::le_bytes(&cv))
+}
+
 /// Run the startup self-test and detect the CPU: every program calls this
 /// once before hashing (any call that loads the detected platform before
 /// `initialize` completes panics). Under 0.2 ms, once per process
@@ -1202,6 +1235,19 @@ pub mod __private {
     pub unsafe fn part_from_checked_slots(bytes: &[u8], message_len: usize, slot: usize) -> crate::throughput::Part<'_> {
         // Sound: caller upholds the slot-alignment and zero-padding contract.
         unsafe { crate::throughput::Part::from_checked_slots(bytes, message_len, slot) }
+    }
+
+    /// Borrow a single already-validated zero-padded batch slot as
+    /// [`crate::throughput::Blocks`] with zero copy and zero trailing-zero scan
+    /// (used by `blake3-servil`'s `OwnedBatch::message_blocks`).
+    ///
+    /// # Safety
+    ///
+    /// Every byte past `len` in the final block of `blocks[..len.div_ceil(64)]`
+    /// must be zero.
+    #[inline]
+    pub unsafe fn blocks_from_trusted_slot(blocks: &[crate::throughput::Block], len: usize) -> crate::throughput::Blocks<'_> {
+        crate::throughput::Blocks::from_trusted_slot(blocks, len)
     }
 
     /// Checked subtree CV under an already-held [`Sme2Turn`].
@@ -1424,6 +1470,16 @@ impl Mode<'_> {
 #[inline]
 pub(crate) fn hash_serial(input: &[u8], key: &CVWords, flags: u8) -> Hash {
     hash_serial_from(Platform::detect(), input, key, flags, false)
+}
+
+/// [`hash_serial`] for zero-padded [`Blocks`]: single-chunk inputs skip
+/// stack padding copies (`chunk_root_blocks` / `hash_chunk_blocks`).
+#[inline]
+pub(crate) fn hash_serial_blocks(input: crate::throughput::Blocks<'_>, key: &CVWords, flags: u8) -> Hash {
+    if input.len() <= CHUNK_LEN {
+        return hash_one_chunk_root_blocks(input, key, flags);
+    }
+    hash_serial(input.as_bytes(), key, flags)
 }
 
 /// [`hash_serial`] for occasional cold calls (`convenience`): prefetches the
