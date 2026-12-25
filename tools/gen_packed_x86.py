@@ -159,6 +159,7 @@ def emit_avx512_load_counters(L, lo_reg, hi_reg, t0, t1, off):
 
 def emit_avx512(name, nbytes, tweak=False):
     nwords = nbytes // 4
+    rolled = nbytes == 64 and not tweak
     L = [
         ".p2align 6",
         f".global {name}",
@@ -175,6 +176,15 @@ def emit_avx512(name, nbytes, tweak=False):
     e("endbr64")
     e("test rsi, rsi")
     e(f"jz {done_lbl}")
+
+    if rolled:
+        e("push rbp")
+        L.append(".cfi_def_cfa_offset 16")
+        L.append(".cfi_offset rbp, -16")
+        e("mov rbp, rsp")
+        L.append(".cfi_def_cfa_register rbp")
+        e("and rsp, -64")
+        e("sub rsp, 128")
 
     L.append(".p2align 5")
     L.append(f"{loop_lbl}:")
@@ -197,14 +207,17 @@ def emit_avx512(name, nbytes, tweak=False):
     e("and eax, 255")
     e("vpbroadcastd zmm15, eax")
 
-    for r in range(7):
-        sched = SCHEDULE[r]
+    if rolled:
+        rnd_lbl = f".L_{name}_rnd"
+        rnd_done_lbl = f".L_{name}_rnd_done"
+        e("mov r11d, 7")
+        L.append(".p2align 5")
+        L.append(f"{rnd_lbl}:")
         for quads, base in ((COLS, 0), (DIAGS, 8)):
-            cols = [(f"zmm{ai}", f"zmm{bi}", f"zmm{ci}", f"zmm{di}", sched[base + k], sched[base + k + 1])
+            cols = [(f"zmm{ai}", f"zmm{bi}", f"zmm{ci}", f"zmm{di}", base + k, base + k + 1)
                     for (ai, bi, ci, di), k in zip(quads, range(0, 8, 2))]
             for a, _, _, _, mx, _ in cols:
-                if mx < nwords:
-                    e(f"vpaddd {a}, {a}, zmm{16 + mx}")
+                e(f"vpaddd {a}, {a}, zmm{16 + mx}")
             for a, b, _, _, _, _ in cols:
                 e(f"vpaddd {a}, {a}, {b}")
             for a, _, _, d, _, _ in cols:
@@ -219,8 +232,7 @@ def emit_avx512(name, nbytes, tweak=False):
                 e(f"vprord {b}, {b}, 12")
 
             for a, _, _, _, _, my in cols:
-                if my < nwords:
-                    e(f"vpaddd {a}, {a}, zmm{16 + my}")
+                e(f"vpaddd {a}, {a}, zmm{16 + my}")
             for a, b, _, _, _, _ in cols:
                 e(f"vpaddd {a}, {a}, {b}")
             for a, _, _, d, _, _ in cols:
@@ -233,6 +245,55 @@ def emit_avx512(name, nbytes, tweak=False):
                 e(f"vpxord {b}, {b}, {c}")
             for _, b, _, _, _, _ in cols:
                 e(f"vprord {b}, {b}, 7")
+        e("dec r11d")
+        e(f"jz {rnd_done_lbl}")
+        # Permute zmm16..31 in-register along the two disjoint 8-cycles of BLAKE3's
+        # schedule (14 register-rename moves + 2 separated spill/reloads, zero table loads).
+        e("vmovdqa32 zmmword ptr [rsp], zmm16")
+        e("vmovdqa32 zmmword ptr [rsp + 64], zmm17")
+        for dst, src in ((16, 18), (17, 22), (18, 19), (22, 20), (19, 26), (20, 23), (26, 28), (23, 29), (28, 25), (29, 30), (25, 27), (30, 31), (27, 21), (31, 24)):
+            e(f"vmovdqa32 zmm{dst}, zmm{src}")
+        e("vmovdqa32 zmm21, zmmword ptr [rsp]")
+        e("vmovdqa32 zmm24, zmmword ptr [rsp + 64]")
+        e(f"jmp {rnd_lbl}")
+        L.append(f"{rnd_done_lbl}:")
+    else:
+        for r in range(7):
+            sched = SCHEDULE[r]
+            for quads, base in ((COLS, 0), (DIAGS, 8)):
+                cols = [(f"zmm{ai}", f"zmm{bi}", f"zmm{ci}", f"zmm{di}", sched[base + k], sched[base + k + 1])
+                        for (ai, bi, ci, di), k in zip(quads, range(0, 8, 2))]
+                for a, _, _, _, mx, _ in cols:
+                    if mx < nwords:
+                        e(f"vpaddd {a}, {a}, zmm{16 + mx}")
+                for a, b, _, _, _, _ in cols:
+                    e(f"vpaddd {a}, {a}, {b}")
+                for a, _, _, d, _, _ in cols:
+                    e(f"vpxord {d}, {d}, {a}")
+                for _, _, _, d, _, _ in cols:
+                    e(f"vprord {d}, {d}, 16")
+                for _, _, c, d, _, _ in cols:
+                    e(f"vpaddd {c}, {c}, {d}")
+                for _, b, c, _, _, _ in cols:
+                    e(f"vpxord {b}, {b}, {c}")
+                for _, b, _, _, _, _ in cols:
+                    e(f"vprord {b}, {b}, 12")
+
+                for a, _, _, _, _, my in cols:
+                    if my < nwords:
+                        e(f"vpaddd {a}, {a}, zmm{16 + my}")
+                for a, b, _, _, _, _ in cols:
+                    e(f"vpaddd {a}, {a}, {b}")
+                for a, _, _, d, _, _ in cols:
+                    e(f"vpxord {d}, {d}, {a}")
+                for _, _, _, d, _, _ in cols:
+                    e(f"vprord {d}, {d}, 8")
+                for _, _, c, d, _, _ in cols:
+                    e(f"vpaddd {c}, {c}, {d}")
+                for _, b, c, _, _, _ in cols:
+                    e(f"vpxord {b}, {b}, {c}")
+                for _, b, _, _, _, _ in cols:
+                    e(f"vprord {b}, {b}, 7")
 
     t16_lbl = f".L_{name}_t16"
     nxt_lbl = f".L_{name}_next"
@@ -272,8 +333,18 @@ def emit_avx512(name, nbytes, tweak=False):
     e("dec rsi")
     e(f"jnz {loop_lbl}")
     e("vzeroupper")
-    L.append(f"{done_lbl}:")
-    e("ret")
+    if rolled:
+        e("mov rsp, rbp")
+        L.append(".cfi_def_cfa_register rsp")
+        e("pop rbp")
+        L.append(".cfi_def_cfa_offset 8")
+        L.append(".cfi_restore rbp")
+        e("ret")
+        L.append(f"{done_lbl}:")
+        e("ret")
+    else:
+        L.append(f"{done_lbl}:")
+        e("ret")
     L.append(".cfi_endproc")
     L.append(f".size {name}, .-{name}")
     return "\n".join(L)
@@ -354,58 +425,127 @@ def emit_avx512_x32(name, nbytes, tweak=False):
     e(f"vmovdqa32 zmm15, zmmword ptr [rsp + {F_IV + 320}]")
     e("vmovdqa32 zmm31, zmm15")
 
-    for r in range(7):
-        sched = SCHEDULE[r]
-        for quads, base in ((COLS, 0), (DIAGS, 8)):
-            colsA = [(f"zmm{ai}", f"zmm{bi}", f"zmm{ci}", f"zmm{di}", sched[base + k], sched[base + k + 1])
-                     for (ai, bi, ci, di), k in zip(quads, range(0, 8, 2))]
-            colsB = [(f"zmm{16 + ai}", f"zmm{16 + bi}", f"zmm{16 + ci}", f"zmm{16 + di}", sched[base + k], sched[base + k + 1])
-                     for (ai, bi, ci, di), k in zip(quads, range(0, 8, 2))]
-            for (aA, _, _, _, mx, _), (aB, _, _, _, _, _) in zip(colsA, colsB):
-                if mx < nwords:
-                    e(f"vpaddd {aA}, {aA}, zmmword ptr [rsp + {F_MA + 64 * mx}]")
-                    e(f"vpaddd {aB}, {aB}, zmmword ptr [rsp + {F_MB + 64 * mx}]")
-            for (aA, bA, _, _, _, _), (aB, bB, _, _, _, _) in zip(colsA, colsB):
+    if nbytes == 64 and not tweak:
+        rnd_lbl = f".L_{name}_rnd"
+        e("lea r10, [rip + .Lsched_packed64]")
+        e("mov r11d, 7")
+        L.append(".p2align 5")
+        L.append(f"{rnd_lbl}:")
+        for half, quads in enumerate((COLS, DIAGS)):
+            colsA = [(f"zmm{ai}", f"zmm{bi}", f"zmm{ci}", f"zmm{di}") for (ai, bi, ci, di) in quads]
+            colsB = [(f"zmm{16 + ai}", f"zmm{16 + bi}", f"zmm{16 + ci}", f"zmm{16 + di}") for (ai, bi, ci, di) in quads]
+            base_off = 32 * half
+            for pair in (0, 2):
+                o0 = base_off + 8 * pair
+                o1 = base_off + 8 * (pair + 1)
+                e(f"mov eax, dword ptr [r10 + {o0}]" if o0 else "mov eax, dword ptr [r10]")
+                e(f"mov r9d, dword ptr [r10 + {o1}]")
+                e(f"vpaddd {colsA[pair][0]}, {colsA[pair][0]}, zmmword ptr [rsp + rax]")
+                e(f"vpaddd {colsB[pair][0]}, {colsB[pair][0]}, zmmword ptr [rsp + rax + {F_MB}]")
+                e(f"vpaddd {colsA[pair + 1][0]}, {colsA[pair + 1][0]}, zmmword ptr [rsp + r9]")
+                e(f"vpaddd {colsB[pair + 1][0]}, {colsB[pair + 1][0]}, zmmword ptr [rsp + r9 + {F_MB}]")
+            for (aA, bA, _, _), (aB, bB, _, _) in zip(colsA, colsB):
                 e(f"vpaddd {aA}, {aA}, {bA}")
                 e(f"vpaddd {aB}, {aB}, {bB}")
-            for (aA, _, _, dA, _, _), (aB, _, _, dB, _, _) in zip(colsA, colsB):
+            for (aA, _, _, dA), (aB, _, _, dB) in zip(colsA, colsB):
                 e(f"vpxord {dA}, {dA}, {aA}")
                 e(f"vpxord {dB}, {dB}, {aB}")
-            for (_, _, _, dA, _, _), (_, _, _, dB, _, _) in zip(colsA, colsB):
+            for (_, _, _, dA), (_, _, _, dB) in zip(colsA, colsB):
                 e(f"vprord {dA}, {dA}, 16")
                 e(f"vprord {dB}, {dB}, 16")
-            for (_, _, cA, dA, _, _), (_, _, cB, dB, _, _) in zip(colsA, colsB):
+            for (_, _, cA, dA), (_, _, cB, dB) in zip(colsA, colsB):
                 e(f"vpaddd {cA}, {cA}, {dA}")
                 e(f"vpaddd {cB}, {cB}, {dB}")
-            for (_, bA, cA, _, _, _), (_, bB, cB, _, _, _) in zip(colsA, colsB):
+            for (_, bA, cA, _), (_, bB, cB, _) in zip(colsA, colsB):
                 e(f"vpxord {bA}, {bA}, {cA}")
                 e(f"vpxord {bB}, {bB}, {cB}")
-            for (_, bA, _, _, _, _), (_, bB, _, _, _, _) in zip(colsA, colsB):
+            for (_, bA, _, _), (_, bB, _, _) in zip(colsA, colsB):
                 e(f"vprord {bA}, {bA}, 12")
                 e(f"vprord {bB}, {bB}, 12")
 
-            for (aA, _, _, _, _, my), (aB, _, _, _, _, _) in zip(colsA, colsB):
-                if my < nwords:
-                    e(f"vpaddd {aA}, {aA}, zmmword ptr [rsp + {F_MA + 64 * my}]")
-                    e(f"vpaddd {aB}, {aB}, zmmword ptr [rsp + {F_MB + 64 * my}]")
-            for (aA, bA, _, _, _, _), (aB, bB, _, _, _, _) in zip(colsA, colsB):
+            for pair in (0, 2):
+                o0 = base_off + 8 * pair + 4
+                o1 = base_off + 8 * (pair + 1) + 4
+                e(f"mov eax, dword ptr [r10 + {o0}]")
+                e(f"mov r9d, dword ptr [r10 + {o1}]")
+                e(f"vpaddd {colsA[pair][0]}, {colsA[pair][0]}, zmmword ptr [rsp + rax]")
+                e(f"vpaddd {colsB[pair][0]}, {colsB[pair][0]}, zmmword ptr [rsp + rax + {F_MB}]")
+                e(f"vpaddd {colsA[pair + 1][0]}, {colsA[pair + 1][0]}, zmmword ptr [rsp + r9]")
+                e(f"vpaddd {colsB[pair + 1][0]}, {colsB[pair + 1][0]}, zmmword ptr [rsp + r9 + {F_MB}]")
+            for (aA, bA, _, _), (aB, bB, _, _) in zip(colsA, colsB):
                 e(f"vpaddd {aA}, {aA}, {bA}")
                 e(f"vpaddd {aB}, {aB}, {bB}")
-            for (aA, _, _, dA, _, _), (aB, _, _, dB, _, _) in zip(colsA, colsB):
+            for (aA, _, _, dA), (aB, _, _, dB) in zip(colsA, colsB):
                 e(f"vpxord {dA}, {dA}, {aA}")
                 e(f"vpxord {dB}, {dB}, {aB}")
-            for (_, _, _, dA, _, _), (_, _, _, dB, _, _) in zip(colsA, colsB):
+            for (_, _, _, dA), (_, _, _, dB) in zip(colsA, colsB):
                 e(f"vprord {dA}, {dA}, 8")
                 e(f"vprord {dB}, {dB}, 8")
-            for (_, _, cA, dA, _, _), (_, _, cB, dB, _, _) in zip(colsA, colsB):
+            for (_, _, cA, dA), (_, _, cB, dB) in zip(colsA, colsB):
                 e(f"vpaddd {cA}, {cA}, {dA}")
                 e(f"vpaddd {cB}, {cB}, {dB}")
-            for (_, bA, cA, _, _, _), (_, bB, cB, _, _, _) in zip(colsA, colsB):
+            for (_, bA, cA, _), (_, bB, cB, _) in zip(colsA, colsB):
                 e(f"vpxord {bA}, {bA}, {cA}")
                 e(f"vpxord {bB}, {bB}, {cB}")
-            for (_, bA, _, _, _, _), (_, bB, _, _, _, _) in zip(colsA, colsB):
+            for (_, bA, _, _), (_, bB, _, _) in zip(colsA, colsB):
                 e(f"vprord {bA}, {bA}, 7")
                 e(f"vprord {bB}, {bB}, 7")
+        e("add r10, 64")
+        e("dec r11d")
+        e(f"jnz {rnd_lbl}")
+    else:
+        for r in range(7):
+            sched = SCHEDULE[r]
+            for quads, base in ((COLS, 0), (DIAGS, 8)):
+                colsA = [(f"zmm{ai}", f"zmm{bi}", f"zmm{ci}", f"zmm{di}", sched[base + k], sched[base + k + 1])
+                         for (ai, bi, ci, di), k in zip(quads, range(0, 8, 2))]
+                colsB = [(f"zmm{16 + ai}", f"zmm{16 + bi}", f"zmm{16 + ci}", f"zmm{16 + di}", sched[base + k], sched[base + k + 1])
+                         for (ai, bi, ci, di), k in zip(quads, range(0, 8, 2))]
+                for (aA, _, _, _, mx, _), (aB, _, _, _, _, _) in zip(colsA, colsB):
+                    if mx < nwords:
+                        e(f"vpaddd {aA}, {aA}, zmmword ptr [rsp + {F_MA + 64 * mx}]")
+                        e(f"vpaddd {aB}, {aB}, zmmword ptr [rsp + {F_MB + 64 * mx}]")
+                for (aA, bA, _, _, _, _), (aB, bB, _, _, _, _) in zip(colsA, colsB):
+                    e(f"vpaddd {aA}, {aA}, {bA}")
+                    e(f"vpaddd {aB}, {aB}, {bB}")
+                for (aA, _, _, dA, _, _), (aB, _, _, dB, _, _) in zip(colsA, colsB):
+                    e(f"vpxord {dA}, {dA}, {aA}")
+                    e(f"vpxord {dB}, {dB}, {aB}")
+                for (_, _, _, dA, _, _), (_, _, _, dB, _, _) in zip(colsA, colsB):
+                    e(f"vprord {dA}, {dA}, 16")
+                    e(f"vprord {dB}, {dB}, 16")
+                for (_, _, cA, dA, _, _), (_, _, cB, dB, _, _) in zip(colsA, colsB):
+                    e(f"vpaddd {cA}, {cA}, {dA}")
+                    e(f"vpaddd {cB}, {cB}, {dB}")
+                for (_, bA, cA, _, _, _), (_, bB, cB, _, _, _) in zip(colsA, colsB):
+                    e(f"vpxord {bA}, {bA}, {cA}")
+                    e(f"vpxord {bB}, {bB}, {cB}")
+                for (_, bA, _, _, _, _), (_, bB, _, _, _, _) in zip(colsA, colsB):
+                    e(f"vprord {bA}, {bA}, 12")
+                    e(f"vprord {bB}, {bB}, 12")
+
+                for (aA, _, _, _, _, my), (aB, _, _, _, _, _) in zip(colsA, colsB):
+                    if my < nwords:
+                        e(f"vpaddd {aA}, {aA}, zmmword ptr [rsp + {F_MA + 64 * my}]")
+                        e(f"vpaddd {aB}, {aB}, zmmword ptr [rsp + {F_MB + 64 * my}]")
+                for (aA, bA, _, _, _, _), (aB, bB, _, _, _, _) in zip(colsA, colsB):
+                    e(f"vpaddd {aA}, {aA}, {bA}")
+                    e(f"vpaddd {aB}, {aB}, {bB}")
+                for (aA, _, _, dA, _, _), (aB, _, _, dB, _, _) in zip(colsA, colsB):
+                    e(f"vpxord {dA}, {dA}, {aA}")
+                    e(f"vpxord {dB}, {dB}, {aB}")
+                for (_, _, _, dA, _, _), (_, _, _, dB, _, _) in zip(colsA, colsB):
+                    e(f"vprord {dA}, {dA}, 8")
+                    e(f"vprord {dB}, {dB}, 8")
+                for (_, _, cA, dA, _, _), (_, _, cB, dB, _, _) in zip(colsA, colsB):
+                    e(f"vpaddd {cA}, {cA}, {dA}")
+                    e(f"vpaddd {cB}, {cB}, {dB}")
+                for (_, bA, cA, _, _, _), (_, bB, cB, _, _, _) in zip(colsA, colsB):
+                    e(f"vpxord {bA}, {bA}, {cA}")
+                    e(f"vpxord {bB}, {bB}, {cB}")
+                for (_, bA, _, _, _, _), (_, bB, _, _, _, _) in zip(colsA, colsB):
+                    e(f"vprord {bA}, {bA}, 7")
+                    e(f"vprord {bB}, {bB}, 7")
 
     t16_lbl = f".L_{name}_t16"
     nxt_lbl = f".L_{name}_next"
@@ -5377,6 +5517,10 @@ def main():
     parts.append(emit_avx512_tweak_merkle16("blake3_servil_avx512_tweak_merkle16"))
     parts.append(emit_avx2_tweak_merkle8("blake3_servil_avx2_tweak_merkle8"))
     parts.append(emit_sse41_merkle_path("blake3_servil_sse41_merkle_path"))
+    sched_lines = [".section .rodata", ".p2align 6", ".Lsched_packed64:"]
+    for row in SCHEDULE:
+        sched_lines.append(".long " + ", ".join(str(64 * w) for w in row))
+    parts.append("\n".join(sched_lines))
     parts.append('.section .note.GNU-stack,"",@progbits')
     print("\n\n".join(parts))
 

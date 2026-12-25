@@ -331,13 +331,14 @@ pub(crate) fn run_packed_x86<const OUT: usize>(
             done += groups32 * 32;
         }
         let rem = total - done;
-        // Reuse a hot x32 kernel by overlapping the last group. Only the
-        // counter-tweaked and chain paths also pad a lone 17..=31-lane batch.
+        // Reuse an already-hot x32 kernel by overlapping the last 32-lane group
+        // (including `rem == 16`, e.g. n=48, avoiding a second cold 16-lane kernel).
+        // Only the counter-tweaked and chain paths also pad a lone 17..=31-lane batch.
+        if wide && done > 0 && rem >= 16 {
+            run32(outputs, total - 32, 1);
+            return total;
+        }
         if wide && rem >= 17 {
-            if done > 0 {
-                run32(outputs, total - 32, 1);
-                return total;
-            }
             if let Some(pad) = pad32 {
                 pad(outputs);
                 return total;
@@ -1132,7 +1133,7 @@ pub(crate) mod tests {
                     let done = hash_packed_groups_x86(&input, len, crate::IV, rflags, &mut out, avx512, wide);
                     let ran = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
                     let rem32 = count % 32;
-                    let wide_x32_tail = wide && count >= 32 && rem32 >= 17;
+                    let wide_x32_tail = wide && count >= 32 && rem32 >= 16;
                     let rem16 = if wide_x32_tail { 0 } else { count % 16 };
                     let avx512_tail = !wide_x32_tail && ((wide && rem16 >= 3) || (!wide && rem16 >= 9));
                     let avx2_tail = len != crate::BLOCK_LEN && !wide_x32_tail && ((!wide && (3..=8).contains(&rem16)) || (count >= 16 && rem16 == 2));
