@@ -37,8 +37,8 @@ include = ["/src", "/c", "/build.rs", "/build", "/README.md", "/CHANGELOG.md", "
 # edit, and the library's, which assembles the kernels, does not.
 blake3-servil-version = { version = "=0.20.0+dev", path = "version" }
 
-# The guard-page and self-test pipe tests on Linux and macOS.
-[target.'cfg(any(target_vendor = "apple", target_os = "linux"))'.dev-dependencies]
+# The guard-page and self-test pipe tests on Linux, macOS, and the BSDs.
+[target.'cfg(unix)'.dev-dependencies]
 libc = { version = "0.2", default-features = false }
 
 [dev-dependencies]

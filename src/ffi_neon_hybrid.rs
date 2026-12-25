@@ -650,7 +650,7 @@ pub fn apple_cores() -> bool {
     {
         true
     }
-    #[cfg(any(target_os = "none", target_os = "windows"))]
+    #[cfg(any(target_os = "none", target_os = "windows", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
     {
         false
     }
@@ -718,7 +718,7 @@ fn ask_sha3() -> bool {
 /// compile-time `target_feature = "sha3"` setting (safe default: `false`).
 #[inline]
 pub fn sha3_detected() -> bool {
-    #[cfg(any(target_os = "none", target_os = "windows"))]
+    #[cfg(any(target_os = "none", target_os = "windows", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
     {
         cfg!(target_feature = "sha3")
     }
