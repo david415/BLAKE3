@@ -257,8 +257,8 @@ jobs:
 
   bsd_tier2_builds:
     # Tier 2: the other BSD targets, compiled with -D warnings. NetBSD
-    # x86-64 has a rustup standard library: both crates and their tests are
-    # checked. AArch64 FreeBSD/OpenBSD/NetBSD and x86-64 OpenBSD have none,
+    # x86-64 has a rustup standard library: both libraries are checked (the
+    # tests' official-BLAKE3 oracle needs a NetBSD C compiler). AArch64 FreeBSD/OpenBSD/NetBSD and x86-64 OpenBSD have none,
     # so the core (no_std) is built for each with -Zbuild-std=core, which
     # assembles their ELF kernels. Their suites are not run here.
     name: "BSD Tier 2 (NetBSD, OpenBSD, AArch64 builds)"
@@ -268,12 +268,12 @@ jobs:
     timeout-minutes: 20
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-    - name: NetBSD x86-64 (both crates and their tests)
+    - name: NetBSD x86-64 (both libraries)
       run: |
         sh tools/ci-rust.sh stable
         rustup target add x86_64-unknown-netbsd
-        sh tools/ci-locked.sh check -p blake3-servil-core -p blake3-servil -p test_vectors --lib --tests --target x86_64-unknown-netbsd
-        sh tools/ci-locked.sh check -p blake3-servil-core -p blake3-servil --release --lib --tests --target x86_64-unknown-netbsd
+        sh tools/ci-locked.sh check -p blake3-servil-core -p blake3-servil --lib --target x86_64-unknown-netbsd
+        sh tools/ci-locked.sh build -p blake3-servil-core -p blake3-servil --release --lib --target x86_64-unknown-netbsd
     - name: AArch64 BSDs and OpenBSD x86-64 (the core, -Zbuild-std=core)
       run: |
         sh tools/ci-rust.sh nightly rust-src
