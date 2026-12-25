@@ -270,6 +270,8 @@ impl Rooms {
 struct MemberGroup {
     task: UnsafeCell<Task>,
     rooms: UnsafeCell<[u32; MEMBERS]>,
+    slots: UnsafeCell<[u32; MEMBERS]>,
+    per_member_slots: UnsafeCell<bool>,
     epoch: UnsafeCell<u64>,
 }
 
@@ -494,7 +496,13 @@ impl PipeStorage {
             tree,
             rooms: Rooms::new(rooms),
             groups: (0..groups)
-                .map(|_| MemberGroup { task: UnsafeCell::new(Task::members(None)), rooms: UnsafeCell::new([NONE; MEMBERS]), epoch: UnsafeCell::new(0) })
+                .map(|_| MemberGroup {
+                    task: UnsafeCell::new(Task::members(None)),
+                    rooms: UnsafeCell::new([NONE; MEMBERS]),
+                    slots: UnsafeCell::new([NONE; MEMBERS]),
+                    per_member_slots: UnsafeCell::new(false),
+                    epoch: UnsafeCell::new(0),
+                })
                 .collect(),
             hashes: (0..messages).map(|_| UnsafeCell::new([0u8; OUT_LEN])).collect(),
             cvs: (0..messages).map(|_| UnsafeCell::new(PieceValues { whole: [Cv::unset(); MAX_SLOT_PIECES], last: None })).collect(),
@@ -780,20 +788,73 @@ impl PipeStorage {
         }
     }
 
+    fn run_custom_members(&self, members: &[Member], slots: &[u32], use_sme2: bool) {
+        let mut short_idx = [0usize; MEMBERS];
+        let mut n_short = 0usize;
+        for (i, m) in members.iter().enumerate() {
+            if m.len <= crate::BLOCK_LEN {
+                short_idx[n_short] = i;
+                n_short += 1;
+            } else {
+                let tree = self.tree_for_worker(slots[i] as usize, true, use_sme2);
+                // Sound: the submission keeps each member's input bytes readable and
+                // its 32-byte digest slot writable until `group_completed` publishes.
+                let bytes = unsafe { core::slice::from_raw_parts(m.input, m.len) };
+                let digest = *tree.hash(bytes).as_bytes();
+                // Sound: each member has its own output slot, live until completion.
+                unsafe { m.out.cast::<[u8; OUT_LEN]>().write(digest) };
+            }
+        }
+        if n_short >= 2 {
+            blake3_servil_core::__private::hash_independent_one_block(
+                n_short,
+                |j| self.tree_for(slots[short_idx[j]] as usize, true),
+                |j| {
+                    let m = members[short_idx[j]];
+                    // Sound: each member's bytes stay readable until `group_completed` publishes.
+                    unsafe { core::slice::from_raw_parts(m.input, m.len) }
+                },
+                |j, digest| {
+                    let m = members[short_idx[j]];
+                    // Sound: each member has its own writable 32-byte output slot.
+                    unsafe { m.out.cast::<[u8; OUT_LEN]>().write(digest) };
+                },
+            );
+        } else if n_short == 1 {
+            let i = short_idx[0];
+            let m = members[i];
+            let tree = self.tree_for(slots[i] as usize, true);
+            // Sound: the submission keeps `m.input` readable and `m.out` writable until completion.
+            let bytes = unsafe { core::slice::from_raw_parts(m.input, m.len) };
+            let digest = *tree.hash(bytes).as_bytes();
+            // Sound: each member has its own writable 32-byte output slot.
+            unsafe { m.out.cast::<[u8; OUT_LEN]>().write(digest) };
+        }
+    }
+
     fn run_group(&self, group_idx: usize, custom_slot: u32, use_sme2: bool) -> (&'static WakerSlot, &'static AtomicU64, u64) {
         let group = &self.groups[group_idx];
-        // Sound: the owner wrote this group's task, epoch, and metas before
-        // dispatching the group (publish_open), and carried `custom_slot` in
-        // the action argument. When `custom_slot != NONE`, that slot belongs
-        // to this group and cannot be reaped or overwritten until
-        // `group_completed[group_idx]` reaches this epoch.
+        // Sound: the owner wrote this group's task, per-member slot list (when
+        // `per_member_slots` is true), epoch, and metas before dispatching the
+        // group (`publish_open`), and carried `custom_slot` in the action
+        // argument. Every slot referenced by `custom_slot` or `group.slots`
+        // stays immutable until `group_completed[group_idx]` reaches `epoch`.
         let task = unsafe { &*group.task.get() };
-        let tree = self.tree_for_worker(custom_slot as usize, custom_slot != NONE, use_sme2);
         let count = task.members;
-        // Sound: the owner wrote `group.epoch` and each member's input/output pointers
-        // before dispatch and keeps them valid until `completed_epoch` reaches `epoch`.
-        let epoch = unsafe { *group.epoch.get() };
-        unsafe { task.run_members(&tree) };
+        // Sound: the owner wrote `group.epoch` and `group.per_member_slots`
+        // before dispatch and keeps them immutable until `completed_epoch` reaches `epoch`.
+        let (epoch, per_member_slots) = unsafe { (*group.epoch.get(), *group.per_member_slots.get()) };
+        if per_member_slots && task.batch.is_none() {
+            // Sound: `publish_open` wrote `group.slots[..count]` before dispatch,
+            // and each referenced slot stays immutable until `group_completed` publishes.
+            let slots = unsafe { &(&*group.slots.get())[..count] };
+            self.run_custom_members(&task.member[..count], slots, use_sme2);
+        } else {
+            let tree = self.tree_for_worker(custom_slot as usize, custom_slot != NONE, use_sme2);
+            // Sound: `task` holds `count` valid members whose inputs and outputs
+            // remain live until `group_completed[group_idx]` reaches `epoch`.
+            unsafe { task.run_members(&tree) };
+        }
         // Sound: `rooms` was written before dispatch and stays read-only until `group_completed` publishes.
         let rooms = unsafe { &*group.rooms.get() };
 
@@ -1199,8 +1260,8 @@ pub struct Pipeline<T, B = (), P = OwnedBatch> {
     local_count: usize,
     local_bytes: usize,
     local_batch: Option<(usize, usize)>,
-    /// Mode of the open group (`Default` or `Plain`; `Custom` groups publish
-    /// immediately). Valid whenever `open_group.is_some()`.
+    /// Mode of the open group (`Default`, `Plain`, or `Custom`). Valid
+    /// whenever `open_group.is_some()`.
     local_group_mode: SlotMode,
     /// Override slot index in `PipeStorage::slot_trees` for the open group, or
     /// `NONE` when the open group uses `PipeStorage::tree` (default mode).
@@ -1227,6 +1288,7 @@ unsafe impl<T: Send, B: Send, P: Send> Send for Pipeline<T, B, P> {}
 struct PipelineBufs {
     local_members: [Member; MEMBERS],
     local_rooms: [u32; MEMBERS],
+    local_slots: [u32; MEMBERS],
     action_buf: [u64; MAX_SLOT_PIECES],
     /// Per-slot adaptive locality plan for registered split `Pipeline::batch`
     /// submissions (learning covers `[TASK_LEN, places::FAR_LEN)`).
@@ -1498,6 +1560,7 @@ impl<T, B, P> Pipeline<T, B, P> {
         let bufs = Box::new(PipelineBufs {
             local_members: [Member { input: core::ptr::null(), len: 0, out: core::ptr::null_mut() }; MEMBERS],
             local_rooms: [NONE; MEMBERS],
+            local_slots: [NONE; MEMBERS],
             action_buf: [0; MAX_SLOT_PIECES],
             batch_plans,
         });
@@ -1577,9 +1640,10 @@ impl<T, B, P> Pipeline<T, B, P> {
     ///
     /// `mode` is prepared immediately, so the returned future does not borrow
     /// `mode`'s key or context string. Short messages opened with
-    /// [`Pipeline::message`] or `message_with(Mode::Plain, ..)` batch by
-    /// public provenance; keyed and derived per-message modes are never
-    /// grouped across messages so dispatch never depends on secret key bytes.
+    /// [`Pipeline::message`], `message_with(Mode::Plain, ..)`, or per-message
+    /// keyed/derived modes batch strictly by public provenance (`Default`,
+    /// `Plain`, or `Custom`); dispatch and independent-CV SIMD execution never
+    /// compare or depend on secret key bytes.
     ///
     /// # Panics
     ///
@@ -2205,6 +2269,9 @@ impl<T, B, P> Pipeline<T, B, P> {
         let idx = self.local_count;
         self.bufs.local_members[idx] = Member { input, len, out };
         self.bufs.local_rooms[idx] = room;
+        if slot_mode == SlotMode::Custom {
+            self.bufs.local_slots[idx] = u32::try_from(slot).expect("slot fits u32");
+        }
         let after = idx + 1;
         let work_len = match batch {
             Some((_, slot)) => (len / slot).saturating_mul(slot.max(crate::BLOCK_LEN)),
@@ -2214,7 +2281,7 @@ impl<T, B, P> Pipeline<T, B, P> {
         self.local_count = after;
         self.local_bytes = bytes;
         let byte_limit = if batch.is_some() { TASK_LEN } else { TASK_LEN / 4 };
-        if after == MEMBERS || bytes >= byte_limit || slot_mode == SlotMode::Custom {
+        if after == MEMBERS || bytes >= byte_limit || (slot_mode == SlotMode::Custom && batch.is_some()) {
             self.publish_open();
         }
         (g, epoch)
@@ -2250,9 +2317,10 @@ impl<T, B, P> Pipeline<T, B, P> {
         let count = self.local_count;
         let group = &self.storage().groups[group_idx as usize];
         let custom_slot = self.local_custom_slot;
+        let per_member_slots = self.local_group_mode == SlotMode::Custom;
         // Sound: the group is not in flight (acquire_free_group gave it), so
-        // its task, metas, and epoch are the owner's to write before the
-        // dispatch below.
+        // its task, metas, per-member slots, and epoch are the owner's to write
+        // before the dispatch below.
         unsafe {
             let task = &mut *group.task.get();
             task.batch = self.local_batch;
@@ -2260,6 +2328,11 @@ impl<T, B, P> Pipeline<T, B, P> {
             task.member[..count].copy_from_slice(&self.bufs.local_members[..count]);
             let rooms = &mut *group.rooms.get();
             rooms[..count].copy_from_slice(&self.bufs.local_rooms[..count]);
+            *group.per_member_slots.get() = per_member_slots;
+            if per_member_slots {
+                let slots = &mut *group.slots.get();
+                slots[..count].copy_from_slice(&self.bufs.local_slots[..count]);
+            }
             *group.epoch.get() = epoch;
         }
         self.assigned_group_epoch[group_idx as usize] = epoch;

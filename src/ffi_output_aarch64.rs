@@ -47,6 +47,64 @@ pub(crate) fn hash_groups_arm(inputs: &[Input<'_>], out: &mut [[u8; OUT_LEN]]) -
     groups * 8
 }
 
+/// Hash `count` independent single-block (`0..=64` B) messages, each under its
+/// own prepared [`crate::throughput::TreeHasher`] (`key` and `flags` may differ
+/// per lane without ever comparing keys), using the AArch64 NEON 8-lane
+/// `neon_output8` kernel. Returns how many digests were written (leaving `0..4`
+/// trailing items for serial fallback).
+pub(crate) fn hash_independent_one_block<'a>(
+    count: usize,
+    tree: impl Fn(usize) -> &'a crate::throughput::TreeHasher,
+    input: impl Fn(usize) -> &'a [u8],
+    mut output: impl FnMut(usize, [u8; OUT_LEN]),
+    _platform: Platform,
+) -> usize {
+    const PAD8_MIN: usize = 4;
+    let base_flags = crate::CHUNK_START | crate::CHUNK_END | crate::ROOT;
+    let mut done = 0usize;
+    let mut run_tile = |start: usize, n: usize| {
+        let mut out = [[0u8; OUT_LEN]; 8];
+        let all_full = (0..n).all(|j| input(start + j).len() == crate::BLOCK_LEN);
+        if all_full {
+            let descs: [Input<'_>; 8] = core::array::from_fn(|j| {
+                let idx = start + j.min(n - 1);
+                let d = tree(idx).domain();
+                let block: &[u8; crate::BLOCK_LEN] = input(idx).try_into().unwrap();
+                Input::new(block, d.key(), crate::BLOCK_LEN as u8, d.flags() | base_flags)
+            });
+            hash_groups_arm(&descs, &mut out);
+        } else {
+            let mut pad = [[0u8; crate::BLOCK_LEN]; 8];
+            let mut lens = [0u8; 8];
+            for j in 0..n {
+                let msg = input(start + j);
+                assert!(msg.len() <= crate::BLOCK_LEN, "an independent short message fits in one block");
+                pad[j][..msg.len()].copy_from_slice(msg);
+                lens[j] = msg.len() as u8;
+            }
+            let descs: [Input<'_>; 8] = core::array::from_fn(|j| {
+                let lane = j.min(n - 1);
+                let d = tree(start + lane).domain();
+                Input::new(&pad[lane], d.key(), lens[lane], d.flags() | base_flags)
+            });
+            hash_groups_arm(&descs, &mut out);
+        }
+        for (j, digest) in out[..n].iter().enumerate() {
+            output(start + j, *digest);
+        }
+    };
+    while count - done >= 8 {
+        run_tile(done, 8);
+        done += 8;
+    }
+    let rem = count - done;
+    if rem >= PAD8_MIN {
+        run_tile(done, rem);
+        done += rem;
+    }
+    done
+}
+
 /// Hash one single-block (`0..=64` B) message under `keys.len()` independent
 /// 32-byte keys (`KEYED_HASH | CHUNK_START | CHUNK_END | ROOT`, counter `0`)
 /// using the AArch64 NEON 8-lane `neon_output8` kernel, returning how many

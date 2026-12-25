@@ -114,6 +114,70 @@ pub(crate) fn hash_padded_group<'a, const W: usize>(platform: Platform, count: u
     }
 }
 
+/// Hash `count` independent single-block (`0..=64` B) messages, each under its
+/// own prepared [`crate::throughput::TreeHasher`] (`key` and `flags` may differ
+/// per lane without ever comparing keys), using the x86-64 `output16` (AVX-512)
+/// / `output8` (AVX2) independent-CV kernels. Returns how many digests were
+/// written (leaving `0..4` trailing items for serial fallback).
+pub(crate) fn hash_independent_one_block<'a>(
+    count: usize,
+    tree: impl Fn(usize) -> &'a crate::throughput::TreeHasher,
+    input: impl Fn(usize) -> &'a [u8],
+    mut output: impl FnMut(usize, [u8; OUT_LEN]),
+    platform: Platform,
+) -> usize {
+    let width = lanes(platform);
+    for_each_output_group(count, width, |start, n, lane_width| {
+        let all_full = (0..n).all(|j| input(start + j).len() == BLOCK_LEN);
+        if all_full {
+            let make = |j: usize| {
+                let d = tree(start + j).domain();
+                let block: &[u8; BLOCK_LEN] = input(start + j).try_into().unwrap();
+                packed(block, d.key(), BLOCK_LEN as u8, d.flags())
+            };
+            if lane_width == 16 {
+                let mut buf = [[0u8; OUT_LEN]; 16];
+                hash_padded_group_into::<16>(platform, n, make, &mut buf);
+                for (j, digest) in buf[..n].iter().enumerate() {
+                    output(start + j, *digest);
+                }
+            } else {
+                let mut buf = [[0u8; OUT_LEN]; 8];
+                hash_padded_group_into::<8>(platform, n, make, &mut buf);
+                for (j, digest) in buf[..n].iter().enumerate() {
+                    output(start + j, *digest);
+                }
+            }
+        } else {
+            let mut pad = [[0u8; BLOCK_LEN]; 16];
+            let mut lens = [0u8; 16];
+            for j in 0..n {
+                let msg = input(start + j);
+                assert!(msg.len() <= BLOCK_LEN, "an independent short message fits in one block");
+                pad[j][..msg.len()].copy_from_slice(msg);
+                lens[j] = msg.len() as u8;
+            }
+            let make = |j: usize| {
+                let d = tree(start + j).domain();
+                packed(&pad[j], d.key(), lens[j], d.flags())
+            };
+            if lane_width == 16 {
+                let mut buf = [[0u8; OUT_LEN]; 16];
+                hash_padded_group_into::<16>(platform, n, make, &mut buf);
+                for (j, digest) in buf[..n].iter().enumerate() {
+                    output(start + j, *digest);
+                }
+            } else {
+                let mut buf = [[0u8; OUT_LEN]; 8];
+                hash_padded_group_into::<8>(platform, n, make, &mut buf);
+                for (j, digest) in buf[..n].iter().enumerate() {
+                    output(start + j, *digest);
+                }
+            }
+        }
+    })
+}
+
 /// Hash one single-block (`0..=64` B) message under `keys.len()` independent
 /// 32-byte keys (`KEYED_HASH | CHUNK_START | CHUNK_END | ROOT`, counter `0`)
 /// using the x86-64 `output16` (AVX-512) / `output8` (AVX2) independent-CV

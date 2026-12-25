@@ -2304,6 +2304,7 @@ fn per_message_modes_match_reference_across_all_paths() {
         (None, 1024),
     ];
     let mut plain_group_epoch = None;
+    let mut custom_group_epoch = None;
     for (i, &(om, len)) in short_cases.iter().enumerate() {
         let data: Vec<u8> = (0..len).map(|j| ((i * 31 + j * 7) & 0xff) as u8).collect();
         let exp = ref_hash(om.unwrap_or(Mode::Plain), &data);
@@ -2315,6 +2316,7 @@ fn per_message_modes_match_reference_across_all_paths() {
         pipe.owned(m, data);
         match om {
             Some(Mode::Plain) => {
+                custom_group_epoch = None;
                 let (_, open_ep) = pipe.open_group.expect("short explicit Plain stays in an open group");
                 match plain_group_epoch {
                     None => {
@@ -2325,10 +2327,20 @@ fn per_message_modes_match_reference_across_all_paths() {
                 }
             }
             Some(_) => {
-                assert_eq!(pipe.next_group_epoch, ep_before + 1, "custom short submission {i} must open and dispatch a group");
-                assert!(pipe.open_group.is_none(), "custom short submission {i} must close and dispatch immediately");
+                plain_group_epoch = None;
+                let (_, open_ep) = pipe.open_group.expect("short custom stays in an open per-member group");
+                match custom_group_epoch {
+                    None => {
+                        assert_eq!(pipe.next_group_epoch, ep_before + 1, "first custom short submission {i} opens its own group");
+                        custom_group_epoch = Some(open_ep);
+                    }
+                    Some(first_ep) => assert_eq!(open_ep, first_ep, "consecutive custom shorts share one group without comparing keys"),
+                }
             }
-            None => {}
+            None => {
+                plain_group_epoch = None;
+                custom_group_epoch = None;
+            }
         }
         expected.push((tag, exp));
         tag += 1;
@@ -2411,16 +2423,18 @@ fn per_message_modes_match_reference_across_all_paths() {
     }
 
     // 5. Key-independent group dispatch: identical vs distinct secret keys
-    //    must publish the exact same number of MemberGroups.
+    //    must coalesce into the exact same single MemberGroup without ever
+    //    comparing keys.
     let mut p_same = Pipeline::<usize, Vec<u8>>::new(Mode::Plain, Limits { messages: 8, rooms: 0 });
     let e0 = p_same.next_group_epoch;
     for i in 0..2 {
         let m = block_on(p_same.message_with(Mode::Keyed(&key_a), i, None));
         p_same.owned(m, vec![i as u8; 64]);
-        assert!(p_same.open_group.is_none(), "Custom message must publish immediately");
     }
     let same_groups = p_same.next_group_epoch - e0;
-    let _ = drain_all(&mut p_same, 2);
+    let got_same = collect_hashes(&mut p_same, 2);
+    assert_eq!(got_same[0], (0, ref_hash(Mode::Keyed(&key_a), &[0u8; 64])));
+    assert_eq!(got_same[1], (1, ref_hash(Mode::Keyed(&key_a), &[1u8; 64])));
 
     let mut p_diff = Pipeline::<usize, Vec<u8>>::new(Mode::Plain, Limits { messages: 8, rooms: 0 });
     let e1 = p_diff.next_group_epoch;
@@ -2429,9 +2443,62 @@ fn per_message_modes_match_reference_across_all_paths() {
     let m1 = block_on(p_diff.message_with(Mode::Keyed(&key_b), 1, None));
     p_diff.owned(m1, vec![1u8; 64]);
     let diff_groups = p_diff.next_group_epoch - e1;
-    let _ = drain_all(&mut p_diff, 2);
+    let got_diff = collect_hashes(&mut p_diff, 2);
+    assert_eq!(got_diff[0], (0, ref_hash(Mode::Keyed(&key_a), &[0u8; 64])));
+    assert_eq!(got_diff[1], (1, ref_hash(Mode::Keyed(&key_b), &[1u8; 64])));
     assert_eq!(same_groups, diff_groups, "keyed group dispatch must not depend on secret key equality");
-    assert_eq!(same_groups, 2);
+    assert_eq!(same_groups, 1);
+
+    // 5b. Multi-lane Custom group (1..=64 distinct keys, mixed Keyed +
+    //     DeriveKey, lengths 0..=64 B and > 64 B in one coalesced group).
+    {
+        let n = 41usize;
+        let mut p_mix = Pipeline::<usize, Vec<u8>>::new(Mode::Plain, Limits { messages: n, rooms: 0 });
+        let mut expected = Vec::with_capacity(n);
+        for i in 0..n {
+            let len = if i == 17 {
+                200
+            } else if i == 31 {
+                0
+            } else if i % 5 == 0 {
+                (i * 7) % 64
+            } else {
+                64
+            };
+            let data: Vec<u8> = (0..len).map(|j| ((i * 31 + j * 13) & 0xff) as u8).collect();
+            let mut key = [0u8; 32];
+            for (k, b) in key.iter_mut().enumerate() {
+                *b = ((i * 19 + k * 7 + 3) & 0xff) as u8;
+            }
+            let ctx = format!("derive-ctx-{i}");
+            let mode = if i % 3 == 0 { Mode::DeriveKey(&ctx) } else { Mode::Keyed(&key) };
+            expected.push((i, ref_hash(mode, &data)));
+            let m = block_on(p_mix.message_with(mode, i, Some(len as u64)));
+            p_mix.owned(m, data);
+        }
+        assert_eq!(collect_hashes(&mut p_mix, n), expected);
+
+        // Sweep SIMD tile boundaries: scalar-only (1..=3), padded (4..=7, 9..=15),
+        // exact tiles (8, 16, 32), and full+tail (17, 33) short custom groups.
+        for &count in &[1usize, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 32, 33] {
+            let mut p_sz = Pipeline::<usize, Vec<u8>>::new(Mode::Plain, Limits { messages: count, rooms: 0 });
+            let mut exp_sz = Vec::with_capacity(count);
+            for i in 0..count {
+                let len = if i == count - 1 { (i * 11) % 65 } else { 64 };
+                let data: Vec<u8> = (0..len).map(|j| ((count * 17 + i * 29 + j * 5) & 0xff) as u8).collect();
+                let mut key = [0u8; 32];
+                for (k, b) in key.iter_mut().enumerate() {
+                    *b = ((count * 7 + i * 23 + k * 11) & 0xff) as u8;
+                }
+                let ctx = format!("tile-ctx-{count}-{i}");
+                let mode = if i % 4 == 0 { Mode::DeriveKey(&ctx) } else { Mode::Keyed(&key) };
+                exp_sz.push((i, ref_hash(mode, &data)));
+                let m = block_on(p_sz.message_with(mode, i, Some(len as u64)));
+                p_sz.owned(m, data);
+            }
+            assert_eq!(collect_hashes(&mut p_sz, count), exp_sz, "custom group count={count}");
+        }
+    }
 
     // 6. RPIT lifetime independence (`+ use<'p, T, B>`) and unpolled drop.
     fn open_with_local_ctx<'p>(p: &'p mut Pipeline<usize, Vec<u8>>, tag: usize) -> impl Future<Output = Message> + use<'p> {
@@ -3229,8 +3296,7 @@ fn custom_mode_reuse_across_groups_and_pipelines_leaves_default_clean() {
         let e_before = p1.next_group_epoch;
         let m_custom = block_on(p1.message_with(Mode::Keyed(&key), r as u32, Some(short_data.len() as u64)));
         p1.owned(m_custom, short_data.to_vec());
-        assert!(p1.open_group.is_none(), "custom short message must publish immediately");
-        assert_eq!(p1.next_group_epoch, e_before + 1, "custom short message must dispatch a group");
+        assert_eq!(p1.next_group_epoch, e_before + 1, "custom short message must open a group");
         let Event::Hashed { hash, .. } = drain_all(&mut p1, 1).pop().unwrap() else { panic!("expected Hashed") };
         assert_eq!(hash.as_bytes(), want_keyed_short.as_bytes(), "custom short group lap {r}");
     }

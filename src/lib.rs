@@ -1286,6 +1286,26 @@ pub mod __private {
         tree.try_hash_group(count, input, output)
     }
 
+    /// Hash `count` independent single-block (`0..=64` B) messages, each under
+    /// its own prepared [`TreeHasher`](crate::throughput::TreeHasher), using
+    /// per-lane independent-CV SIMD (`output16`/`output8` on x86-64,
+    /// `neon_output8` on AArch64) with zero key comparisons.
+    #[inline]
+    pub fn hash_independent_one_block<'a>(
+        count: usize,
+        tree: impl Fn(usize) -> &'a crate::throughput::TreeHasher,
+        input: impl Fn(usize) -> &'a [u8],
+        mut output: impl FnMut(usize, [u8; crate::OUT_LEN]),
+    ) {
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        let done = crate::ffi_output::hash_independent_one_block(count, &tree, &input, &mut output, crate::platform::Platform::detect());
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        let done = 0usize;
+        for i in done..count {
+            output(i, *tree(i).hash(input(i)).as_bytes());
+        }
+    }
+
     /// Whether this process's detected platform uses a shared SME2 unit.
     #[inline]
     pub fn has_sme2() -> bool {

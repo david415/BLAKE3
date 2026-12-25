@@ -793,6 +793,13 @@ impl TreeHasher {
         Self { domain, on_this_core: false }
     }
 
+    /// Borrow this `TreeHasher`'s prepared key and domain flags.
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    #[inline(always)]
+    pub(crate) fn domain(&self) -> &crate::Domain {
+        &self.domain
+    }
+
     /// The kernels for this `TreeHasher`: the calling core's own when
     /// `on_this_core` is set, otherwise the detected platform's.
     #[inline]
