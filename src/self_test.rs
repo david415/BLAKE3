@@ -362,7 +362,7 @@ pub(crate) fn unsupported(why: core::fmt::Arguments) -> ! {
 /// - Writing directly to fd 2 preserves regular-file offsets and `O_APPEND`
 ///   without reopening `/proc/self/fd/2`, and works in chroots, sandboxes,
 ///   after privilege drops, and at `EMFILE`.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
 #[cold]
 pub(crate) fn fail_stop_bytes(bytes: &[u8]) -> ! {
     use crate::os::{POLLOUT, PollFd, abort, alarm, poll, write};

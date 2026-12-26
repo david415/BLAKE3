@@ -62,6 +62,9 @@ pub(crate) fn validate_target() -> TargetInfo {
     let linux_env = matches!(target_env.as_str(), "gnu" | "musl") && target_abi.is_empty();
     let win_env = matches!(target_env.as_str(), "msvc" | "gnu") && target_abi.is_empty();
     let bare_metal = os == "none" && target_env.is_empty() && target_abi.is_empty();
+    // FreeBSD, OpenBSD, and NetBSD are ELF with the System V x86-64 and
+    // AArch64 calling conventions: the kernels the Linux targets assemble.
+    let bsd_env = target_env.is_empty() && target_abi.is_empty();
 
     let supported = little
         && !target.starts_with("arm64e-")
@@ -70,6 +73,8 @@ pub(crate) fn validate_target() -> TargetInfo {
             ("x86_64", "macos", "64") => target_abi.is_empty(),
             ("x86_64", "windows", "64") => win_env,
             ("x86_64", "none", "64") => bare_metal,
+            // Tier 2 BSDs: natively CI-tested in virtual machines, best-effort speed.
+            ("x86_64" | "aarch64", "freebsd" | "openbsd" | "netbsd", "64") => bsd_env,
             ("aarch64", "linux", "64") => linux_env,
             ("aarch64", "macos", "64") => target_abi.is_empty(),
             ("aarch64", "windows", "64") => win_env,
@@ -84,7 +89,7 @@ pub(crate) fn validate_target() -> TargetInfo {
 
     assert!(
         supported,
-        "blake3-servil-core runs on 64-bit little-endian x86-64 (Linux GNU/musl, macOS [Tier 2], Windows MSVC/GNU, and bare-metal), AArch64 (Linux GNU/musl, macOS, Windows MSVC/GNU [Tier 2], and bare-metal), RISC-V (Tier 2: Linux GNU/musl and bare-metal), and Arm Cortex-M (Tier 2: thumbv8m.main-none-eabi/eabihf); for {target}, use official BLAKE3 (https://github.com/BLAKE3-team/BLAKE3)",
+        "blake3-servil-core runs on 64-bit little-endian x86-64 (Linux GNU/musl, macOS [Tier 2], Windows MSVC/GNU, FreeBSD/OpenBSD/NetBSD [Tier 2], and bare-metal), AArch64 (Linux GNU/musl, macOS, Windows MSVC/GNU [Tier 2], FreeBSD/OpenBSD/NetBSD [Tier 2], and bare-metal), RISC-V (Tier 2: Linux GNU/musl and bare-metal), and Arm Cortex-M (Tier 2: thumbv8m.main-none-eabi/eabihf); for {target}, use official BLAKE3 (https://github.com/BLAKE3-team/BLAKE3)",
     );
 
     let fmt = match os.as_str() {

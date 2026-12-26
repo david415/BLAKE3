@@ -122,7 +122,7 @@ CASES: tuple[tuple[str, str, str, str, str, str], ...] = (
         'sme2_sized_wrong_packed_gate',
         'src/many.rs',
         '    if packed(len, slot) {\n        return count >= crate::SME2_SIZED_BATCH;\n    }',
-        '    if packed(len, slot) {\n        return count >= ONE_BLOCK_PAD_MIN;\n    }',
+        '    if packed(len, slot) {\n        return count >= SME2_TAIL_MIN;\n    }',
         'ManySlots',
         'dev',
     ),

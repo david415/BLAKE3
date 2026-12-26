@@ -30,11 +30,13 @@ structure Startup where
 
 class Runtime where
   kernel : Bool → CV → Block → U64 → U64 → Result CV
+  short : (OUT : Usize) → Slice U8 → U64 → CV → U8 → Result (Std.Array U8 OUT)
   startup : Startup
   prefetch : Usize → platform.Platform → Bool → Result Unit
 
 variable [host : Runtime]
 abbrev neon_hybrid.call_in_place := host.kernel
+abbrev ffi_packed.compress_one_at_le32 := host.short
 abbrev prefetch_cold := host.prefetch
 
 /- Additional conversion not yet specialized in the pinned prelude. -/

@@ -26,7 +26,7 @@ RUST = 'actual_api.'
 PUBLIC = ('convenience.hash', 'convenience.hash_with', 'convenience.hash_xof', 'throughput.hash_blocks',
           'throughput.hash_many', 'throughput.context_key', 'throughput.TreeHasher.hash',
           'throughput.TreeHasher.root_hash', 'throughput.Compressor.compress_at',
-          'throughput.Compressor.compress_many_at_trunc16', 'initialize')
+          'throughput.Compressor.compress_many_at', 'throughput.Compressor.compress_many_at_trunc16', 'initialize')
 ARM, X86 = 'arm-chunk', 'x86-chunk'
 CHECKED, BUNDLE, ASSUMED, CALLER, STD = 'checked', 'bundle', 'assumed', 'caller', 'std'
 # Every label used by an entry driver. `X if Y` is reported as X.
@@ -74,6 +74,7 @@ PREMISES = {
     'Wide': (ASSUMED, 'a premise of the theorem; read it there'),
     'Serial.Prefetch': (ASSUMED, 'the prefetch call returns'),
     'Tweak.Groups': (ASSUMED, 'the grouped tweak kernel returns a bounded prefix of its row'),
+    'OneBlock.Short': (ASSUMED, 'the AArch64 <= 32 B one-block kernel returns the requested prefix of the C2SP root compression (Z3-proved in tools/verify/prove_packed_aarch64.py)'),
     'Dispatch.Laws': (ASSUMED, 'a premise of the theorem; read it there'),
     # Both are theorems for every mode and context string (`Entry.mode`, `Entry.context`); see DERIVED.
     # Only a raw context string (`Mode::DeriveKey`) needs the first phase, an ordinary hash of the string.
@@ -106,6 +107,7 @@ NAMED = {
     'HashAll.Inputs': ('HashAll.Inputs',), 'HashAll.Pairs': ('HashAll.Pairs',),
     'HashAll.Available': ('HashAll.Available',), 'HashAll.Flag': ('HashAll.Flag',),
     'Walk.Batches': (KERNELS,), 'Serial.Prefetch': ('Serial.Prefetch',), 'Tweak.Groups': ('Tweak.Groups',),
+    'OneBlock.Short': ('OneBlock.Short',),
     'DomainOf': ('OneBlock.DomainOf',), 'context_key': ('actual_api.throughput.context_key',),
 }
 # x86/Route.lean: `Prefetch _ := True`. The shared entry theorems take it and x86-64 declares nothing for it.
@@ -113,7 +115,7 @@ VACUOUS = {'x86': ('Serial.Prefetch',)}
 # Premises that exist in one family only. Reaching one from the other family is a wrong expansion.
 ONLY = {**dict.fromkeys(('ChunkKernel.Calls false', 'ChunkKernel.Calls true', 'C1', 'C1u', 'C1out', 'HashAll.Pairs',
                          'pair result', 'HashAll.Available', 'HashAll.Flag', 'Walk.Batches', 'Serial.Prefetch', 'Tweak.Groups',
-                         'Dispatch.Laws'), 'aarch64'),
+                         'OneBlock.Short', 'Dispatch.Laws'), 'aarch64'),
         **dict.fromkeys(('X86Chunk.Kernel', 'X86Chunk.Laws', 'X86Chunk.Padding', 'detected platform', 'C1_x86',
                          'C1_x86 kernels', 'wide_avx512 returns',
                          'Backend.OpenRows', 'Rows.Blocks', 'Wide'), 'x86')}

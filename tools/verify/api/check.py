@@ -50,17 +50,19 @@ for name in ('wide','finish','children','root_children','hash'):
     CLAIMS['Walk.'+name] = ['Walk.Laws']
 CLAIMS.update({'Walk.realized': [], 'Walk.five': []})
 CLAIMS.update(block.CLAIMS)
-CLAIMS.update({'Tweak.realized': [], 'Tweak.finish': ['C1'], 'Tweak.bad_width': [],
-               'Tweak.mismatch': ['Ready','HashAll.Available'], 'Tweak.many': ['Ready','HashAll.Available','C1','Tweak.Groups'],
-               'Tweak.xof': ['Ready','HashAll.Available','C1','Tweak.Groups']})
-CLAIMS.update({'Dispatch.realized': [], 'Dispatch.coverage': ['Dispatch.Laws']})
+CLAIMS.update({'Tweak.realized': [], 'Tweak.finish': ['C1','OneBlock.Short'], 'Tweak.bad_width': [],
+               'Tweak.mismatch': ['Ready','HashAll.Available'], 'Tweak.many': ['Ready','HashAll.Available','C1','OneBlock.Short','Tweak.Groups'],
+               'Tweak.xof': ['Ready','HashAll.Available','C1','OneBlock.Short','Tweak.Groups'],
+               'Tweak.mismatch32': ['Ready','HashAll.Available'], 'Tweak.many32': ['Ready','HashAll.Available','C1','OneBlock.Short','Tweak.Groups'],
+               'Tweak.xof32': ['Ready','HashAll.Available','C1','OneBlock.Short','Tweak.Groups']})
+CLAIMS.update({'Dispatch.realized': [], 'Dispatch.coverage': ['Dispatch.Laws'], 'Dispatch.sme2_overlap': []})
 CLAIMS.update({'Top.place': [], 'Top.invalid': [], 'Top.last': [], 'Top.check': [], 'Top.unset': [],
                'Top.compatible': [], 'Top.parent': ['C1u'], 'Top.join': ['Ready','C1u'],
                'Top.rebuild': ['Ready','C1u'], 'Top.configured': ['Ready','C1u','DomainOf']})
 FEWER_AXIOMS = {'ChunkProgram.checked': 'propext', 'Dispatch.realized': 'propext, Quot.sound',
                 'ChunkInput.range': 'propext, Quot.sound', 'Launch.owner_value': 'propext, Quot.sound'}
 CLAIMS.update({'Hot.realized': [], 'Hot.arguments': [], 'Hot.too_long': [], 'Hot.route': [],
-               'Hot.single': ['C1out'], 'Hot.hash': ['Ready','C1out'], 'Hot.same': ['Ready','C1out','C1'],
+               'Hot.single': ['C1out'], 'Hot.hash': ['Ready','C1out'], 'Hot.same': ['Ready','C1out','C1','OneBlock.Short'],
                'Hot.receiver': ['DomainOf'], 'Hot.configured': ['Ready','C1out','DomainOf']})
 CLAIMS.update({'ChunkInput.'+name: [] for name in ('cover','range','used_val','arguments','refused')})
 CLAIMS.update({'ChunkProgram.checked': [], 'ChunkKernel.agreement': [], 'ChunkKernel.calls_iff': []})
@@ -96,7 +98,7 @@ REQUIRED += ['Hot.C1out', 'Hot.padded', 'Hot.token', 'Hot.call',
              'ChunkProgram.programs', 'ChunkProgram.step', 'ChunkProgram.run', 'ChunkKernel.target',
              'ChunkKernel.compress', 'ChunkKernel.Calls', 'ChunkKernel.finish', 'HashAll.Pairs', 'HashAll.Available']
 LOWERINGS = Counter({'U64.sub': 2, 'U32.sub': 3, 'U64.shl': 7, 'U64.mul': 2, 'U64.shr': 2, 'U16.add': 1,
-                     'Usize.mul': 7, 'Usize.add': 5, 'Usize.sub': 4, 'U64.add': 4, 'U32.add': 1})
+                     'Usize.mul': 7, 'Usize.add': 5, 'Usize.sub': 6, 'U64.add': 4, 'U32.add': 1})
 
 
 def digest(path):
@@ -190,11 +192,6 @@ def prefetch_delta(checked, release):
 def profile_delta(checked, release):
     """Check the observed lowering, after both proofs. Names like `i3` are not an ABI."""
     checked = prefetch_delta(checked, release)
-    # Aeneas wraps one `then do` over two lines before the SME2 count
-    # multiplication in release. Compare this layout only; compile the original.
-    release, joined = re.subn(r'(?m)^( +)then\n +do\n(?= +let \w+ ← lift \(Std.Usize.wrapping_mul \w+ 16#usize\))',
-                              r'\1then do\n', release)
-    assert joined == 1, 'review dispatch lowering layout'
     seen = Counter()
     for before, after in zip(checked.splitlines(), release.splitlines(), strict=True):
         if before == after:

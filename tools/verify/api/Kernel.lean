@@ -30,6 +30,7 @@ abbrev exampleHost (p : platform.Platform) : Runtime where
   kernel unrolled cv b t packed :=
     if unrolled then fail .panic else
     ok (compressed cv b t (packed.val / 2^24) (packed.val % 256))
+  short _ _ _ _ _ := fail .panic
   startup := Launch.warm (Launch.slot 0#u8 (Launch.tag p))
   prefetch _ _ _ := ok ()
 

@@ -136,7 +136,7 @@ unsafe fn load_under_16(p: *const u8, n: usize) -> (u64, u64) {
 #[inline(never)]
 unsafe extern "sysv64" fn chunk_root_avx512_multi(input: *const u8, key: *const u32, last: *const u8, packed: u64, out: *mut u8) {
     #[cfg(not(target_os = "none"))]
-    if crate::platform::wide_avx512() {
+    if (packed >> 16) > 1 && crate::platform::wide_avx512() {
         crate::ran_kernel(chunk_root_avx512_multi as *const ());
         let flags = packed as u8;
         let last_len = (packed >> 8) as u8;

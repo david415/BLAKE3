@@ -7,3 +7,4 @@ pin actions/download-artifact tree
 pin actions/upload-artifact tree
 pin actions/upload-pages-artifact tree
 pin servil-software-factory/.github tree
+pin vmactions/freebsd-vm tree

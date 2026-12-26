@@ -99,8 +99,8 @@ def prove_sme2_kernel(obj, name, nbytes, groups, trunc16=False, tweak=False, lpg
     return m.steps
 
 
-def prove_neon_kernel(obj, name, nbytes, groups, trunc16=False, tweak=False):
-    n = 11 * groups
+def prove_neon_kernel(obj, name, nbytes, groups, trunc16=False, tweak=False, lpg=11, end_name=None):
+    n = lpg * groups
     out_stride = 16 if trunc16 else 32
     out_words = 4 if trunc16 else 8
     raw = byte_symbols("in_", max(n * nbytes, 1))
@@ -116,7 +116,7 @@ def prove_neon_kernel(obj, name, nbytes, groups, trunc16=False, tweak=False):
     real = aarch64.disassemble
     aarch64.disassemble = lambda o, a, b: real(o, a, b, llvm=True)
     try:
-        s = Setup(obj, name, name + "_end", regions)
+        s = Setup(obj, name, end_name or (name + "_end"), regions)
     finally:
         aarch64.disassemble = real
 
@@ -150,6 +150,103 @@ def prove_neon_kernel(obj, name, nbytes, groups, trunc16=False, tweak=False):
         padded = (raw[lane * nbytes:(lane + 1) * nbytes] if nbytes else []) + [zero] * (64 - nbytes)
         ctr = Concat(*reversed(ctr_raw[8 * lane:8 * (lane + 1)])) if tweak else ctr0
         want = spec.compress(key_words, spec.words(padded), ctr, bl, f32)[:out_words]
+        got = spec.words([out.bytes[out_stride * lane + j] for j in range(out_stride)])
+        for wi in range(out_words):
+            if not same(got[wi], want[wi]):
+                raise Unproved(f"{name} (trunc16={trunc16}): lane {lane} word {wi} differs!")
+    return m.steps
+
+
+def prove_compress_at(obj, name, nbytes, trunc16=False):
+    """Prove single-block AArch64 `compress_at{16,32}` equal to BLAKE3's Lean
+    spec for ALL symbolic `input` (`nbytes` zero-padded bytes), `key`, 64-bit
+    `counter`, 8-bit `flags`, and 8-bit `block_len`, for `trunc16 in {False, True}`."""
+    out_bytes = 16 if trunc16 else 32
+    out_words = 4 if trunc16 else 8
+    raw = byte_symbols("in_", nbytes)
+    key = byte_symbols("key", 32)
+    regions = {
+        "input": Region("input", nbytes, False, lambda o: raw[o]),
+        "key": Region("key", 32, False, lambda o: key[o]),
+        "out": Region("out", out_bytes, True, None),
+    }
+    s = setup_obj(obj, name, regions)
+    ctr = BitVec("ctr", 64)
+    flags = BitVec("flags", 8)
+    blen = BitVec("blen", 8)
+    m = s.m
+    m.x[0] = Ptr("input", 0)
+    m.x[1] = ctr
+    m.x[2] = Ptr("key", 0)
+    m.x[3] = ZeroExt(56, flags) | BitVecVal(0x100 if trunc16 else 0, 64) | (ZeroExt(56, blen) << 16)
+    m.x[4] = Ptr("out", 0)
+    s.run_and_check_abi()
+
+    out = m.regions["out"]
+    if any(i not in out.bytes for i in range(out_bytes)):
+        raise Unproved(f"{name}: output not wholly written")
+    if set(out.bytes.keys()) != set(range(out_bytes)):
+        raise Unproved(f"{name}: unexpected output byte offsets {sorted(out.bytes.keys())}")
+
+    key_words = [simplify(w) for w in spec.words(key)]
+    zero = BitVecVal(0, 8)
+    padded = raw + [zero] * (64 - nbytes)
+    want = spec.compress(key_words, spec.words(padded), ctr, ZeroExt(24, blen), ZeroExt(24, flags))[:out_words]
+    got = spec.words([out.bytes[j] for j in range(out_bytes)])
+    for wi in range(out_words):
+        if not same(got[wi], want[wi]):
+            raise Unproved(f"{name} (trunc16={trunc16}): word {wi} differs!")
+    return m.steps
+
+
+def prove_neon_x4_one_block(obj, groups, trunc16=False):
+    """Prove `blake3_servil_neon_x4_one_block` (compact rolled 4-lane NEON for
+    `ManyMessages` `n = 3..=8` and `hash_run_short`) for ALL symbolic `input`
+    (64-byte slots), `key`, 8-bit `flags`, and 8-bit `block_len` at `counter = 0`."""
+    name = "blake3_servil_neon_x4_one_block"
+    n = 4 * groups
+    out_stride = 16 if trunc16 else 32
+    out_words = 4 if trunc16 else 8
+    raw = byte_symbols("in_", max(n * 64, 1))
+    key = byte_symbols("key", 32)
+    regions = {
+        "input": Region("input", max(n * 64, 1), False, lambda o: raw[o]),
+        "key": Region("key", 32, False, lambda o: key[o]),
+        "out": Region("out", max(out_stride * n, 1), True, None),
+    }
+    real = aarch64.disassemble
+    aarch64.disassemble = lambda o, a, b: real(o, a, b, llvm=True)
+    try:
+        s = Setup(obj, name, "blake3_servil_neon_x4_end", regions)
+    finally:
+        aarch64.disassemble = real
+
+    flags = BitVec("flags", 8)
+    blen = BitVec("blen", 8)
+    m = s.m
+    m.x[0] = Ptr("input", 0)
+    m.x[1] = BitVecVal(groups, 64)
+    m.x[2] = Ptr("key", 0)
+    m.x[3] = ZeroExt(56, flags) | BitVecVal(0x100 if trunc16 else 0, 64) | (ZeroExt(56, blen) << 16)
+    m.x[4] = Ptr("out", 0)
+    s.run_and_check_abi()
+
+    out = m.regions["out"]
+    if groups == 0:
+        if out.bytes:
+            raise Unproved(f"{name}: groups=0 wrote output bytes")
+        return m.steps
+
+    if any(i not in out.bytes for i in range(out_stride * n)):
+        raise Unproved(f"{name}: output not wholly written")
+
+    key_words = [simplify(w) for w in spec.words(key)]
+    ctr0 = BitVecVal(0, 64)
+    bl = ZeroExt(24, blen)
+    f32 = ZeroExt(24, flags)
+    for lane in range(n):
+        blk = raw[lane * 64:(lane + 1) * 64]
+        want = spec.compress(key_words, spec.words(blk), ctr0, bl, f32)[:out_words]
         got = spec.words([out.bytes[out_stride * lane + j] for j in range(out_stride)])
         for wi in range(out_words):
             if not same(got[wi], want[wi]):
@@ -868,22 +965,44 @@ def main():
                             f"PROVED {name:38s} {mode} groups={groups} ({lpg * groups:2d} symbolic lanes, "
                             f"{steps:5d} steps) in {time.monotonic() - tk:.2f}s"
                         )
-        for widths, prefix, tweak in (
-            ((16, 32, 64), "blake3_servil_neon_p11_packed", False),
-            ((16, 32, 64), "blake3_servil_neon_p11_packed_tweak", True),
+        for widths, prefix, tweak, lpg, end_name in (
+            ((16, 32, 64), "blake3_servil_neon_p11_packed", False, 11, None),
+            ((16, 32, 64), "blake3_servil_neon_p11_packed_tweak", True, 11, None),
+            ((16, 32, 64), "blake3_servil_neon_x4_packed_tweak", True, 4, "blake3_servil_neon_x4_end"),
         ):
             for nbytes in widths:
                 name = f"{prefix}{nbytes}"
                 for trunc16 in (False, True):
                     for groups in (0, 1, 2):
                         tk = time.monotonic()
-                        steps = prove_neon_kernel(neon_obj, name, nbytes, groups, trunc16=trunc16, tweak=tweak)
+                        steps = prove_neon_kernel(neon_obj, name, nbytes, groups, trunc16=trunc16, tweak=tweak, lpg=lpg, end_name=end_name)
                         cases += 1
                         mode = "t16" if trunc16 else "f32"
                         print(
-                            f"PROVED {name:38s} {mode} groups={groups} ({11 * groups:2d} symbolic lanes, "
+                            f"PROVED {name:38s} {mode} groups={groups} ({lpg * groups:2d} symbolic lanes, "
                             f"{steps:5d} steps) in {time.monotonic() - tk:.2f}s"
                         )
+        for nbytes in (16, 32):
+            name = f"blake3_servil_aarch64_compress_at{nbytes}"
+            for trunc16 in (False, True):
+                tk = time.monotonic()
+                steps = prove_compress_at(neon_obj, name, nbytes, trunc16=trunc16)
+                cases += 1
+                mode = "t16" if trunc16 else "f32"
+                print(
+                    f"PROVED {name:38s} {mode} all blen/flags/ctr/key/in "
+                    f"({steps:5d} steps) in {time.monotonic() - tk:.2f}s"
+                )
+        for trunc16 in (False, True):
+            for groups in (0, 1, 2):
+                tk = time.monotonic()
+                steps = prove_neon_x4_one_block(neon_obj, groups, trunc16=trunc16)
+                cases += 1
+                mode = "t16" if trunc16 else "f32"
+                print(
+                    f"PROVED {'blake3_servil_neon_x4_one_block':38s} {mode} groups={groups} ({4 * groups:2d} symbolic lanes, "
+                    f"{steps:5d} steps) in {time.monotonic() - tk:.2f}s"
+                )
 
     if r3_only:
         for trunc16 in (False, True):

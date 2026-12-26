@@ -127,11 +127,11 @@ theorem hash (ready : Ready host) (native : C1out hot) (s : TreeHasher) (x : S U
 /-- Equality of the complete outputs of the two different Rust paths.
     At counter zero the packed API and the hot hash are interchangeable
     under their *separate* native contracts, including on a full block. -/
-theorem same (ready : Ready host) (unrolled : C1out hot) (packed : C1 host)
+theorem same (ready : Ready host) (unrolled : C1out hot) (packed : C1 host) (short : Short host)
     (s : TreeHasher) (x : S U8) (h : x.val.length ≤ 64) :
     s.hash x = Std.bind s.compressor (fun c => c.compress_at x 0#u64) := by
   obtain ⟨a,run,post⟩ := single unrolled x s.domain.key s.domain.flags h
-  obtain ⟨b,other,value⟩ := compress_at ready packed ⟨s.domain, s.on_this_core⟩ x 0#u64 h
+  obtain ⟨b,other,value⟩ := compress_at ready packed short ⟨s.domain, s.on_this_core⟩ x 0#u64 h
   obtain ⟨p,hp⟩ := ready
   rw [route,ite_eq_left h,hp,bind_ok,run,TreeHasher.compressor,bind_ok,other]
   apply congrArg ok; apply Std.Array.ext

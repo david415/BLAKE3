@@ -479,6 +479,7 @@ impl Hasher {
         Self::from_core_state(core, HasherState::READY_NONE)
     }
 
+    #[cfg(not(target_arch = "arm"))]
     #[inline(always)]
     fn from_core_state(core: HasherCore, state: HasherState) -> Self {
         // One literal, with nothing written after it: a Hasher made in a
@@ -621,6 +622,23 @@ impl Hasher {
     /// and the rest of `input` returned; else nothing is left.
     pub(crate) fn gather_part<'a>(&mut self, mut input: &'a [u8], pooled: Option<&Pool<'_>>, hold: bool) -> &'a [u8] {
         self.check_room(input.len());
+        // Fast framed / prefix+body bridge (#782): when a short prefix
+        // (`1..1024 B`, e.g. BLINCS `[ctx_len] || ctx` or git-bolt object
+        // header) sits alone in the stage before a large body (`>= 16 KiB`
+        // combined), assemble only chunk 0 (`<= 1 KiB`) instead of copying
+        // 16 KiB into the stage, and hash the first chunk-0-aligned
+        // power-of-two subtree directly (avoiding SME2 16+16+32+...
+        // fragmentation and unlocking 32-lane k32 from chunk 0 on Zen 5).
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        if !self.stage.is_empty()
+            && self.stage.len() < CHUNK_LEN
+            && pooled.is_none()
+            && !hold
+            && self.core.count() == 0
+            && self.stage.len() + input.len() >= STAGE_LEN
+        {
+            input = self.consume_framed_prefix(input);
+        }
         while !input.is_empty() {
             // Whole groups skip the stage. So does a fresh keyed/derived hasher's
             // first chunk in a turn of many hashers (`hold`) on x86-64, where
@@ -691,6 +709,79 @@ impl Hasher {
             guard.0.update_groups(bytes, pooled);
             core::mem::forget(guard);
         });
+    }
+
+    /// Out-of-line framed prefix+body fast path (#782): completes chunk 0 from
+    /// the staged prefix (`1..1024 B`) plus the head of `input` (`<= 1 KiB`
+    /// copy), then hashes a chunk-0-aligned power-of-two subtree directly from
+    /// `&first_chunk` + `&input[take..]` so subsequent chunks stay aligned to
+    /// `STAGE_LEN` (and up to `1 MiB` on SME2 / `32 KiB` on wide AVX-512).
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    #[inline(never)]
+    fn consume_framed_prefix<'a>(&mut self, input: &'a [u8]) -> &'a [u8] {
+        self.assert_not_poisoned();
+        let prefix_len = self.stage.len();
+        let take = CHUNK_LEN - prefix_len;
+        let mut first_chunk = [0u8; CHUNK_LEN];
+        self.stage.take_with(|staged| {
+            first_chunk[..prefix_len].copy_from_slice(staged);
+        });
+        first_chunk[prefix_len..].copy_from_slice(&input[..take]);
+        let rest = &input[take..];
+        let total_chunks = 1 + rest.len() / CHUNK_LEN;
+        let key = *self.core.domain.key();
+        let flags = self.core.domain.flags();
+        let plat = self.core.chunk_state.platform();
+        let turn = platform::Sme2Turn::take(plat, true);
+        let run_plat = turn.platform();
+
+        #[cfg(target_arch = "aarch64")]
+        if run_plat.is_sme2() && total_chunks >= sme2::FLAT_MIN_CHUNKS {
+            let n = (1usize << (usize::BITS - 1 - total_chunks.leading_zeros())).min(sme2::FLAT_MAX_CHUNKS);
+            let rest_bytes = (n - 1) * CHUNK_LEN;
+            let tail = &rest[rest_bytes..];
+            crate::counted(crate::Counted::Flat);
+            if !tail.is_empty() {
+                // Sound: `run_plat.is_sme2()` verified FEAT_SME2 under `Sme2Turn`, and
+                // `rest_bytes + CHUNK_LEN == n * CHUNK_LEN` satisfies `flat_takes`.
+                let cv = unsafe { sme2::compress_subtree_flat_with_first_to_cv(&first_chunk, &rest[..rest_bytes], tail.len(), &key, 0, flags) };
+                self.core.cv_stack.push(cv);
+            } else {
+                // Sound: `run_plat.is_sme2()` verified FEAT_SME2 under `Sme2Turn`, and
+                // `rest_bytes + CHUNK_LEN == n * CHUNK_LEN` satisfies `flat_takes`.
+                let halves = unsafe { sme2::compress_subtree_flat_with_first_to_parent(&first_chunk, &rest[..rest_bytes], 0, &key, 0, flags) };
+                let left: CVBytes = halves[..OUT_LEN].try_into().expect("left half CV");
+                let right: CVBytes = halves[OUT_LEN..].try_into().expect("right half CV");
+                self.core.cv_stack.push(left);
+                self.core.cv_stack.push(right);
+            }
+            self.core.chunk_state.advance_chunks(n as u64);
+            return tail;
+        }
+
+        let deg = if run_plat.simd_degree() >= 32 && total_chunks >= 32 { 32 } else { 16 };
+        let rest_bytes = (deg - 1) * CHUNK_LEN;
+        let tail = &rest[rest_bytes..];
+        let rest_chunks = rest[..rest_bytes].as_chunks::<CHUNK_LEN>().0;
+        let mut ptrs: crate::stack_vec::StackVec<&[u8; CHUNK_LEN], 32> = crate::stack_vec::StackVec::new();
+        ptrs.push(&first_chunk);
+        for chunk in rest_chunks {
+            ptrs.push(chunk);
+        }
+        let mut cvs = [[0u8; OUT_LEN]; 32];
+        let mut next = [[0u8; OUT_LEN]; 16];
+        run_plat.hash_many(&ptrs, &key, 0, IncrementCounter::Yes, flags, CHUNK_START, CHUNK_END, cvs[..deg].as_flattened_mut());
+        let mut n = deg;
+        while n > 2 {
+            let made = compress_parents_parallel(cvs[..n].as_flattened(), &key, flags, run_plat, next[..n / 2].as_flattened_mut());
+            assert_eq!(made, n / 2, "a parent for every two children");
+            cvs[..made].copy_from_slice(&next[..made]);
+            n = made;
+        }
+        self.core.cv_stack.push(cvs[0]);
+        self.core.cv_stack.push(cvs[1]);
+        self.core.chunk_state.advance_chunks(deg as u64);
+        tail
     }
 
     /// Flush a full held stage into the core serially (used on Arm Cortex-M
@@ -792,9 +883,17 @@ impl Hasher {
     /// (avoiding both oversized 1 MiB allocations on medium files and extra
     /// small-buffer reads/copies on large files) and on AArch64 to prefetch
     /// the right kernel on the first update.
-    #[inline]
+    // Construct `Self` directly in one literal (`#[inline(always)]`) without
+    // passing a 10 KiB `HasherCore` temporary by value through `from_core_state`:
+    // an intermediate `HasherCore` argument allowed unrelated CGU shifts to
+    // break LLVM copy elision and emit a 10,080-byte `memcpy` on every
+    // `Hasher::new` call (+39%..+119% on cold `IncrementalMessage | 64 B`).
+    #[inline(always)]
     pub fn new(mode: Mode, length_hint: Option<u64>) -> Self {
-        Self::from_core_state(HasherCore::new_internal(Domain::from_mode(mode)), HasherState::from_hint(length_hint))
+        let domain = Domain::from_mode(mode);
+        let platform = Platform::detect();
+        let chunk_state = ChunkState::new(domain.key(), 0, domain.flags(), platform);
+        Self { core: HasherCore { domain, chunk_state, cv_stack: CvStack::new() }, stage: stage::Stage::new(), state: HasherState::from_hint(length_hint) }
     }
 
     /// The `Hasher` back in its initial state, its mode kept: what
@@ -928,13 +1027,8 @@ impl Hasher {
 }
 
 impl HasherCore {
-    #[inline(always)]
-    pub(crate) fn new_internal(domain: Domain) -> Self {
-        Self::new_from(domain, Platform::detect())
-    }
-
-    /// [`HasherCore::new_internal`] on `platform` (the self-test's way in,
-    /// as [`hash_serial_from`]).
+    /// [`HasherCore`] on `platform` (used by self-tests and `Hasher::from_core`).
+    #[cfg(not(target_arch = "arm"))]
     #[inline(always)]
     pub(crate) fn new_from(domain: Domain, platform: Platform) -> Self {
         Self { domain, chunk_state: ChunkState::new(domain.key(), 0, domain.flags(), platform), cv_stack: CvStack::new() }
@@ -1899,6 +1993,125 @@ mod test {
             h.reset();
             h.update(&data);
             assert_eq!(h.finalize(), expected, "reset hint={hint:?}");
+        }
+    }
+
+    /// Framed prefix + large body updates (`1..1024 B` prefix followed by
+    /// `>= 16 KiB` total) bypass copying 16 KiB into the stage, stay aligned
+    /// on chunk-0 power-of-two subtrees, match `blake3` across modes/XOF/clone/
+    /// continued updates, and never read past guarded slice boundaries (#782).
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    #[test]
+    fn framed_prefix_body_skips_stage_fill_and_matches_reference() {
+        use crate::test::guard::Guarded;
+
+        crate::initialize();
+        let max_len = 2 * 1024 * 1024 + 3 * STAGE_LEN + 137;
+        let mut data = std::vec![0u8; max_len];
+        crate::test::paint_test_input(&mut data);
+        let key = [0x6du8; KEY_LEN];
+        let modes = [Mode::Plain, Mode::Keyed(&key), Mode::DeriveKey("blake3-servil #782 framed test")];
+
+        // 1. Causal invariant: exact multiple-of-16 KiB total after a short
+        //    prefix must incur 0 stage copies during the body update (and a
+        //    trailing tail incurs at most 1 copy for the tail alone).
+        for &(prefix_len, total_len, expected_copies) in &[
+            (2usize, 16 * 1024, 0u64),
+            (14, 32 * 1024, 0),
+            (2, 64 * 1024, 0),
+            (1023, 64 * 1024, 0),
+            (2, 64 * 1024 + 2, 1),
+            (14, 1024 * 1024, 0),
+            (2, 1024 * 1024 + 2, 1),
+        ] {
+            let mut h = Hasher::new(Mode::Keyed(&key), None);
+            h.update(&data[..prefix_len]);
+            crate::COUNTED.with(|c| c[crate::Counted::Staged as usize].set(0));
+            h.update(&data[prefix_len..total_len]);
+            let copies = crate::COUNTED.with(|c| c[crate::Counted::Staged as usize].get());
+            assert_eq!(copies, expected_copies, "prefix={prefix_len} total={total_len}: unexpected stage copies");
+            assert_eq!(*h.finalize().as_bytes(), crate::test::official::hash(Mode::Keyed(&key), &data[..total_len]));
+        }
+
+        // 2. Exhaustive matrix across prefixes, power-of-2 & ragged lengths,
+        //    modes, XOF, non-consuming finalize + follow-up update, and clone.
+        for &mode in &modes {
+            for &prefix_len in &[1usize, 2, 14, 63, 64, 65, 255, 512, 1023] {
+                for &total_len in &[
+                    16 * 1024,
+                    16 * 1024 + 1,
+                    32 * 1024 - 1,
+                    32 * 1024,
+                    32 * 1024 + 2,
+                    64 * 1024,
+                    64 * 1024 + 2,
+                    64 * 1024 + 17 * 1024 + 5,
+                    128 * 1024,
+                    128 * 1024 + 3,
+                ] {
+                    let mut h = Hasher::new(mode, None);
+                    h.update(&data[..prefix_len]);
+                    h.update(&data[prefix_len..total_len]);
+                    assert_eq!(*h.finalize().as_bytes(), crate::test::official::hash(mode, &data[..total_len]), "prefix={prefix_len} total={total_len}");
+                    // Non-consuming finalize + clone + continued update.
+                    let mut c = h.clone();
+                    let extra_end = total_len + 19_003;
+                    c.update(&data[total_len..extra_end]);
+                    assert_eq!(
+                        *c.finalize().as_bytes(),
+                        crate::test::official::hash(mode, &data[..extra_end]),
+                        "continued prefix={prefix_len} total={total_len}"
+                    );
+                }
+            }
+        }
+
+        // 3. Large 1 MiB and 2 MiB+ framed messages + XOF seek check (exercises
+        //    SME2 FLAT_MAX_CHUNKS = 1024 single-call flat walk and 2nd flat call).
+        for &(prefix_len, total_len) in &[(2usize, 1024 * 1024), (2, 1024 * 1024 + 2), (14, 1024 * 1024 + 64 * 1024 + 7), (2, 2 * 1024 * 1024 + 2)] {
+            let mut h = Hasher::new(Mode::Keyed(&key), None);
+            h.update(&data[..prefix_len]);
+            h.update(&data[prefix_len..total_len]);
+            assert_eq!(
+                *h.finalize().as_bytes(),
+                crate::test::official::hash(Mode::Keyed(&key), &data[..total_len]),
+                "large prefix={prefix_len} total={total_len}"
+            );
+            let mut xof = [0u8; 192];
+            let mut reader = h.finalize_xof();
+            reader.set_position(73);
+            reader.fill(&mut xof);
+            let expected_xof = crate::test::official::xof(Mode::Keyed(&key), &data[..total_len], 73, xof.len());
+            assert_eq!(xof.as_slice(), expected_xof.as_slice(), "large xof prefix={prefix_len} total={total_len}");
+        }
+
+        // 4. Guard-page bounds check: body ends right against an unreadable page.
+        for &(prefix_len, total_len) in &[(2usize, 16 * 1024), (2, 32 * 1024), (2, 64 * 1024), (2, 64 * 1024 + 2), (14, 128 * 1024)] {
+            let body_len = total_len - prefix_len;
+            let mut guarded_body = Guarded::new(body_len, true);
+            guarded_body.bytes().copy_from_slice(&data[prefix_len..total_len]);
+            let mut h = Hasher::new(Mode::Keyed(&key), None);
+            h.update(&data[..prefix_len]);
+            h.update(guarded_body.as_bytes());
+            assert_eq!(
+                *h.finalize().as_bytes(),
+                crate::test::official::hash(Mode::Keyed(&key), &data[..total_len]),
+                "guarded prefix={prefix_len} total={total_len}"
+            );
+        }
+
+        // 5. Explicit NEON fallback on AArch64 (including when SME2 is present).
+        #[cfg(target_arch = "aarch64")]
+        for &(prefix_len, total_len) in &[(2usize, 16 * 1024), (2, 64 * 1024), (2, 64 * 1024 + 2), (14, 128 * 1024 + 5)] {
+            let mut h = Hasher::new(Mode::Keyed(&key), None);
+            h.set_platform_for_test(Platform::NEON);
+            h.update(&data[..prefix_len]);
+            h.update(&data[prefix_len..total_len]);
+            assert_eq!(
+                *h.finalize().as_bytes(),
+                crate::test::official::hash(Mode::Keyed(&key), &data[..total_len]),
+                "neon prefix={prefix_len} total={total_len}"
+            );
         }
     }
 }

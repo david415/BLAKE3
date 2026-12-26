@@ -7,7 +7,7 @@ open Aeneas Aeneas.Std Result batch_api Checked
 namespace BatchVerify
 
 theorem sme2_sized_batch_eq : SME2_SIZED_BATCH = 16#usize := by unfold SME2_SIZED_BATCH; rfl
-theorem one_block_pad_min_eq : many.ONE_BLOCK_PAD_MIN = 11#usize := by unfold many.ONE_BLOCK_PAD_MIN; rfl
+theorem one_block_pad_min_eq : many.ONE_BLOCK_PAD_MIN = 16#usize := by unfold many.ONE_BLOCK_PAD_MIN; rfl
 theorem sme2_tail_min_eq : many.SME2_TAIL_MIN = 10#usize := by unfold many.SME2_TAIL_MIN; rfl
 
 theorem sme2_sized_len_const : SME2_SIZED_LEN = ok 16384#usize := by
@@ -395,11 +395,11 @@ theorem sme2_sized_packed (len slot count : Usize)
   rfl
 
 /-- **Theorem (`BatchVerify.sme2_sized_one_block`):** Nonempty unpacked
-    single-block batches (`1 ≤ len ≤ 64`) take SME2 iff `11 ≤ count`. -/
+    single-block batches (`1 ≤ len ≤ 64`) take SME2 iff `16 ≤ count`. -/
 theorem sme2_sized_one_block (len slot count : Usize)
     (hlo : 1 ≤ len.val) (hhi : len.val ≤ 64) (hnp : ¬ packedProp len.val slot.val)
     (hc : 0 < count.val) :
-    many.sme2_sized len slot count = ok (decide (11 ≤ count.val)) := by
+    many.sme2_sized len slot count = ok (decide (16 ≤ count.val)) := by
   have hlne : len ≠ 0#usize := fun e => by rw [e] at hlo; change 1 ≤ 0 at hlo; omega
   have hcne : count ≠ 0#usize := fun e => by rw [e] at hc; exact Nat.lt_irrefl 0 hc
   have hle64 : len <= 64#usize := (UScalar.le_equiv ..).mpr hhi
@@ -411,13 +411,10 @@ theorem sme2_sized_one_block (len slot count : Usize)
              sme2_sized_batch_eq, block_len_eq, one_block_pad_min_eq]
   by_cases h16 : count >= 16#usize
   · have h16v : 16 ≤ count.val := h16
-    simp [h16, show 11 ≤ count.val by omega]
-  · by_cases h11 : count >= 11#usize
-    · have h11v : 11 ≤ count.val := h11
-      simp [h16, hle64, h11, h11v]
-    · have h11v : ¬ (11 ≤ count.val) := h11
-      simp only [h16, hle64, h11, hngt64, ↓reduceIte, chunked_exact, hnc, decide_false,
-                 Bool.false_eq_true, bind_ok, sme2_sized_len_const, hlt16k, h11v]
+    simp [h16, h16v]
+  · have h16v : ¬ (16 ≤ count.val) := h16
+    simp only [h16, hle64, hngt64, ↓reduceIte, chunked_exact, hnc, decide_false,
+               Bool.false_eq_true, bind_ok, sme2_sized_len_const, hlt16k, h16v]
 
 /-- **Theorem (`BatchVerify.sme2_sized_single_chunk`):** Nonempty multi-block
     single-chunk batches (`65 ≤ len ≤ 1024`) take SME2 iff `10 ≤ count`. -/

@@ -7,11 +7,13 @@ ROOTS = ['throughput::TreeHasher::new', 'throughput::TreeHasher::on_this_core',
          'throughput::TreeHasher::compressor',
          'throughput::Compressor::new', 'throughput::Compressor::on_this_core',
          'throughput::Compressor::compress_at', 'Hash::as_bytes',
+         'throughput::Compressor::compress_many_at',
          'throughput::Compressor::compress_many_at_trunc16']
 EXTERNS = {'self_test.ensure_slow.' + n: n for n in ('getpid', 'usleep')}
 CUTS = {'self_test::run_checks': 'self_test.run_checks',
         'prefetch_cold': 'prefetch_cold',
-        'neon_hybrid::call_in_place': 'neon_hybrid.call_in_place'}
+        'neon_hybrid::call_in_place': 'neon_hybrid.call_in_place',
+        'ffi_packed::compress_one_at_le32': 'ffi_packed.compress_one_at_le32'}
 PENDING = {f'tree::_::{n}':f'tree.PlatformKernels.Insts.Blake3_servil_coreTreeKernels.{n}'
            for n in ('chunks','parents','children','subtree')}
 CUTS.update(PENDING)
@@ -40,12 +42,12 @@ MODELS = ENTRY_MODELS | OBSERVATIONS | STARTUP | {
           'core.slice.SliceArray.as_flattened', 'core.num.U64.trailing_zeros',
           CHUNKS+'.Insts.CoreIterTraitsIteratorIteratorMutASlice.next',
           'U8.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from'}
-CLAIMS = {'OneBlock.'+n: ['Ready','C1'] for n in ('keyed','plain','prepared')}
+CLAIMS = {'OneBlock.'+n: ['Ready','C1','OneBlock.Short'] for n in ('keyed','plain','prepared')}
 CLAIMS.update({
-    'OneBlock.derive': ['Ready','C1','context_key'],
-    'OneBlock.xof': ['Ready','C1','DomainOf'], 'OneBlock.complete': ['Ready','C1','DomainOf'],
-    'OneBlock.compress_at': ['Ready','C1'], 'OneBlock.too_long': ['Ready'],
-    'OneBlock.selected': ['Ready'], 'OneBlock.scalar': ['C1'], 'OneBlock.rejected': [],
+    'OneBlock.derive': ['Ready','C1','OneBlock.Short','context_key'],
+    'OneBlock.xof': ['Ready','C1','OneBlock.Short','DomainOf'], 'OneBlock.complete': ['Ready','C1','OneBlock.Short','DomainOf'],
+    'OneBlock.compress_at': ['Ready','C1','OneBlock.Short'], 'OneBlock.too_long': ['Ready'],
+    'OneBlock.selected': ['Ready'], 'OneBlock.scalar': ['C1','OneBlock.Short'], 'OneBlock.rejected': [],
     'OneBlock.packed': [], 'OneBlock.Encode.invalid_width': [], 'OneBlock.instance_exists': [],
 })
 
@@ -70,7 +72,7 @@ def entry_claims(arm):
             'Entry.first': [], 'Entry.regular': regular, 'Entry.cold': cold, 'Entry.context': regular,
             'Entry.mode': regular, 'Entry.hash_with': cold, 'Entry.plain': cold,
             'Entry.receiver': regular + tree, 'Entry.equivalent': cold + tree,
-            'Entry.derive': cold + tree, 'Entry.window': regular}
+            'Entry.derive': cold + tree, 'Entry.window': regular + (['OneBlock.Short'] if arm else [])}
 
 
 # Changes require review of the evidence, NOT because Lean checks these
@@ -157,7 +159,7 @@ def bind_dispatch(funs):
     trait, model = b'core.ops.function.FnMut ', b'FnMutWithRow OUT '
     pattern, qualified = b'| platform.Platform.', b'| actual_api.platform.Platform.'
     assert funs.count(trait) == signature.count(trait) == 3
-    assert body.count(pattern) == 2 and body.count(b'.call_mut\n') == 4
+    assert body.count(pattern) == 2 and body.count(b'.call_mut\n') == 5
     bound = signature.replace(trait, model) + do + body.replace(pattern, qualified)
     assert bound.replace(model, trait).replace(qualified, pattern) == dispatch
     return before + sep + bound + end + after

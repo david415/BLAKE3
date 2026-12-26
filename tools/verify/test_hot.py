@@ -57,7 +57,7 @@ class HotPaths(unittest.TestCase):
                      'Backend.chunkArgs', 'HashAll.realized'):
             self.assertEqual(check.CLAIMS[name], [])
         self.assertEqual(check.CLAIMS['Hot.hash'], ['Ready', 'C1out'])
-        self.assertEqual(check.CLAIMS['Hot.same'], ['Ready', 'C1out', 'C1'])
+        self.assertEqual(check.CLAIMS['Hot.same'], ['Ready', 'C1out', 'C1', 'OneBlock.Short'])
         self.assertEqual(check.CLAIMS['HashAll.one'], ['Ready', 'ChunkKernel.Calls true'])
         self.assertEqual(check.CLAIMS['HashAll.two'], ['Ready', 'HashAll.Pairs', 'C1u'])
         self.assertEqual(check.CLAIMS['HashAll.many'], ['Ready', 'HashAll.Available', 'C1', 'Walk.Batches'])

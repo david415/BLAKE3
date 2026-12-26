@@ -7,7 +7,7 @@
 //! `compress_many_at_on` live in [`crate::ffi_packed`].
 
 #[cfg(target_arch = "aarch64")]
-use crate::ffi_packed::{NEON_TWEAK_PAD_MIN, run_packed_aarch64};
+use crate::ffi_packed::{NEON_TWEAK_PAD_MIN, SME2_CHAIN_OVERLAP_MIN, SME2_SEQ_OVERLAP_MIN, run_packed_aarch64};
 use crate::ffi_packed::{PACKED_TRUNC16_BIT, compress_many_at_on, compress_one_at, hash_packed_tweak_groups, non_wrap_u32_len};
 #[cfg(target_arch = "x86_64")]
 use crate::ffi_packed::{X86_PACKED_OVERLAP_MIN, X86_PACKED_PAD_MIN, avx2_p9_groups, run_packed_x86};
@@ -93,6 +93,8 @@ fn run_seq_aarch64_ladder<const OUT: usize>(
     platform: Platform,
     hybrid_spec: Option<(usize, usize)>,
     overlap_tail: bool,
+    sme2_overlap_min: usize,
+    hybrid_overlap_min: usize,
     mut run_sme2_hybrid: impl FnMut(usize, usize, &mut [[u8; OUT]]) -> bool,
     mut run_sme2_16: impl FnMut(usize, usize, &mut [[u8; OUT]]) -> bool,
     mut run_neon_11: impl FnMut(usize, usize, &mut [[u8; OUT]]),
@@ -100,15 +102,32 @@ fn run_seq_aarch64_ladder<const OUT: usize>(
     let seg_len = seg_out.len();
     let mut done = 0usize;
     if matches!(platform, Platform::SME2) {
+        let mut hybrid_ran = false;
         if let Some((w, min_g)) = hybrid_spec {
             let g = (seg_len - done) / w;
             if g >= min_g && run_sme2_hybrid(done, g, seg_out) {
                 done += g * w;
+                hybrid_ran = true;
             }
         }
         let g16 = (seg_len - done) / 16;
         if g16 > 0 && run_sme2_16(done, g16, seg_out) {
             done += g16 * 16;
+        }
+        if done >= 16 {
+            let rem = seg_len - done;
+            if rem == 0 {
+                return seg_len;
+            }
+            if rem < 16 {
+                let min_ov = if hybrid_ran { hybrid_overlap_min } else { sme2_overlap_min };
+                if rem >= min_ov && run_sme2_16(seg_len - 16, 1, seg_out) {
+                    return seg_len;
+                }
+                if hybrid_ran && rem < min_ov && hybrid_overlap_min <= NEON_TWEAK_PAD_MIN {
+                    return done;
+                }
+            }
         }
     }
     if matches!(platform, Platform::NEON | Platform::SME2) {
@@ -232,6 +251,8 @@ fn compress_range0_on<const OUT: usize>(start_counter: u64, key: &CVWords, flags
                 platform,
                 Some((18, 4)),
                 true,
+                SME2_SEQ_OVERLAP_MIN,
+                SME2_SEQ_OVERLAP_MIN,
                 |s, g, o| call_sme2(ffi_sme2::blake3_servil_sme2_tweak_range0_h18, s, g, o),
                 |s, g, o| call_sme2(ffi_sme2::blake3_servil_sme2_tweak_range0, s, g, o),
                 |s, g, o| {
@@ -318,6 +339,8 @@ fn compress_range16_on<const OUT: usize>(input: &[u8], start_counter: u64, key: 
                 platform,
                 None,
                 false,
+                SME2_SEQ_OVERLAP_MIN,
+                SME2_SEQ_OVERLAP_MIN,
                 |_, _, _| false,
                 |s, g, o| {
                     // Sound: `Platform::SME2` verified FEAT_SME2; kernel checks SVL == 16 and TPIDR2_EL0; `input16` has 4 `u32`s and `o[s..]` covers `16 * g` slots.
@@ -545,11 +568,14 @@ pub(crate) fn compress_chains_16_strided_on(
                         false
                     }
                 };
+            let ov = if steps >= 2 { SME2_CHAIN_OVERLAP_MIN } else { SME2_SEQ_OVERLAP_MIN };
             done += run_seq_aarch64_ladder(
                 seg_out,
                 platform,
                 Some((18, 4)),
                 false,
+                ov,
+                ov,
                 |s, g, o| call_sme2(ffi_sme2::blake3_servil_sme2_tweak_chain16_strided_h18, s, g, o),
                 |s, g, o| call_sme2(ffi_sme2::blake3_servil_sme2_tweak_chain16_strided, s, g, o),
                 |s, g, o| {
@@ -676,6 +702,8 @@ pub(crate) fn compress_many_32_seq_on<const OUT: usize>(
                 platform,
                 Some((19, 4)),
                 false,
+                SME2_SEQ_OVERLAP_MIN,
+                NEON_TWEAK_PAD_MIN,
                 |s, g, o| call_sme2(ffi_sme2::blake3_servil_sme2_tweak_seq32_h19, s, g, o),
                 |s, g, o| call_sme2(ffi_sme2::blake3_servil_sme2_tweak_seq32, s, g, o),
                 |s, g, o| {
@@ -833,10 +861,20 @@ pub(crate) fn compress_chains_16_on(init: &[[u8; 16]], base_counters: &[u64], st
             out,
             platform,
             NEON_TWEAK_PAD_MIN,
-            |out, g| {
+            if steps >= 2 { SME2_CHAIN_OVERLAP_MIN } else { NEON_TWEAK_PAD_MIN },
+            |out, start, g| {
                 // Sound: `Platform::SME2` verified FEAT_SME2; kernel checks SVL == 16 and
-                // TPIDR2_EL0 before entering streaming mode; slices cover `16 * g` lanes.
-                let svl = unsafe { ksme2(init.as_ptr().cast(), g as u64, key.as_ptr(), flags_and_steps, out.as_mut_ptr().cast(), base_counters.as_ptr()) };
+                // TPIDR2_EL0 before entering streaming mode; slices cover `16 * g` lanes from `start`.
+                let svl = unsafe {
+                    ksme2(
+                        init[start..].as_ptr().cast(),
+                        g as u64,
+                        key.as_ptr(),
+                        flags_and_steps,
+                        out[start..].as_mut_ptr().cast(),
+                        base_counters[start..].as_ptr(),
+                    )
+                };
                 if svl == 16 {
                     crate::ran_kernel(ksme2 as *const ());
                     true
@@ -1911,5 +1949,194 @@ mod tests {
         let mut out_hashed = [[0u8; 16]];
         th.compress_merkle_paths_trunc16(&[leaf], usize::MAX, 0, &[0], Some(&[7]), &[0], 0, &mut out_hashed);
         assert_eq!(out_hashed[0], th.compress_at(&leaf, 7).as_bytes()[..16]);
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn run_seq_aarch64_ladder_sme2_overlap_and_fallback_dispatch() {
+        let run_case = |total: usize,
+                        hybrid_spec: Option<(usize, usize)>,
+                        overlap_tail: bool,
+                        sme2_overlap_min: usize,
+                        hybrid_overlap_min: usize,
+                        accept_hybrid: bool,
+                        accept_sme_main: bool,
+                        accept_sme_overlap: bool| {
+            let mut out = std::vec![[0xFFu8; 16]; total];
+            let log = core::cell::RefCell::new(std::vec::Vec::new());
+            let mut sme_calls = 0usize;
+            let done = run_seq_aarch64_ladder(
+                &mut out,
+                Platform::SME2,
+                hybrid_spec,
+                overlap_tail,
+                sme2_overlap_min,
+                hybrid_overlap_min,
+                |start, g, o| {
+                    let w = hybrid_spec.unwrap().0;
+                    log.borrow_mut().push(("hybrid", start, g));
+                    if accept_hybrid {
+                        for (k, slot) in o[start..start + g * w].iter_mut().enumerate() {
+                            slot[0] = ((start + k) & 0xff) as u8;
+                            slot[1] = 0xA5;
+                        }
+                    }
+                    accept_hybrid
+                },
+                |start, g, o| {
+                    sme_calls += 1;
+                    log.borrow_mut().push(("sme2", start, g));
+                    // Main SME2 call runs at `start == 0` or `start == hybrid_done`;
+                    // overlap retry runs at `start == total - 16` after prior progress.
+                    let is_overlap = sme_calls > 1
+                        || (accept_hybrid
+                            && start + 16 == total
+                            && g == 1
+                            && total - start == 16
+                            && total % 16 != 0
+                            && start != hybrid_spec.map_or(0, |(w, _)| (total / w) * w));
+                    let ok = if is_overlap { accept_sme_overlap } else { accept_sme_main };
+                    if ok {
+                        for (k, slot) in o[start..start + g * 16].iter_mut().enumerate() {
+                            slot[0] = ((start + k) & 0xff) as u8;
+                            slot[1] = 0xA5;
+                        }
+                    }
+                    ok
+                },
+                |start, g, o| {
+                    log.borrow_mut().push(("neon", start, g));
+                    for (k, slot) in o[start..start + g * 11].iter_mut().enumerate() {
+                        slot[0] = ((start + k) & 0xff) as u8;
+                        slot[1] = 0xA5;
+                    }
+                },
+            );
+            for (i, slot) in out[..done].iter().enumerate() {
+                assert_eq!(slot[1], 0xA5, "unwritten lane total={total} i={i}");
+                assert_eq!(slot[0], (i & 0xff) as u8, "total={total} i={i}");
+            }
+            (done, log.into_inner())
+        };
+
+        // Sequential rem >= 13 stays in SME2; rem 12 still uses NEON p11.
+        assert_eq!(
+            run_case(28, Some((19, 4)), false, SME2_SEQ_OVERLAP_MIN, NEON_TWEAK_PAD_MIN, true, true, true),
+            (27, std::vec![("sme2", 0, 1), ("neon", 16, 1)])
+        );
+        assert_eq!(
+            run_case(29, Some((19, 4)), false, SME2_SEQ_OVERLAP_MIN, NEON_TWEAK_PAD_MIN, true, true, true),
+            (29, std::vec![("sme2", 0, 1), ("sme2", 13, 1)])
+        );
+        assert_eq!(
+            run_case(31, Some((19, 4)), false, SME2_SEQ_OVERLAP_MIN, NEON_TWEAK_PAD_MIN, true, true, true),
+            (31, std::vec![("sme2", 0, 1), ("sme2", 15, 1)])
+        );
+
+        // Post-hybrid h19 (seq32): rem < 3 skips NEON; rem >= 3 overlaps SME2.
+        assert_eq!(run_case(78, Some((19, 4)), false, SME2_SEQ_OVERLAP_MIN, NEON_TWEAK_PAD_MIN, true, true, true), (76, std::vec![("hybrid", 0, 4)]));
+        assert_eq!(
+            run_case(79, Some((19, 4)), false, SME2_SEQ_OVERLAP_MIN, NEON_TWEAK_PAD_MIN, true, true, true),
+            (79, std::vec![("hybrid", 0, 4), ("sme2", 63, 1)])
+        );
+        // Post-hybrid h18 (range0): rem 4..=12 keeps NEON p11 overlap; rem >= 13 overlaps SME2.
+        assert_eq!(
+            run_case(76, Some((18, 4)), true, SME2_SEQ_OVERLAP_MIN, SME2_SEQ_OVERLAP_MIN, true, true, true),
+            (76, std::vec![("hybrid", 0, 4), ("neon", 65, 1)])
+        );
+        assert_eq!(
+            run_case(85, Some((18, 4)), true, SME2_SEQ_OVERLAP_MIN, SME2_SEQ_OVERLAP_MIN, true, true, true),
+            (85, std::vec![("hybrid", 0, 4), ("sme2", 69, 1)])
+        );
+
+        // Regression (#769 review): seg_len = 93 (hybrid h19 accepts 76, main sme2_16 at 76 declines
+        // leaving rem = 17 >= 16). Overlap retry at 77 must NOT run (would skip lane 76); NEON must
+        // cover [76..87) instead.
+        assert_eq!(
+            run_case(93, Some((19, 4)), false, SME2_SEQ_OVERLAP_MIN, NEON_TWEAK_PAD_MIN, true, false, true),
+            (87, std::vec![("hybrid", 0, 4), ("sme2", 76, 1), ("neon", 76, 1)])
+        );
+        // Post-hybrid rem = 12 (< 16) when overlap retry declines: must NOT skip NEON fallback.
+        assert_eq!(
+            run_case(88, Some((19, 4)), false, SME2_SEQ_OVERLAP_MIN, NEON_TWEAK_PAD_MIN, true, true, false),
+            (87, std::vec![("hybrid", 0, 4), ("sme2", 72, 1), ("neon", 76, 1)])
+        );
+
+        // Multi-step strided chains: overlap starts at rem >= 2.
+        assert_eq!(
+            run_case(18, Some((18, 4)), false, SME2_CHAIN_OVERLAP_MIN, SME2_CHAIN_OVERLAP_MIN, true, true, true),
+            (18, std::vec![("sme2", 0, 1), ("sme2", 2, 1)])
+        );
+        assert_eq!(
+            run_case(22, Some((18, 4)), false, SME2_CHAIN_OVERLAP_MIN, SME2_CHAIN_OVERLAP_MIN, false, false, false),
+            (22, std::vec![("sme2", 0, 1), ("neon", 0, 2)])
+        );
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn sme2_seq_and_chain_overlap_tails_stay_in_sme2_and_match_reference() {
+        crate::initialize();
+        let Some(sme2) = Platform::sme2() else {
+            return;
+        };
+        let key_bytes = [0x3Au8; 32];
+        let (key, flags) = Mode::Keyed(&key_bytes).key_and_flags();
+
+        // range0 overlap tails (rem >= 13, including post-h18 rem >= 13) stay in SME2.
+        let neon_r0 = ffi_neon::blake3_servil_neon_p11_tweak_range0 as *const () as usize;
+        let sme2_r0 = ffi_sme2::blake3_servil_sme2_tweak_range0 as *const () as usize;
+        for count in [29usize, 30, 31, 45, 85] {
+            let mut out = std::vec![[0u8; 16]; count];
+            crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());
+            compress_counter_range_on::<16>(&[], 1000, &key, flags, &mut out, sme2);
+            let ran = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
+            assert!(ran.contains(&sme2_r0), "range0 expected SME2 count={count}");
+            assert!(!ran.contains(&neon_r0), "range0 unexpected NEON count={count}");
+            for (i, got) in out.iter().enumerate() {
+                assert_eq!(*got, ref_compress_at(&key, flags, &[], 1000 + i as u64)[..16], "range0 count={count} i={i}");
+            }
+        }
+
+        // seq32 overlap tails (29..=31, 45, and post-h19 79..=90) stay in SME2.
+        let neon_s32 = ffi_neon::blake3_servil_neon_p11_tweak_seq32 as *const () as usize;
+        let sme2_s32 = ffi_sme2::blake3_servil_sme2_tweak_seq32 as *const () as usize;
+        for count in [29usize, 30, 31, 45, 79, 80, 85, 90] {
+            let inputs: std::vec::Vec<[u8; 32]> = (0..count).map(|i| [(i as u8).wrapping_mul(17) ^ 0x55; 32]).collect();
+            let mut out = std::vec![[0u8; 16]; count];
+            crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());
+            compress_many_32_seq_on::<16>(&inputs, 2000, &key, flags, &mut out, sme2);
+            let ran = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
+            assert!(ran.contains(&sme2_s32), "seq32 expected SME2 count={count}");
+            assert!(!ran.contains(&neon_s32), "seq32 unexpected NEON count={count}");
+            for (i, got) in out.iter().enumerate() {
+                assert_eq!(*got, ref_compress_at(&key, flags, &inputs[i], 2000 + i as u64)[..16], "seq32 count={count} i={i}");
+            }
+        }
+
+        // chains16 and chains16_strided (steps = 4) stay in SME2 for rem >= 2.
+        let neon_ch = ffi_neon::blake3_servil_neon_p11_tweak_chain16 as *const () as usize;
+        let sme2_ch = ffi_sme2::blake3_servil_sme2_tweak_chain16 as *const () as usize;
+        let neon_cs = ffi_neon::blake3_servil_neon_p11_tweak_chain16_strided as *const () as usize;
+        let sme2_cs = ffi_sme2::blake3_servil_sme2_tweak_chain16_strided as *const () as usize;
+        for count in [18usize, 22, 27, 31, 44, 76, 80, 85] {
+            let init: std::vec::Vec<[u8; 16]> = (0..count).map(|i| [(i as u8).wrapping_mul(29) ^ 0xA3; 16]).collect();
+            let ctrs: std::vec::Vec<u64> = (0..count).map(|i| 3000 + (i as u64) * 16).collect();
+            let mut out_ch = std::vec![[0u8; 16]; count];
+            let mut out_cs = std::vec![[0u8; 16]; count];
+
+            crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());
+            compress_chains_16_on(&init, &ctrs, 4, &key, flags, &mut out_ch, sme2);
+            let ran_ch = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
+            assert!(ran_ch.contains(&sme2_ch), "chain16 expected SME2 count={count}");
+            assert!(!ran_ch.contains(&neon_ch), "chain16 unexpected NEON count={count}");
+
+            crate::RAN_ENTRIES.with(|r| r.borrow_mut().clear());
+            compress_chains_16_strided_on(&init, 3000, 16, 4, &key, flags, &mut out_cs, sme2);
+            let ran_cs = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
+            assert!(ran_cs.contains(&sme2_cs), "chain16_strided expected SME2 count={count}");
+            assert!(!ran_cs.contains(&neon_cs), "chain16_strided unexpected NEON count={count}");
+            assert_eq!(out_ch, out_cs, "chain16 vs strided mismatch count={count}");
+        }
     }
 }

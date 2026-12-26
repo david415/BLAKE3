@@ -26,12 +26,12 @@ private theorem size32 (k : KeyWords) (m : UInt32) (b : ByteArray) (t : UInt64) 
   exact (encodedLength _).trans (by rw [Vector.length_toList])
 
 /-- Every existing receiver, every u64 counter, including those beyond the XOF limit. -/
-theorem compress_at (startup : Ready host) (native : C1 host) (s : Compressor)
+theorem compress_at (startup : Ready host) (native : C1 host) (short : Short host) (s : Compressor)
     (x : S U8) (t : U64) (h : x.val.length ≤ 64) :
     ∃ out, s.compress_at x t = ok out ∧
       out.val.map byte = root32 (words s.domain.key) s.domain.flags.val.toUInt32 (bytes x.val) t.val.toUInt64 := by
   obtain ⟨p,hp⟩ := startup
-  obtain ⟨out,run,post⟩ := scalar native 32#usize x t s.domain.key s.domain.flags
+  obtain ⟨out,run,post⟩ := scalar native short 32#usize x t s.domain.key s.domain.flags
     (if s.on_this_core then platform.Platform.NEON else p) (.inr rfl) h
   refine ⟨out,?_,?_⟩
   · simp only [Compressor.compress_at,domain.Domain.impl.key,domain.Domain.impl.flags,bind_ok,

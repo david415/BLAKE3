@@ -872,10 +872,10 @@ impl TreeHasher {
     ///   any resulting core clock transitions) can cost more than hashing
     ///   the batch on NEON directly. On Apple M4/M6 this crossover sits
     ///   around ~135–155 one-block messages when calls alternate with
-    ///   scalar work (e.g. a 12-to-64-message batch interleaved with
+    ///   scalar work (e.g. a 16-to-64-message batch interleaved with
     ///   scalar hashes runs faster with `.on_this_core()`, while steady
-    ///   cold-cache batches from `ONE_BLOCK_PAD_MIN = 11` upward still
-    ///   benefit from SME2 by default).
+    ///   cold-cache batches from `ONE_BLOCK_PAD_MIN = 16` upward still
+    ///   benefit from SME2 by default, and sub-16 batches stay on NEON `x4`).
     ///
     /// On builds or CPUs that do not select SME2, this changes nothing.
     pub fn on_this_core(mut self) -> Self {
@@ -1638,7 +1638,8 @@ mod tree_test {
             std::thread::yield_now();
         }
         let held = held.expect("failed to acquire SME2 turn within bounded retries");
-        let parents_fn = crate::sme2::ffi::blake3_servil_sme2_hash16_parents_512 as *const () as usize;
+        let parents_fn = crate::sme2::ffi::blake3_servil_sme2_packed64 as *const () as usize;
+        let table_parents_fn = crate::sme2::ffi::blake3_servil_sme2_hash16_parents_512 as *const () as usize;
         let messages_fn = crate::sme2::ffi::blake3_servil_sme2_hash16_messages_512 as *const () as usize;
 
         // Subthreshold calls (30 children = 15 pairs; 15 two-chunk messages) must
@@ -1683,6 +1684,7 @@ mod tree_test {
         crate::RAN_ENTRIES.with(|r| {
             let ran = r.borrow();
             assert!(!ran.contains(&parents_fn), "parent_cvs bypassed a held SME2 turn");
+            assert!(!ran.contains(&table_parents_fn), "hash_each parent table bypassed a held SME2 turn");
             assert!(!ran.contains(&messages_fn), "hash_each bypassed a held SME2 turn");
         });
         assert_eq!(got_parents, expected_parents);
@@ -1708,7 +1710,7 @@ mod tree_test {
         tree.hash_each(&items_3x15k, &mut got_3);
         assert_eq!(crate::RAN.with(|r| r.get()) & crate::Ran::TurnTaken as u32, 0, "SME2 turn must be free for 3 x 15 KiB");
         let ran_3x15k = crate::RAN_ENTRIES.with(|r| r.borrow().clone());
-        assert!(ran_3x15k.contains(&parents_fn), "3 x 15 KiB (21 parent pairs) should enter SME2 parents when turn is free");
+        assert!(ran_3x15k.contains(&table_parents_fn), "3 x 15 KiB (21 parent pairs) should enter SME2 parents when turn is free");
         assert_eq!(got_3, expected_3x15k);
     }
 

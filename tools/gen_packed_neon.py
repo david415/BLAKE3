@@ -2019,15 +2019,421 @@ def emit_neon_tweak_merkle8(name):
     return "\n".join(L)
 
 
+def emit_compress_at(name, nbytes, reg_msg=False):
+    """Unrolled single-block AArch64 scalar compression kernel for short
+    (`<= 16` B or `<= 32` B) counter-tweaked messages (#759).
+
+    ABI:
+      fn(input: *const u8, counter: u64, key: *const u32, flags_len: u32, out: *mut u8)
+         x0                x1            x2               w3              x4
+    where `w3 = (flags & 0xff) | (trunc16 << 8) | ((block_len & 0xff) << 16)`.
+    Reads exactly `nbytes` (`16` or `32`) zero-padded bytes from `input`, omits
+    every `m[word] == 0` (`word >= nbytes / 4`) load and addition across all 7
+    rounds, and writes 16 bytes when bit 8 of `w3` is set or 32 bytes otherwise.
+    - `at16` (`reg_msg=True`): 48 B frame (`x19..x24`) holding `m[0..3]` in
+      `w21..w24` (zero memory loads in all 7 rounds).
+    - `at32` (`reg_msg=False`): 32 B frame (`x19, x20` + `[sp, #16]`) reading
+      `m[0..7]` from `[x20]` (avoids extra callee-saved stack spills on Apple
+      Silicon while eliding all 56 `m[8..15]` ops).
+    """
+    nwords = nbytes // 4
+    L = [
+        f".globl _{name}",
+        f".globl {name}",
+        ".p2align 4",
+        f"_{name}:",
+        f"{name}:",
+    ]
+    e = lambda inst: L.append(f"    {inst}")
+
+    if reg_msg:
+        n_saved = 2 + nwords
+        n_pairs = (n_saved + 1) // 2
+        frame = n_pairs * 16
+        e(f"sub sp, sp, #{frame}")
+        for i in range(n_pairs):
+            r = 19 + 2 * i
+            e(f"stp x{r}, x{r + 1}, [sp, #{16 * i}]")
+        e("mov x19, x4")
+        e("mov w20, w3")
+        for i in range(0, nwords, 2):
+            e(f"ldp w{21 + i}, w{22 + i}, [x0, #{4 * i}]")
+    else:
+        frame = 32
+        e("sub sp, sp, #32")
+        e("stp x19, x20, [sp, #0]")
+        e("str w3, [sp, #16]")
+        e("mov x19, x4")
+        e("mov x20, x0")
+
+    e("mov w12, w1")
+    e("lsr x13, x1, #32")
+    e("ubfx w14, w3, #16, #8")
+    e("and w15, w3, #0xff")
+    # Load key before overwriting x2 with state words w2/w3.
+    e("ldp w6, w7, [x2, #24]")
+    e("ldp w4, w5, [x2, #16]")
+    e("ldp w0, w1, [x2, #0]")
+    e("ldp w2, w3, [x2, #8]")
+    for i in range(4):
+        e(f"mov w{8 + i}, #{IV[i] & 0xffff}")
+        e(f"movk w{8 + i}, #{IV[i] >> 16}, lsl #16")
+
+    def half_step(quads, m_indices, r_d, r_b):
+        for idx, ((a, b, c, d), mi) in enumerate(zip(quads, m_indices)):
+            if mi < nwords:
+                if reg_msg:
+                    e(f"add w{a}, w{a}, w{21 + mi}")
+                else:
+                    tmp = "w16" if (idx & 1) == 0 else "w17"
+                    e(f"ldr {tmp}, [x20, #{4 * mi}]")
+                    e(f"add w{a}, w{a}, {tmp}")
+            e(f"add w{a}, w{a}, w{b}")
+            e(f"eor w{d}, w{d}, w{a}")
+            e(f"ror w{d}, w{d}, #{r_d}")
+            e(f"add w{c}, w{c}, w{d}")
+            e(f"eor w{b}, w{b}, w{c}")
+            e(f"ror w{b}, w{b}, #{r_b}")
+
+    for r in range(7):
+        s = SCHEDULE[r]
+        half_step(COLS, [s[0], s[2], s[4], s[6]], 16, 12)
+        half_step(COLS, [s[1], s[3], s[5], s[7]], 8, 7)
+        half_step(DIAGS, [s[8], s[10], s[12], s[14]], 16, 12)
+        half_step(DIAGS, [s[9], s[11], s[13], s[15]], 8, 7)
+
+    done_lbl = f"L_{name}_done"
+    for i in range(4):
+        e(f"eor w{i}, w{i}, w{8 + i}")
+    e("stp w0, w1, [x19, #0]")
+    e("stp w2, w3, [x19, #8]")
+    if reg_msg:
+        e(f"tbnz w20, #8, {done_lbl}")
+    else:
+        e("ldrb w16, [sp, #17]")
+        e(f"cbnz w16, {done_lbl}")
+    for i in range(4, 8):
+        e(f"eor w{i}, w{i}, w{8 + i}")
+    e("stp w4, w5, [x19, #16]")
+    e("stp w6, w7, [x19, #24]")
+    L.append(f"{done_lbl}:")
+    if reg_msg:
+        for i in range(n_pairs):
+            r = 19 + 2 * i
+            e(f"ldp x{r}, x{r + 1}, [sp, #{16 * i}]")
+        e(f"add sp, sp, #{frame}")
+    else:
+        e("ldp x19, x20, [sp, #0]")
+        e("add sp, sp, #32")
+    e("ret")
+    L.append(f".globl _{name}_end")
+    L.append(f".globl {name}_end")
+    L.append(f"_{name}_end:")
+    L.append(f"{name}_end:")
+    return "\n".join(L)
+
+
+def emit_neon_x4_unified():
+    """Compact (~1.45 KiB total) rolled 7-round 4-lane AArch64 NEON engine
+    serving four entry points via one shared core (#780):
+      - `blake3_servil_neon_x4_packed_tweak{16,32,64}(input=x0, groups=x1, key=x2, flags=w3, out=x4, counters=x5)`
+      - `blake3_servil_neon_x4_one_block(input=x0, groups=x1, key=x2, flags_len=w3, out=x4)`
+        (`counter = 0`, 64-byte contiguous slots, `block_len = (w3 >> 16) & 0xff`,
+        used for `ManyMessages` `n = 3..=8` and `hash_run_short`).
+
+    Zero GP callee-saved spills; saves only `d8..d15` (64 B). Keeps all 16 state
+    vectors in `v0..v15`, transposed message words `m[0..13]` in `v16..v29`
+    (`m[14..15]` at `[sp, #96]`), `v30` as rotate/load scratch, and `v31` as
+    `ROT8_TABLE`. Between rounds, permutes `m[0..15]` in place via BLAKE3's
+    two disjoint 8-cycles (18 instructions, zero `.rodata` schedule table).
+    """
+    f_d8 = 0
+    f_rot8 = 64
+    f_ivt = 80
+    f_m14 = 96
+    frame = 128
+
+    L = []
+    e = lambda inst: L.append(f"    {inst}")
+
+    for name, stride in (
+        ("blake3_servil_neon_x4_packed_tweak16", 16),
+        ("blake3_servil_neon_x4_packed_tweak32", 32),
+        ("blake3_servil_neon_x4_packed_tweak64", 64),
+    ):
+        L.extend([f".globl _{name}", f".globl {name}", ".p2align 4", f"_{name}:", f"{name}:"])
+        e(f"mov w9, #{stride}")
+        e(f"mov w10, #{stride}")
+        e("b L_neon_x4_common")
+
+    ob = "blake3_servil_neon_x4_one_block"
+    L.extend([f".globl _{ob}", f".globl {ob}", ".p2align 4", f"_{ob}:", f"{ob}:"])
+    e("mov x5, xzr")
+    e("mov w9, #64")
+    e("ubfx w10, w3, #16, #8")
+
+    L.append("L_neon_x4_common:")
+    e("cbz x1, L_neon_x4_done")
+    e(f"sub sp, sp, #{frame}")
+    for i, r in enumerate(range(8, 16, 2)):
+        e(f"stp d{r}, d{r + 1}, [sp, #{f_d8 + 16 * i}]")
+
+    lo = sum(ROT8_TABLE[i] << (8 * i) for i in range(8))
+    hi = sum(ROT8_TABLE[8 + i] << (8 * i) for i in range(8))
+    for reg, val in (("x6", lo), ("x7", hi)):
+        e(f"mov {reg}, #{val & 0xffff}")
+        for sh in range(1, 4):
+            e(f"movk {reg}, #{(val >> (16 * sh)) & 0xffff}, lsl #{16 * sh}")
+    e(f"stp x6, x7, [sp, #{f_rot8}]")
+    e(f"ldr q31, [sp, #{f_rot8}]")
+
+    for i in range(0, 4, 2):
+        e(f"mov w6, #{IV[i] & 0xffff}")
+        e(f"movk w6, #{IV[i] >> 16}, lsl #16")
+        e(f"mov w7, #{IV[i + 1] & 0xffff}")
+        e(f"movk w7, #{IV[i + 1] >> 16}, lsl #16")
+        e(f"stp w6, w7, [sp, #{f_ivt + 4 * i}]")
+
+    L.append("L_neon_x4_loop:")
+    e("cmp w9, #32")
+    e("b.lt L_neon_x4_load16")
+    e("b.eq L_neon_x4_load32")
+
+    # stride == 64 (fall-through for hot ManyMessages and 64 B tweak)
+    for q in range(4):
+        for j in range(4):
+            e(f"ldr q{j}, [x0, #{64 * j + 16 * q}]")
+        e("trn1 v4.4s, v0.4s, v1.4s")
+        e("trn2 v5.4s, v0.4s, v1.4s")
+        e("trn1 v6.4s, v2.4s, v3.4s")
+        e("trn2 v7.4s, v2.4s, v3.4s")
+        if q < 3:
+            dst = 16 + 4 * q
+            e(f"trn1 v{dst + 0}.2d, v4.2d, v6.2d")
+            e(f"trn1 v{dst + 1}.2d, v5.2d, v7.2d")
+            e(f"trn2 v{dst + 2}.2d, v4.2d, v6.2d")
+            e(f"trn2 v{dst + 3}.2d, v5.2d, v7.2d")
+        else:
+            e("trn1 v28.2d, v4.2d, v6.2d")
+            e("trn1 v29.2d, v5.2d, v7.2d")
+            e("trn2 v2.2d, v4.2d, v6.2d")
+            e("trn2 v3.2d, v5.2d, v7.2d")
+            e(f"stp q2, q3, [sp, #{f_m14}]")
+    e("b L_neon_x4_state")
+
+    L.append("L_neon_x4_load32:")
+    for q in range(2):
+        for j in range(4):
+            e(f"ldr q{j}, [x0, #{32 * j + 16 * q}]")
+        e("trn1 v4.4s, v0.4s, v1.4s")
+        e("trn2 v5.4s, v0.4s, v1.4s")
+        e("trn1 v6.4s, v2.4s, v3.4s")
+        e("trn2 v7.4s, v2.4s, v3.4s")
+        dst = 16 + 4 * q
+        e(f"trn1 v{dst + 0}.2d, v4.2d, v6.2d")
+        e(f"trn1 v{dst + 1}.2d, v5.2d, v7.2d")
+        e(f"trn2 v{dst + 2}.2d, v4.2d, v6.2d")
+        e(f"trn2 v{dst + 3}.2d, v5.2d, v7.2d")
+    e("movi v30.4s, #0")
+    for w in range(8, 14):
+        e(f"movi v{16 + w}.4s, #0")
+    e(f"stp q30, q30, [sp, #{f_m14}]")
+    e("b L_neon_x4_state")
+
+    L.append("L_neon_x4_load16:")
+    for j in range(4):
+        e(f"ldr q{j}, [x0, #{16 * j}]")
+    e("trn1 v4.4s, v0.4s, v1.4s")
+    e("trn2 v5.4s, v0.4s, v1.4s")
+    e("trn1 v6.4s, v2.4s, v3.4s")
+    e("trn2 v7.4s, v2.4s, v3.4s")
+    e("trn1 v16.2d, v4.2d, v6.2d")
+    e("trn1 v17.2d, v5.2d, v7.2d")
+    e("trn2 v18.2d, v4.2d, v6.2d")
+    e("trn2 v19.2d, v5.2d, v7.2d")
+    e("movi v30.4s, #0")
+    for w in range(4, 14):
+        e(f"movi v{16 + w}.4s, #0")
+    e(f"stp q30, q30, [sp, #{f_m14}]")
+
+    L.append("L_neon_x4_state:")
+    e("ldp q0, q1, [x2]")
+    e("dup v7.4s, v1.s[3]")
+    e("dup v6.4s, v1.s[2]")
+    e("dup v5.4s, v1.s[1]")
+    e("dup v4.4s, v1.s[0]")
+    e("dup v3.4s, v0.s[3]")
+    e("dup v2.4s, v0.s[2]")
+    e("dup v1.4s, v0.s[1]")
+    e("dup v0.4s, v0.s[0]")
+
+    e(f"ldr q8, [sp, #{f_ivt}]")
+    e("dup v11.4s, v8.s[3]")
+    e("dup v10.4s, v8.s[2]")
+    e("dup v9.4s, v8.s[1]")
+    e("dup v8.4s, v8.s[0]")
+
+    e("movi v12.4s, #0")
+    e("movi v13.4s, #0")
+    e("cbz x5, L_neon_x4_ctr_done")
+    e("ldp q12, q13, [x5]")
+    e("uzp1 v14.4s, v12.4s, v13.4s")
+    e("uzp2 v13.4s, v12.4s, v13.4s")
+    e("mov v12.16b, v14.16b")
+    L.append("L_neon_x4_ctr_done:")
+
+    e("dup v14.4s, w10")
+    e("and w6, w3, #0xff")
+    e("dup v15.4s, w6")
+
+    e("mov w8, #7")
+    L.append("L_neon_x4_rnd:")
+
+    def half_step(quads, base):
+        cols = [(f"v{ai}", f"v{bi}", f"v{ci}", f"v{di}", base + k, base + k + 1)
+                for (ai, bi, ci, di), k in zip(quads, range(0, 8, 2))]
+        home = [b for _, b, _, _, _, _ in cols]
+        at, spare = list(home), "v30"
+        for _, _, _, _, mx, _ in cols:
+            if mx >= 14:
+                e(f"ldr q{spare[1:]}, [sp, #{f_m14 + 16 * (mx - 14)}]")
+        for a, _, _, _, mx, _ in cols:
+            src = f"v{16 + mx}" if mx < 14 else spare
+            e(f"add {a}.4s, {a}.4s, {src}.4s")
+        for a, b, _, _, _, _ in cols:
+            e(f"add {a}.4s, {a}.4s, {b}.4s")
+        for a, _, _, d, _, _ in cols:
+            e(f"eor {d}.16b, {d}.16b, {a}.16b")
+        for _, _, _, d, _, _ in cols:
+            e(f"rev32 {d}.8h, {d}.8h")
+        for _, _, c, d, _, _ in cols:
+            e(f"add {c}.4s, {c}.4s, {d}.4s")
+        for _, b, c, _, _, _ in cols:
+            e(f"eor {b}.16b, {b}.16b, {c}.16b")
+        for j in range(4):
+            e(f"shl {spare}.4s, {at[j]}.4s, #20")
+            e(f"sri {spare}.4s, {at[j]}.4s, #12")
+            at[j], spare = spare, at[j]
+        for _, _, _, _, _, my in cols:
+            if my >= 14:
+                e(f"ldr q{spare[1:]}, [sp, #{f_m14 + 16 * (my - 14)}]")
+        for a, _, _, _, _, my in cols:
+            src = f"v{16 + my}" if my < 14 else spare
+            e(f"add {a}.4s, {a}.4s, {src}.4s")
+        for j in range(4):
+            e(f"add {cols[j][0]}.4s, {cols[j][0]}.4s, {at[j]}.4s")
+        for a, _, _, d, _, _ in cols:
+            e(f"eor {d}.16b, {d}.16b, {a}.16b")
+        for _, _, _, d, _, _ in cols:
+            e(f"tbl {d}.16b, {{{d}.16b}}, v31.16b")
+        for _, _, c, d, _, _ in cols:
+            e(f"add {c}.4s, {c}.4s, {d}.4s")
+        for j in range(4):
+            e(f"eor {at[j]}.16b, {at[j]}.16b, {cols[j][2]}.16b")
+        for j in reversed(range(4)):
+            e(f"shl {spare}.4s, {at[j]}.4s, #25")
+            e(f"sri {spare}.4s, {at[j]}.4s, #7")
+            at[j], spare = spare, at[j]
+        assert at == home and spare == "v30"
+
+    half_step(COLS, 0)
+    half_step(DIAGS, 8)
+
+    e("subs w8, w8, #1")
+    e("b.eq L_neon_x4_out")
+
+    # BLAKE3 message schedule permutation via two disjoint 8-cycles:
+    # Cycle 1: 0 <- 2 <- 3 <- 10 <- 12 <- 9 <- 11 <- 5 <- 0
+    e("mov v30.16b, v16.16b")
+    e("mov v16.16b, v18.16b")
+    e("mov v18.16b, v19.16b")
+    e("mov v19.16b, v26.16b")
+    e("mov v26.16b, v28.16b")
+    e("mov v28.16b, v25.16b")
+    e("mov v25.16b, v27.16b")
+    e("mov v27.16b, v21.16b")
+    e("mov v21.16b, v30.16b")
+    # Cycle 2: 15 <- 8 <- 1 <- 6 <- 4 <- 7 <- 13 <- 14 <- 15
+    e(f"ldr q30, [sp, #{f_m14 + 16}]")
+    e(f"str q24, [sp, #{f_m14 + 16}]")
+    e("mov v24.16b, v17.16b")
+    e("mov v17.16b, v22.16b")
+    e("mov v22.16b, v20.16b")
+    e("mov v20.16b, v23.16b")
+    e("mov v23.16b, v29.16b")
+    e(f"ldr q29, [sp, #{f_m14}]")
+    e(f"str q30, [sp, #{f_m14}]")
+    e("b L_neon_x4_rnd")
+
+    L.append("L_neon_x4_out:")
+    for i in range(4):
+        e(f"eor v{i}.16b, v{i}.16b, v{8 + i}.16b")
+    e("trn1 v16.4s, v0.4s, v1.4s")
+    e("trn2 v17.4s, v0.4s, v1.4s")
+    e("trn1 v18.4s, v2.4s, v3.4s")
+    e("trn2 v19.4s, v2.4s, v3.4s")
+    e("trn1 v20.2d, v16.2d, v18.2d")
+    e("trn1 v21.2d, v17.2d, v19.2d")
+    e("trn2 v22.2d, v16.2d, v18.2d")
+    e("trn2 v23.2d, v17.2d, v19.2d")
+    e("tbnz w3, #8, L_neon_x4_trunc16")
+
+    for i in range(4, 8):
+        e(f"eor v{i}.16b, v{i}.16b, v{8 + i}.16b")
+    e("trn1 v16.4s, v4.4s, v5.4s")
+    e("trn2 v17.4s, v4.4s, v5.4s")
+    e("trn1 v18.4s, v6.4s, v7.4s")
+    e("trn2 v19.4s, v6.4s, v7.4s")
+    e("trn1 v24.2d, v16.2d, v18.2d")
+    e("trn1 v25.2d, v17.2d, v19.2d")
+    e("trn2 v26.2d, v16.2d, v18.2d")
+    e("trn2 v27.2d, v17.2d, v19.2d")
+    e("stp q20, q24, [x4, #0]")
+    e("stp q21, q25, [x4, #32]")
+    e("stp q22, q26, [x4, #64]")
+    e("stp q23, q27, [x4, #96]")
+    e("add x4, x4, #128")
+    e("b L_neon_x4_next")
+
+    L.append("L_neon_x4_trunc16:")
+    e("stp q20, q21, [x4, #0]")
+    e("stp q22, q23, [x4, #32]")
+    e("add x4, x4, #64")
+
+    L.append("L_neon_x4_next:")
+    e("add x0, x0, x9, lsl #2")
+    e("cbz x5, L_neon_x4_noinc")
+    e("add x5, x5, #32")
+    L.append("L_neon_x4_noinc:")
+    e("subs x1, x1, #1")
+    e("b.ne L_neon_x4_loop")
+
+    for i, r in enumerate(range(8, 16, 2)):
+        e(f"ldp d{r}, d{r + 1}, [sp, #{f_d8 + 16 * i}]")
+    e(f"add sp, sp, #{frame}")
+    L.append("L_neon_x4_done:")
+    e("ret")
+    L.extend([
+        ".globl _blake3_servil_neon_x4_end",
+        ".globl blake3_servil_neon_x4_end",
+        "_blake3_servil_neon_x4_end:",
+        "blake3_servil_neon_x4_end:",
+    ])
+    return "\n".join(L)
+
+
 def main():
     parts = [
-        "// Generated by tools/gen_packed_neon.py; direct-load NEON 8+3 Packed<16/32/64>, PackedTweak<16/32/64>, xof0, and tweak_{chain16,chain16_strided,range0,range16,seq32,merkle8} contracts in its header.",
+        "// Generated by tools/gen_packed_neon.py; direct-load NEON 8+3 Packed<16/32/64>, PackedTweak<16/32/64>, compress_at<16/32>, compact rolled x4 (PackedTweak<16/32/64> + one_block), xof0, and tweak_{chain16,chain16_strided,range0,range16,seq32,merkle8} contracts in its header.",
         ".text",
     ]
     for n in (16, 32, 64):
         parts.append(emit_kernel(f"blake3_servil_neon_p11_packed{n}", n))
     for n in (16, 32, 64):
         parts.append(emit_kernel(f"blake3_servil_neon_p11_packed_tweak{n}", n, tweak=True))
+    parts.append(emit_compress_at("blake3_servil_aarch64_compress_at16", 16, reg_msg=True))
+    parts.append(emit_compress_at("blake3_servil_aarch64_compress_at32", 32, reg_msg=False))
+    parts.append(emit_neon_x4_unified())
     parts.append(emit_neon_tweak_chain16("blake3_servil_neon_p11_tweak_chain16"))
     parts.append(emit_neon_tweak_chain16_strided("blake3_servil_neon_p11_tweak_chain16_strided"))
     parts.append(emit_neon_xof0("blake3_servil_neon_p11_xof0"))

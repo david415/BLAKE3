@@ -165,13 +165,13 @@ class ApiRunnerTests(unittest.TestCase):
         after = b"\n\n| platform.Platform.SME2 => ok 128#usize\n"
         callback = b"core.ops.function.FnMut T\n"
         signature = b"def ffi_packed.run_packed_aarch64\n" + callback * 3 + b"  := do\n"
-        body = b"| platform.Platform.NEON => ok false\n| platform.Platform.SME2 => ok true\n" + b"cb.call_mut\n" * 4
+        body = b"| platform.Platform.NEON => ok false\n| platform.Platform.SME2 => ok true\n" + b"cb.call_mut\n" * 5
         raw = before + signature + body + b"ok row" + after
         bound = bind_dispatch(raw)
         self.assertTrue(bound.startswith(before) and bound.endswith(after))
         self.assertEqual(bound.count(b"FnMutWithRow OUT T"), 3)
         self.assertEqual(bound.count(b"| actual_api.platform.Platform."), 2)
-        self.assertEqual(bound.count(b"cb.call_mut\n"), 4)
+        self.assertEqual(bound.count(b"cb.call_mut\n"), 5)
         misplaced = raw.replace(callback, b"", 1).replace(body, callback + body)
         duplicate = raw + b"def ffi_packed.run_packed_aarch64\n  (other : Unit) := other"
         for broken in (misplaced, raw + callback, duplicate,
@@ -194,6 +194,8 @@ class ApiRunnerTests(unittest.TestCase):
             "dispatch-stride": ("dev", "unsolved goals", "let i ← q * 10#usize"),
             "dispatch-overlap": ("dev", mismatch, "let i ← Slice.len row - 10#usize"),
             "dispatch-threshold": ("release", mismatch, "rem2 > threshold"),
+            "dispatch-sme2-overlap": ("dev", "unsolved goals", "let i1 ← Slice.len row - 15#usize"),
+            "dispatch-sme2-threshold": ("release", "unsolved goals", "if rem > overlap then"),
         }
         cases = {c[0]: c for c in controls.CASES if c[-1] == "Dispatch"}
         for name, (profile, kind, operand) in fixtures.items():

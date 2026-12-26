@@ -363,430 +363,33 @@ _CET_ENDBR
         mov r9, rcx
         shr r9, 16
         and r9d, 0xff
-        jnz 2f
-        vmovups xmm12, xmmword ptr [rdx]
-        vmovups xmm13, xmmword ptr [rdx+0x10]
-        movzx eax, cl
-        or eax, 11
-        shl rax, 32
         mov r10, rcx
         shr r10, 8
         and r10d, 0xff
-        or rax, r10
-        vmovq xmm9, rax
-        vpxor xmm3, xmm3, xmm3
-        vpunpcklqdq xmm3, xmm3, xmm9
+        mov rax, 0x0504070601000302
+        vmovq xmm15, rax
+        mov rax, 0x0d0c0f0e09080b0a
+        vpinsrq xmm15, xmm15, rax, 1
+        mov r11, 0x0407060500030201
+        vmovq xmm14, r11
+        mov r11, 0x0c0f0e0d080b0a09
+        vpinsrq xmm14, xmm14, r11, 1
         mov r11, 0xbb67ae856a09e667
         vmovq xmm2, r11
         mov r11, 0xa54ff53a3c6ef372
         vpinsrq xmm2, xmm2, r11, 1
-        mov rax, 0x0504070601000302
-        vmovq xmm15, rax
-        mov rax, 0x0d0c0f0e09080b0a
-        vpinsrq xmm15, xmm15, rax, 1
-        mov r10, 0x0407060500030201
-        vmovq xmm14, r10
-        mov r10, 0x0c0f0e0d080b0a09
-        vpinsrq xmm14, xmm14, r10, 1
-        vshufps xmm4, xmm12, xmm13, 0x88
-        vshufps xmm5, xmm12, xmm13, 0xdd
-        vpaddd xmm0, xmm0, xmm1
-        vpaddd xmm0, xmm0, xmm4
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm5
-        vpor xmm1, xmm1, xmm11
-        vmovups xmm12, xmmword ptr [rdx+0x20]
-        vmovups xmm13, xmmword ptr [rdx+0x30]
-        vshufps xmm6, xmm12, xmm13, 0x88
-        vshufps xmm7, xmm12, xmm13, 0xdd
-        vpshufd xmm6, xmm6, 0x93
-        vpshufd xmm7, xmm7, 0x93
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm6
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm8, xmm4, xmm5, 214
-        vpshufd xmm9, xmm4, 0x0f
-        vpshufd xmm4, xmm8, 0x39
-        vshufps xmm8, xmm6, xmm7, 250
-        vpblendw xmm9, xmm9, xmm8, 0xcc
-        vpunpcklqdq xmm8, xmm7, xmm5
-        vpblendw xmm8, xmm8, xmm6, 0xc0
-        vpshufd xmm8, xmm8, 0x78
-        vpunpckhdq xmm5, xmm5, xmm7
-        vpunpckldq xmm6, xmm6, xmm5
-        vpshufd xmm7, xmm6, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm9
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm8
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm5, xmm4, xmm9, 214
-        vpshufd xmm6, xmm4, 0x0f
-        vpshufd xmm4, xmm5, 0x39
-        vshufps xmm5, xmm8, xmm7, 250
-        vpblendw xmm6, xmm6, xmm5, 0xcc
-        vpunpcklqdq xmm5, xmm7, xmm9
-        vpblendw xmm5, xmm5, xmm8, 0xc0
-        vpshufd xmm5, xmm5, 0x78
-        vpunpckhdq xmm9, xmm9, xmm7
-        vpunpckldq xmm8, xmm8, xmm9
-        vpshufd xmm7, xmm8, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm6
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm5
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm9, xmm4, xmm6, 214
-        vpshufd xmm8, xmm4, 0x0f
-        vpshufd xmm4, xmm9, 0x39
-        vshufps xmm9, xmm5, xmm7, 250
-        vpblendw xmm8, xmm8, xmm9, 0xcc
-        vpunpcklqdq xmm9, xmm7, xmm6
-        vpblendw xmm9, xmm9, xmm5, 0xc0
-        vpshufd xmm9, xmm9, 0x78
-        vpunpckhdq xmm6, xmm6, xmm7
-        vpunpckldq xmm5, xmm5, xmm6
-        vpshufd xmm7, xmm5, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm8
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm9
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm6, xmm4, xmm8, 214
-        vpshufd xmm5, xmm4, 0x0f
-        vpshufd xmm4, xmm6, 0x39
-        vshufps xmm6, xmm9, xmm7, 250
-        vpblendw xmm5, xmm5, xmm6, 0xcc
-        vpunpcklqdq xmm6, xmm7, xmm8
-        vpblendw xmm6, xmm6, xmm9, 0xc0
-        vpshufd xmm6, xmm6, 0x78
-        vpunpckhdq xmm8, xmm8, xmm7
-        vpunpckldq xmm9, xmm9, xmm8
-        vpshufd xmm7, xmm9, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm5
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm6
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm8, xmm4, xmm5, 214
-        vpshufd xmm9, xmm4, 0x0f
-        vpshufd xmm4, xmm8, 0x39
-        vshufps xmm8, xmm6, xmm7, 250
-        vpblendw xmm9, xmm9, xmm8, 0xcc
-        vpunpcklqdq xmm8, xmm7, xmm5
-        vpblendw xmm8, xmm8, xmm6, 0xc0
-        vpshufd xmm8, xmm8, 0x78
-        vpunpckhdq xmm5, xmm5, xmm7
-        vpunpckldq xmm6, xmm6, xmm5
-        vpshufd xmm7, xmm6, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm9
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm8
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm5, xmm4, xmm9, 214
-        vpshufd xmm6, xmm4, 0x0f
-        vpshufd xmm4, xmm5, 0x39
-        vshufps xmm5, xmm8, xmm7, 250
-        vpblendw xmm6, xmm6, xmm5, 0xcc
-        vpunpcklqdq xmm5, xmm7, xmm9
-        vpblendw xmm5, xmm5, xmm8, 0xc0
-        vpshufd xmm5, xmm5, 0x78
-        vpunpckhdq xmm9, xmm9, xmm7
-        vpunpckldq xmm8, xmm8, xmm9
-        vpshufd xmm7, xmm8, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm6
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm5
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vpxor xmm0, xmm0, xmm2
-        vpxor xmm1, xmm1, xmm3
-        jmp .L_avx2_done
-.p2align 4
-2:
         movzx r11d, cl
-        mov r10, rcx
-        shr r10, 8
-        and r10d, 0xff
-        mov rax, 0x0504070601000302
-        vmovq xmm15, rax
-        mov rax, 0x0d0c0f0e09080b0a
-        vpinsrq xmm15, xmm15, rax, 1
-        mov rcx, 0x0407060500030201
-        vmovq xmm14, rcx
-        mov rcx, 0x0c0f0e0d080b0a09
-        vpinsrq xmm14, xmm14, rcx, 1
-        mov rax, 0xbb67ae856a09e667
-        vmovq xmm10, rax
-        mov rax, 0xa54ff53a3c6ef372
-        vpinsrq xmm10, xmm10, rax, 1
-        mov ecx, 1
-4:
-        vmovdqa xmm2, xmm10
+        test r9, r9
+        jnz 2f
+        mov rdi, rdx
         mov eax, r11d
-        or eax, ecx
+        or eax, 11
         shl rax, 32
-        or rax, 64
+        or rax, r10
         vmovq xmm9, rax
         vpxor xmm3, xmm3, xmm3
         vpunpcklqdq xmm3, xmm3, xmm9
+5:
         vmovups xmm8, xmmword ptr [rdi]
         vmovups xmm9, xmmword ptr [rdi+0x10]
         vshufps xmm4, xmm8, xmm9, 0x88
@@ -860,13 +463,31 @@ _CET_ENDBR
 8:
         vpxor xmm0, xmm0, xmm2
         vpxor xmm1, xmm1, xmm3
+        test r9, r9
+        jnz 4f
+        vmovups xmmword ptr [r8], xmm0
+        vmovups xmmword ptr [r8+0x10], xmm1
+        ret
+.p2align 4
+2:
+        vmovdqa xmm10, xmm2
+        mov ecx, 1
+3:
+        mov eax, r11d
+        or eax, ecx
+        shl rax, 32
+        or rax, 64
+        vmovq xmm9, rax
+        vpxor xmm3, xmm3, xmm3
+        vpunpcklqdq xmm3, xmm3, xmm9
+        jmp 5b
+4:
         add rdi, 64
         xor ecx, ecx
-        dec r9
-        jnz 4b
-        vmovups xmm12, xmmword ptr [rdx]
-        vmovups xmm13, xmmword ptr [rdx+0x10]
         vmovdqa xmm2, xmm10
+        dec r9
+        jnz 3b
+        mov rdi, rdx
         mov eax, r11d
         or eax, 10
         shl rax, 32
@@ -874,388 +495,13 @@ _CET_ENDBR
         vmovq xmm9, rax
         vpxor xmm3, xmm3, xmm3
         vpunpcklqdq xmm3, xmm3, xmm9
-        vshufps xmm4, xmm12, xmm13, 0x88
-        vshufps xmm5, xmm12, xmm13, 0xdd
-        vpaddd xmm0, xmm0, xmm1
-        vpaddd xmm0, xmm0, xmm4
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm5
-        vpor xmm1, xmm1, xmm11
-        vmovups xmm12, xmmword ptr [rdx+0x20]
-        vmovups xmm13, xmmword ptr [rdx+0x30]
-        vshufps xmm6, xmm12, xmm13, 0x88
-        vshufps xmm7, xmm12, xmm13, 0xdd
-        vpshufd xmm6, xmm6, 0x93
-        vpshufd xmm7, xmm7, 0x93
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm6
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm8, xmm4, xmm5, 214
-        vpshufd xmm9, xmm4, 0x0f
-        vpshufd xmm4, xmm8, 0x39
-        vshufps xmm8, xmm6, xmm7, 250
-        vpblendw xmm9, xmm9, xmm8, 0xcc
-        vpunpcklqdq xmm8, xmm7, xmm5
-        vpblendw xmm8, xmm8, xmm6, 0xc0
-        vpshufd xmm8, xmm8, 0x78
-        vpunpckhdq xmm5, xmm5, xmm7
-        vpunpckldq xmm6, xmm6, xmm5
-        vpshufd xmm7, xmm6, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm9
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm8
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm5, xmm4, xmm9, 214
-        vpshufd xmm6, xmm4, 0x0f
-        vpshufd xmm4, xmm5, 0x39
-        vshufps xmm5, xmm8, xmm7, 250
-        vpblendw xmm6, xmm6, xmm5, 0xcc
-        vpunpcklqdq xmm5, xmm7, xmm9
-        vpblendw xmm5, xmm5, xmm8, 0xc0
-        vpshufd xmm5, xmm5, 0x78
-        vpunpckhdq xmm9, xmm9, xmm7
-        vpunpckldq xmm8, xmm8, xmm9
-        vpshufd xmm7, xmm8, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm6
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm5
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm9, xmm4, xmm6, 214
-        vpshufd xmm8, xmm4, 0x0f
-        vpshufd xmm4, xmm9, 0x39
-        vshufps xmm9, xmm5, xmm7, 250
-        vpblendw xmm8, xmm8, xmm9, 0xcc
-        vpunpcklqdq xmm9, xmm7, xmm6
-        vpblendw xmm9, xmm9, xmm5, 0xc0
-        vpshufd xmm9, xmm9, 0x78
-        vpunpckhdq xmm6, xmm6, xmm7
-        vpunpckldq xmm5, xmm5, xmm6
-        vpshufd xmm7, xmm5, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm8
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm9
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm6, xmm4, xmm8, 214
-        vpshufd xmm5, xmm4, 0x0f
-        vpshufd xmm4, xmm6, 0x39
-        vshufps xmm6, xmm9, xmm7, 250
-        vpblendw xmm5, xmm5, xmm6, 0xcc
-        vpunpcklqdq xmm6, xmm7, xmm8
-        vpblendw xmm6, xmm6, xmm9, 0xc0
-        vpshufd xmm6, xmm6, 0x78
-        vpunpckhdq xmm8, xmm8, xmm7
-        vpunpckldq xmm9, xmm9, xmm8
-        vpshufd xmm7, xmm9, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm5
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm6
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm8, xmm4, xmm5, 214
-        vpshufd xmm9, xmm4, 0x0f
-        vpshufd xmm4, xmm8, 0x39
-        vshufps xmm8, xmm6, xmm7, 250
-        vpblendw xmm9, xmm9, xmm8, 0xcc
-        vpunpcklqdq xmm8, xmm7, xmm5
-        vpblendw xmm8, xmm8, xmm6, 0xc0
-        vpshufd xmm8, xmm8, 0x78
-        vpunpckhdq xmm5, xmm5, xmm7
-        vpunpckldq xmm6, xmm6, xmm5
-        vpshufd xmm7, xmm6, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm9
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm8
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm5, xmm4, xmm9, 214
-        vpshufd xmm6, xmm4, 0x0f
-        vpshufd xmm4, xmm5, 0x39
-        vshufps xmm5, xmm8, xmm7, 250
-        vpblendw xmm6, xmm6, xmm5, 0xcc
-        vpunpcklqdq xmm5, xmm7, xmm9
-        vpblendw xmm5, xmm5, xmm8, 0xc0
-        vpshufd xmm5, xmm5, 0x78
-        vpunpckhdq xmm9, xmm9, xmm7
-        vpunpckldq xmm8, xmm8, xmm9
-        vpshufd xmm7, xmm8, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm6
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm5
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vpxor xmm0, xmm0, xmm2
-        vpxor xmm1, xmm1, xmm3
-.L_avx2_done:
-        vmovups xmmword ptr [r8], xmm0
-        vmovups xmmword ptr [r8+0x10], xmm1
-        ret
+        jmp 5b
 .p2align 6
 blake3_servil_avx2_root32:
 _blake3_servil_avx2_root32:
 _CET_ENDBR
         vmovups xmm0, xmmword ptr [rsi]
         vmovups xmm1, xmmword ptr [rsi+0x10]
-        vmovups xmm12, xmmword ptr [rdi]
-        vmovups xmm13, xmmword ptr [rdi+0x10]
         movzx eax, cl
         or eax, 11
         shl rax, 32
@@ -1275,20 +521,24 @@ _CET_ENDBR
         vmovq xmm14, r10
         mov r10, 0x0c0f0e0d080b0a09
         vpinsrq xmm14, xmm14, r10, 1
-        vshufps xmm4, xmm12, xmm13, 0x88
-        vshufps xmm5, xmm12, xmm13, 0xdd
-        vpaddd xmm0, xmm0, xmm1
-        vpaddd xmm0, xmm0, xmm4
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm5
-        vpor xmm1, xmm1, xmm11
+        vmovups xmm8, xmmword ptr [rdi]
+        vmovups xmm9, xmmword ptr [rdi+0x10]
+        vshufps xmm4, xmm8, xmm9, 0x88
+        vshufps xmm5, xmm8, xmm9, 0xdd
         vpxor xmm6, xmm6, xmm6
         vpxor xmm7, xmm7, xmm7
+        mov al, 7
+9:
+        vpaddd xmm0, xmm0, xmm4
+        vpaddd xmm0, xmm0, xmm1
+        vpxor xmm3, xmm3, xmm0
+        vpshufb xmm3, xmm3, xmm15
+        vpaddd xmm2, xmm2, xmm3
+        vpxor xmm1, xmm1, xmm2
+        vpslld xmm11, xmm1, 20
+        vpsrld xmm1, xmm1, 12
+        vpaddd xmm0, xmm0, xmm5
+        vpor xmm1, xmm1, xmm11
         vpaddd xmm0, xmm0, xmm1
         vpxor xmm3, xmm3, xmm0
         vpshufb xmm3, xmm3, xmm14
@@ -1300,6 +550,7 @@ _CET_ENDBR
         vpshufd xmm3, xmm3, 0x4e
         vpshufd xmm2, xmm2, 0x39
         vpor xmm1, xmm1, xmm11
+        vpaddd xmm0, xmm0, xmm6
         vpaddd xmm0, xmm0, xmm1
         vpxor xmm3, xmm3, xmm0
         vpshufb xmm3, xmm3, xmm15
@@ -1307,6 +558,7 @@ _CET_ENDBR
         vpxor xmm1, xmm1, xmm2
         vpslld xmm11, xmm1, 20
         vpsrld xmm1, xmm1, 12
+        vpaddd xmm0, xmm0, xmm7
         vpor xmm1, xmm1, xmm11
         vpaddd xmm0, xmm0, xmm1
         vpxor xmm3, xmm3, xmm0
@@ -1319,6 +571,8 @@ _CET_ENDBR
         vpshufd xmm3, xmm3, 0x4e
         vpshufd xmm2, xmm2, 0x93
         vpor xmm1, xmm1, xmm11
+        dec al
+        jz 8f
         vshufps xmm8, xmm4, xmm5, 214
         vpshufd xmm9, xmm4, 0x0f
         vpshufd xmm4, xmm8, 0x39
@@ -1330,313 +584,10 @@ _CET_ENDBR
         vpunpckhdq xmm5, xmm5, xmm7
         vpunpckldq xmm6, xmm6, xmm5
         vpshufd xmm7, xmm6, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm9
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm8
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm5, xmm4, xmm9, 214
-        vpshufd xmm6, xmm4, 0x0f
-        vpshufd xmm4, xmm5, 0x39
-        vshufps xmm5, xmm8, xmm7, 250
-        vpblendw xmm6, xmm6, xmm5, 0xcc
-        vpunpcklqdq xmm5, xmm7, xmm9
-        vpblendw xmm5, xmm5, xmm8, 0xc0
-        vpshufd xmm5, xmm5, 0x78
-        vpunpckhdq xmm9, xmm9, xmm7
-        vpunpckldq xmm8, xmm8, xmm9
-        vpshufd xmm7, xmm8, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm6
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm5
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm9, xmm4, xmm6, 214
-        vpshufd xmm8, xmm4, 0x0f
-        vpshufd xmm4, xmm9, 0x39
-        vshufps xmm9, xmm5, xmm7, 250
-        vpblendw xmm8, xmm8, xmm9, 0xcc
-        vpunpcklqdq xmm9, xmm7, xmm6
-        vpblendw xmm9, xmm9, xmm5, 0xc0
-        vpshufd xmm9, xmm9, 0x78
-        vpunpckhdq xmm6, xmm6, xmm7
-        vpunpckldq xmm5, xmm5, xmm6
-        vpshufd xmm7, xmm5, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm8
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm9
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm6, xmm4, xmm8, 214
-        vpshufd xmm5, xmm4, 0x0f
-        vpshufd xmm4, xmm6, 0x39
-        vshufps xmm6, xmm9, xmm7, 250
-        vpblendw xmm5, xmm5, xmm6, 0xcc
-        vpunpcklqdq xmm6, xmm7, xmm8
-        vpblendw xmm6, xmm6, xmm9, 0xc0
-        vpshufd xmm6, xmm6, 0x78
-        vpunpckhdq xmm8, xmm8, xmm7
-        vpunpckldq xmm9, xmm9, xmm8
-        vpshufd xmm7, xmm9, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm5
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm6
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm8, xmm4, xmm5, 214
-        vpshufd xmm9, xmm4, 0x0f
-        vpshufd xmm4, xmm8, 0x39
-        vshufps xmm8, xmm6, xmm7, 250
-        vpblendw xmm9, xmm9, xmm8, 0xcc
-        vpunpcklqdq xmm8, xmm7, xmm5
-        vpblendw xmm8, xmm8, xmm6, 0xc0
-        vpshufd xmm8, xmm8, 0x78
-        vpunpckhdq xmm5, xmm5, xmm7
-        vpunpckldq xmm6, xmm6, xmm5
-        vpshufd xmm7, xmm6, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm9
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm8
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
-        vshufps xmm5, xmm4, xmm9, 214
-        vpshufd xmm6, xmm4, 0x0f
-        vpshufd xmm4, xmm5, 0x39
-        vshufps xmm5, xmm8, xmm7, 250
-        vpblendw xmm6, xmm6, xmm5, 0xcc
-        vpunpcklqdq xmm5, xmm7, xmm9
-        vpblendw xmm5, xmm5, xmm8, 0xc0
-        vpshufd xmm5, xmm5, 0x78
-        vpunpckhdq xmm9, xmm9, xmm7
-        vpunpckldq xmm8, xmm8, xmm9
-        vpshufd xmm7, xmm8, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm6
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm5
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm15
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 20
-        vpsrld xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm7
-        vpor xmm1, xmm1, xmm11
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vpshufb xmm3, xmm3, xmm14
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpslld xmm11, xmm1, 25
-        vpsrld xmm1, xmm1, 7
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vpor xmm1, xmm1, xmm11
+        vmovdqa xmm5, xmm9
+        vmovdqa xmm6, xmm8
+        jmp 9b
+8:
         vpxor xmm0, xmm0, xmm2
         vpxor xmm1, xmm1, xmm3
         vmovups xmmword ptr [r8], xmm0
@@ -1651,358 +602,25 @@ _CET_ENDBR
         mov r9, rcx
         shr r9, 16
         and r9d, 0xff
-        jnz 2f
-        vmovups xmm12, xmmword ptr [rdx]
-        vmovups xmm13, xmmword ptr [rdx+0x10]
-        movzx eax, cl
-        or eax, 11
-        shl rax, 32
         mov r10, rcx
         shr r10, 8
         and r10d, 0xff
-        or rax, r10
-        vmovq xmm9, rax
-        vpxor xmm3, xmm3, xmm3
-        vpunpcklqdq xmm3, xmm3, xmm9
         mov r11, 0xbb67ae856a09e667
         vmovq xmm2, r11
         mov r11, 0xa54ff53a3c6ef372
         vpinsrq xmm2, xmm2, r11, 1
-        vshufps xmm4, xmm12, xmm13, 0x88
-        vshufps xmm5, xmm12, xmm13, 0xdd
-        vpaddd xmm0, xmm0, xmm1
-        vpaddd xmm0, xmm0, xmm4
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm5
-        vprord xmm1, xmm1, 12
-        vmovups xmm12, xmmword ptr [rdx+0x20]
-        vmovups xmm13, xmmword ptr [rdx+0x30]
-        vshufps xmm6, xmm12, xmm13, 0x88
-        vshufps xmm7, xmm12, xmm13, 0xdd
-        vpshufd xmm6, xmm6, 0x93
-        vpshufd xmm7, xmm7, 0x93
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm6
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm8, xmm4, xmm5, 214
-        vpshufd xmm9, xmm4, 0x0f
-        vpshufd xmm4, xmm8, 0x39
-        vshufps xmm8, xmm6, xmm7, 250
-        vpblendw xmm9, xmm9, xmm8, 0xcc
-        vpunpcklqdq xmm8, xmm7, xmm5
-        vpblendw xmm8, xmm8, xmm6, 0xc0
-        vpshufd xmm8, xmm8, 0x78
-        vpunpckhdq xmm5, xmm5, xmm7
-        vpunpckldq xmm6, xmm6, xmm5
-        vpshufd xmm7, xmm6, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm9
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm8
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm5, xmm4, xmm9, 214
-        vpshufd xmm6, xmm4, 0x0f
-        vpshufd xmm4, xmm5, 0x39
-        vshufps xmm5, xmm8, xmm7, 250
-        vpblendw xmm6, xmm6, xmm5, 0xcc
-        vpunpcklqdq xmm5, xmm7, xmm9
-        vpblendw xmm5, xmm5, xmm8, 0xc0
-        vpshufd xmm5, xmm5, 0x78
-        vpunpckhdq xmm9, xmm9, xmm7
-        vpunpckldq xmm8, xmm8, xmm9
-        vpshufd xmm7, xmm8, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm6
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm5
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm9, xmm4, xmm6, 214
-        vpshufd xmm8, xmm4, 0x0f
-        vpshufd xmm4, xmm9, 0x39
-        vshufps xmm9, xmm5, xmm7, 250
-        vpblendw xmm8, xmm8, xmm9, 0xcc
-        vpunpcklqdq xmm9, xmm7, xmm6
-        vpblendw xmm9, xmm9, xmm5, 0xc0
-        vpshufd xmm9, xmm9, 0x78
-        vpunpckhdq xmm6, xmm6, xmm7
-        vpunpckldq xmm5, xmm5, xmm6
-        vpshufd xmm7, xmm5, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm8
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm9
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm6, xmm4, xmm8, 214
-        vpshufd xmm5, xmm4, 0x0f
-        vpshufd xmm4, xmm6, 0x39
-        vshufps xmm6, xmm9, xmm7, 250
-        vpblendw xmm5, xmm5, xmm6, 0xcc
-        vpunpcklqdq xmm6, xmm7, xmm8
-        vpblendw xmm6, xmm6, xmm9, 0xc0
-        vpshufd xmm6, xmm6, 0x78
-        vpunpckhdq xmm8, xmm8, xmm7
-        vpunpckldq xmm9, xmm9, xmm8
-        vpshufd xmm7, xmm9, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm5
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm6
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm8, xmm4, xmm5, 214
-        vpshufd xmm9, xmm4, 0x0f
-        vpshufd xmm4, xmm8, 0x39
-        vshufps xmm8, xmm6, xmm7, 250
-        vpblendw xmm9, xmm9, xmm8, 0xcc
-        vpunpcklqdq xmm8, xmm7, xmm5
-        vpblendw xmm8, xmm8, xmm6, 0xc0
-        vpshufd xmm8, xmm8, 0x78
-        vpunpckhdq xmm5, xmm5, xmm7
-        vpunpckldq xmm6, xmm6, xmm5
-        vpshufd xmm7, xmm6, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm9
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm8
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm5, xmm4, xmm9, 214
-        vpshufd xmm6, xmm4, 0x0f
-        vpshufd xmm4, xmm5, 0x39
-        vshufps xmm5, xmm8, xmm7, 250
-        vpblendw xmm6, xmm6, xmm5, 0xcc
-        vpunpcklqdq xmm5, xmm7, xmm9
-        vpblendw xmm5, xmm5, xmm8, 0xc0
-        vpshufd xmm5, xmm5, 0x78
-        vpunpckhdq xmm9, xmm9, xmm7
-        vpunpckldq xmm8, xmm8, xmm9
-        vpshufd xmm7, xmm8, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm6
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm5
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vpxor xmm0, xmm0, xmm2
-        vpxor xmm1, xmm1, xmm3
-        jmp .L_avx512_done
-.p2align 4
-2:
         movzx r11d, cl
-        mov r10, rcx
-        shr r10, 8
-        and r10d, 0xff
-        mov rax, 0xbb67ae856a09e667
-        vmovq xmm10, rax
-        mov rax, 0xa54ff53a3c6ef372
-        vpinsrq xmm10, xmm10, rax, 1
-        mov ecx, 1
-4:
-        vmovdqa xmm2, xmm10
+        test r9, r9
+        jnz 2f
+        mov rdi, rdx
         mov eax, r11d
-        or eax, ecx
+        or eax, 11
         shl rax, 32
-        or rax, 64
+        or rax, r10
         vmovq xmm9, rax
         vpxor xmm3, xmm3, xmm3
         vpunpcklqdq xmm3, xmm3, xmm9
+5:
         vmovups xmm8, xmmword ptr [rdi]
         vmovups xmm9, xmmword ptr [rdi+0x10]
         vshufps xmm4, xmm8, xmm9, 0x88
@@ -2068,13 +686,31 @@ _CET_ENDBR
 8:
         vpxor xmm0, xmm0, xmm2
         vpxor xmm1, xmm1, xmm3
+        test r9, r9
+        jnz 4f
+        vmovups xmmword ptr [r8], xmm0
+        vmovups xmmword ptr [r8+0x10], xmm1
+        ret
+.p2align 4
+2:
+        vmovdqa xmm10, xmm2
+        mov ecx, 1
+3:
+        mov eax, r11d
+        or eax, ecx
+        shl rax, 32
+        or rax, 64
+        vmovq xmm9, rax
+        vpxor xmm3, xmm3, xmm3
+        vpunpcklqdq xmm3, xmm3, xmm9
+        jmp 5b
+4:
         add rdi, 64
         xor ecx, ecx
-        dec r9
-        jnz 4b
-        vmovups xmm12, xmmword ptr [rdx]
-        vmovups xmm13, xmmword ptr [rdx+0x10]
         vmovdqa xmm2, xmm10
+        dec r9
+        jnz 3b
+        mov rdi, rdx
         mov eax, r11d
         or eax, 10
         shl rax, 32
@@ -2082,332 +718,13 @@ _CET_ENDBR
         vmovq xmm9, rax
         vpxor xmm3, xmm3, xmm3
         vpunpcklqdq xmm3, xmm3, xmm9
-        vshufps xmm4, xmm12, xmm13, 0x88
-        vshufps xmm5, xmm12, xmm13, 0xdd
-        vpaddd xmm0, xmm0, xmm1
-        vpaddd xmm0, xmm0, xmm4
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm5
-        vprord xmm1, xmm1, 12
-        vmovups xmm12, xmmword ptr [rdx+0x20]
-        vmovups xmm13, xmmword ptr [rdx+0x30]
-        vshufps xmm6, xmm12, xmm13, 0x88
-        vshufps xmm7, xmm12, xmm13, 0xdd
-        vpshufd xmm6, xmm6, 0x93
-        vpshufd xmm7, xmm7, 0x93
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm6
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm8, xmm4, xmm5, 214
-        vpshufd xmm9, xmm4, 0x0f
-        vpshufd xmm4, xmm8, 0x39
-        vshufps xmm8, xmm6, xmm7, 250
-        vpblendw xmm9, xmm9, xmm8, 0xcc
-        vpunpcklqdq xmm8, xmm7, xmm5
-        vpblendw xmm8, xmm8, xmm6, 0xc0
-        vpshufd xmm8, xmm8, 0x78
-        vpunpckhdq xmm5, xmm5, xmm7
-        vpunpckldq xmm6, xmm6, xmm5
-        vpshufd xmm7, xmm6, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm9
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm8
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm5, xmm4, xmm9, 214
-        vpshufd xmm6, xmm4, 0x0f
-        vpshufd xmm4, xmm5, 0x39
-        vshufps xmm5, xmm8, xmm7, 250
-        vpblendw xmm6, xmm6, xmm5, 0xcc
-        vpunpcklqdq xmm5, xmm7, xmm9
-        vpblendw xmm5, xmm5, xmm8, 0xc0
-        vpshufd xmm5, xmm5, 0x78
-        vpunpckhdq xmm9, xmm9, xmm7
-        vpunpckldq xmm8, xmm8, xmm9
-        vpshufd xmm7, xmm8, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm6
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm5
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm9, xmm4, xmm6, 214
-        vpshufd xmm8, xmm4, 0x0f
-        vpshufd xmm4, xmm9, 0x39
-        vshufps xmm9, xmm5, xmm7, 250
-        vpblendw xmm8, xmm8, xmm9, 0xcc
-        vpunpcklqdq xmm9, xmm7, xmm6
-        vpblendw xmm9, xmm9, xmm5, 0xc0
-        vpshufd xmm9, xmm9, 0x78
-        vpunpckhdq xmm6, xmm6, xmm7
-        vpunpckldq xmm5, xmm5, xmm6
-        vpshufd xmm7, xmm5, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm8
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm9
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm6, xmm4, xmm8, 214
-        vpshufd xmm5, xmm4, 0x0f
-        vpshufd xmm4, xmm6, 0x39
-        vshufps xmm6, xmm9, xmm7, 250
-        vpblendw xmm5, xmm5, xmm6, 0xcc
-        vpunpcklqdq xmm6, xmm7, xmm8
-        vpblendw xmm6, xmm6, xmm9, 0xc0
-        vpshufd xmm6, xmm6, 0x78
-        vpunpckhdq xmm8, xmm8, xmm7
-        vpunpckldq xmm9, xmm9, xmm8
-        vpshufd xmm7, xmm9, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm5
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm6
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm8, xmm4, xmm5, 214
-        vpshufd xmm9, xmm4, 0x0f
-        vpshufd xmm4, xmm8, 0x39
-        vshufps xmm8, xmm6, xmm7, 250
-        vpblendw xmm9, xmm9, xmm8, 0xcc
-        vpunpcklqdq xmm8, xmm7, xmm5
-        vpblendw xmm8, xmm8, xmm6, 0xc0
-        vpshufd xmm8, xmm8, 0x78
-        vpunpckhdq xmm5, xmm5, xmm7
-        vpunpckldq xmm6, xmm6, xmm5
-        vpshufd xmm7, xmm6, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm9
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm8
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm5, xmm4, xmm9, 214
-        vpshufd xmm6, xmm4, 0x0f
-        vpshufd xmm4, xmm5, 0x39
-        vshufps xmm5, xmm8, xmm7, 250
-        vpblendw xmm6, xmm6, xmm5, 0xcc
-        vpunpcklqdq xmm5, xmm7, xmm9
-        vpblendw xmm5, xmm5, xmm8, 0xc0
-        vpshufd xmm5, xmm5, 0x78
-        vpunpckhdq xmm9, xmm9, xmm7
-        vpunpckldq xmm8, xmm8, xmm9
-        vpshufd xmm7, xmm8, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm6
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm5
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vpxor xmm0, xmm0, xmm2
-        vpxor xmm1, xmm1, xmm3
-.L_avx512_done:
-        vmovups xmmword ptr [r8], xmm0
-        vmovups xmmword ptr [r8+0x10], xmm1
-        ret
+        jmp 5b
 .p2align 6
 blake3_servil_avx512_root32:
 _blake3_servil_avx512_root32:
 _CET_ENDBR
         vmovups xmm0, xmmword ptr [rsi]
         vmovups xmm1, xmmword ptr [rsi+0x10]
-        vmovups xmm12, xmmword ptr [rdi]
-        vmovups xmm13, xmmword ptr [rdi+0x10]
         movzx eax, cl
         or eax, 11
         shl rax, 32
@@ -2419,18 +736,22 @@ _CET_ENDBR
         vmovq xmm2, r11
         mov r11, 0xa54ff53a3c6ef372
         vpinsrq xmm2, xmm2, r11, 1
-        vshufps xmm4, xmm12, xmm13, 0x88
-        vshufps xmm5, xmm12, xmm13, 0xdd
-        vpaddd xmm0, xmm0, xmm1
-        vpaddd xmm0, xmm0, xmm4
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm5
-        vprord xmm1, xmm1, 12
+        vmovups xmm8, xmmword ptr [rdi]
+        vmovups xmm9, xmmword ptr [rdi+0x10]
+        vshufps xmm4, xmm8, xmm9, 0x88
+        vshufps xmm5, xmm8, xmm9, 0xdd
         vpxor xmm6, xmm6, xmm6
         vpxor xmm7, xmm7, xmm7
+        mov al, 7
+9:
+        vpaddd xmm0, xmm0, xmm4
+        vpaddd xmm0, xmm0, xmm1
+        vpxor xmm3, xmm3, xmm0
+        vprord xmm3, xmm3, 16
+        vpaddd xmm2, xmm2, xmm3
+        vpxor xmm1, xmm1, xmm2
+        vpaddd xmm0, xmm0, xmm5
+        vprord xmm1, xmm1, 12
         vpaddd xmm0, xmm0, xmm1
         vpxor xmm3, xmm3, xmm0
         vprord xmm3, xmm3, 8
@@ -2439,12 +760,14 @@ _CET_ENDBR
         vpshufd xmm0, xmm0, 0x93
         vpshufd xmm3, xmm3, 0x4e
         vpshufd xmm2, xmm2, 0x39
+        vpaddd xmm0, xmm0, xmm6
         vprord xmm1, xmm1, 7
         vpaddd xmm0, xmm0, xmm1
         vpxor xmm3, xmm3, xmm0
         vprord xmm3, xmm3, 16
         vpaddd xmm2, xmm2, xmm3
         vpxor xmm1, xmm1, xmm2
+        vpaddd xmm0, xmm0, xmm7
         vprord xmm1, xmm1, 12
         vpaddd xmm0, xmm0, xmm1
         vpxor xmm3, xmm3, xmm0
@@ -2455,6 +778,8 @@ _CET_ENDBR
         vpshufd xmm3, xmm3, 0x4e
         vpshufd xmm2, xmm2, 0x93
         vprord xmm1, xmm1, 7
+        dec al
+        jz 8f
         vshufps xmm8, xmm4, xmm5, 214
         vpshufd xmm9, xmm4, 0x0f
         vpshufd xmm4, xmm8, 0x39
@@ -2466,265 +791,10 @@ _CET_ENDBR
         vpunpckhdq xmm5, xmm5, xmm7
         vpunpckldq xmm6, xmm6, xmm5
         vpshufd xmm7, xmm6, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm9
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm8
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm5, xmm4, xmm9, 214
-        vpshufd xmm6, xmm4, 0x0f
-        vpshufd xmm4, xmm5, 0x39
-        vshufps xmm5, xmm8, xmm7, 250
-        vpblendw xmm6, xmm6, xmm5, 0xcc
-        vpunpcklqdq xmm5, xmm7, xmm9
-        vpblendw xmm5, xmm5, xmm8, 0xc0
-        vpshufd xmm5, xmm5, 0x78
-        vpunpckhdq xmm9, xmm9, xmm7
-        vpunpckldq xmm8, xmm8, xmm9
-        vpshufd xmm7, xmm8, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm6
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm5
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm9, xmm4, xmm6, 214
-        vpshufd xmm8, xmm4, 0x0f
-        vpshufd xmm4, xmm9, 0x39
-        vshufps xmm9, xmm5, xmm7, 250
-        vpblendw xmm8, xmm8, xmm9, 0xcc
-        vpunpcklqdq xmm9, xmm7, xmm6
-        vpblendw xmm9, xmm9, xmm5, 0xc0
-        vpshufd xmm9, xmm9, 0x78
-        vpunpckhdq xmm6, xmm6, xmm7
-        vpunpckldq xmm5, xmm5, xmm6
-        vpshufd xmm7, xmm5, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm8
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm9
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm6, xmm4, xmm8, 214
-        vpshufd xmm5, xmm4, 0x0f
-        vpshufd xmm4, xmm6, 0x39
-        vshufps xmm6, xmm9, xmm7, 250
-        vpblendw xmm5, xmm5, xmm6, 0xcc
-        vpunpcklqdq xmm6, xmm7, xmm8
-        vpblendw xmm6, xmm6, xmm9, 0xc0
-        vpshufd xmm6, xmm6, 0x78
-        vpunpckhdq xmm8, xmm8, xmm7
-        vpunpckldq xmm9, xmm9, xmm8
-        vpshufd xmm7, xmm9, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm5
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm6
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm8, xmm4, xmm5, 214
-        vpshufd xmm9, xmm4, 0x0f
-        vpshufd xmm4, xmm8, 0x39
-        vshufps xmm8, xmm6, xmm7, 250
-        vpblendw xmm9, xmm9, xmm8, 0xcc
-        vpunpcklqdq xmm8, xmm7, xmm5
-        vpblendw xmm8, xmm8, xmm6, 0xc0
-        vpshufd xmm8, xmm8, 0x78
-        vpunpckhdq xmm5, xmm5, xmm7
-        vpunpckldq xmm6, xmm6, xmm5
-        vpshufd xmm7, xmm6, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm9
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm8
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
-        vshufps xmm5, xmm4, xmm9, 214
-        vpshufd xmm6, xmm4, 0x0f
-        vpshufd xmm4, xmm5, 0x39
-        vshufps xmm5, xmm8, xmm7, 250
-        vpblendw xmm6, xmm6, xmm5, 0xcc
-        vpunpcklqdq xmm5, xmm7, xmm9
-        vpblendw xmm5, xmm5, xmm8, 0xc0
-        vpshufd xmm5, xmm5, 0x78
-        vpunpckhdq xmm9, xmm9, xmm7
-        vpunpckldq xmm8, xmm8, xmm9
-        vpshufd xmm7, xmm8, 0x1e
-        vpaddd xmm0, xmm0, xmm4
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm6
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x93
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x39
-        vpaddd xmm0, xmm0, xmm5
-        vprord xmm1, xmm1, 7
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 16
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpaddd xmm0, xmm0, xmm7
-        vprord xmm1, xmm1, 12
-        vpaddd xmm0, xmm0, xmm1
-        vpxor xmm3, xmm3, xmm0
-        vprord xmm3, xmm3, 8
-        vpaddd xmm2, xmm2, xmm3
-        vpxor xmm1, xmm1, xmm2
-        vpshufd xmm0, xmm0, 0x39
-        vpshufd xmm3, xmm3, 0x4e
-        vpshufd xmm2, xmm2, 0x93
-        vprord xmm1, xmm1, 7
+        vmovdqa xmm5, xmm9
+        vmovdqa xmm6, xmm8
+        jmp 9b
+8:
         vpxor xmm0, xmm0, xmm2
         vpxor xmm1, xmm1, xmm3
         vmovups xmmword ptr [r8], xmm0

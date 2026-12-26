@@ -56,6 +56,19 @@ def schedule():
     return s
 
 
+def sched_bytes():
+    """7 rounds x 16 stack-offset bytes (word_idx * 16) in half-round order,
+    terminated by 0xff sentinel (113 bytes total)."""
+    out = []
+    for s in schedule():
+        for base in (0, 8):
+            for parity in (0, 1):
+                for k in range(4):
+                    out.append(16 * s[base + 2 * k + parity])
+    out.append(0xFF)
+    return out
+
+
 def layout(w):
     """The parameter block's offsets for width w, in bytes."""
     v = 4 * w
@@ -78,6 +91,7 @@ class Kernel:
         self.reg = {"sse41": "xmm", "avx2": "ymm", "avx512_4": "xmm", "avx512_8": "ymm", "avx512_16": "zmm"}[isa]
         self.word = {"sse41": "xmmword", "avx2": "ymmword", "avx512_4": "xmmword", "avx512_8": "ymmword", "avx512_16": "zmmword"}[isa]
         self.p = "rdi"
+        self.sched_label = ".Lpartial_sched"
         self.off = layout(self.w)
         self.lines = []
         # Stack frame: the sixteen message vectors and the spill slot (unused by EVEX kernels).
@@ -140,13 +154,17 @@ class Kernel:
     def store_aligned(self, dst, s):
         self.e(f"{'vmovdqa' if self.avx else 'movdqa'} {dst}, {s}")
 
-    def half(self, quads, words, rd, rb):
-        """Half of four Gs side by side: a += m + b; d = (d ^ a) >>> rd;
-        c += d; b = (b ^ c) >>> rb. Row c's register 8 is in the spill
-        slot outside its addition, register 8 the temporary."""
+    def half_rolled(self, quads, base_off, rd, rb):
+        """Rolled half of four Gs side by side: message offsets are loaded from
+        the 113-byte round schedule at `[rcx + base_off..base_off+4]` (word_idx
+        * 16), indexed into `[rsp + rax]` (SSE4.1) or `[rsp + rax*2]` (AVX2)."""
         r, t = self.r, self.r(8)
-        for (a, b, c, d), m in zip(quads, words):
-            self.add(r(a), r(a), self.m(m))
+        scale = "*2" if self.avx else ""
+        for k, (a, b, c, d) in enumerate(quads):
+            off = base_off + k
+            disp = f"+{off}" if off else ""
+            self.e(f"movzx eax, byte ptr [rcx{disp}]")
+            self.add(r(a), r(a), f"{self.word} ptr [rsp+rax{scale}]")
         for a, b, c, d in quads:
             self.add(r(a), r(a), r(b))
         for a, b, c, d in quads:
@@ -423,10 +441,20 @@ class Kernel:
         self.e(f"vmovdqu32 {r(regs[13])}, {self.pm('CTR', v)}")
         self.e(f"vmovdqu32 {r(regs[14])}, {self.mem(f'{self.p}+rbx', self.off['LENS'])}")
         self.e(f"vmovdqu32 {r(regs[15])}, {self.mem(f'{self.p}+rbx', self.off['FLAGS'])}")
-        for s in schedule():
-            for quads, base in ((COLS, 0), (DIAGS, 8)):
-                self.half_evex(quads, [s[base + 2 * k] for k in range(4)], 16, 12, regs, msgs)
-                self.half_evex(quads, [s[base + 2 * k + 1] for k in range(4)], 8, 7, regs, msgs)
+        self.e("mov eax, 7")
+        L.append(f"{name}_round:")
+        for quads, base in ((COLS, 0), (DIAGS, 8)):
+            self.half_evex(quads, [base + 2 * k for k in range(4)], 16, 12, regs, msgs)
+            self.half_evex(quads, [base + 2 * k + 1 for k in range(4)], 8, 7, regs, msgs)
+        self.e("dec al")
+        self.e(f"jz {name}_rdone")
+        for cyc in ((0, 2, 3, 10, 12, 9, 11, 5), (1, 6, 4, 7, 13, 14, 15, 8)):
+            self.e(f"vmovdqu32 {self.pm('H')}, {r(msgs[cyc[0]])}")
+            for a, b in zip(cyc, cyc[1:]):
+                self.e(f"vmovdqa32 {r(msgs[a])}, {r(msgs[b])}")
+            self.e(f"vmovdqu32 {r(msgs[cyc[-1]])}, {self.pm('H')}")
+        self.e(f"jmp {name}_round")
+        L.append(f"{name}_rdone:")
         for i in range(8):
             self.e(f"vpxord {r(i)}, {r(i)}, {r(regs[8 + i])}")
         self.e(f"cmp edx, dword ptr [{self.p}+{self.off['LAST']}]")
@@ -473,10 +501,13 @@ class Kernel:
         self.load(r(13), self.pm("CTR", v))
         self.load(r(14), self.mem(f"{self.p}+rbx", self.off["LENS"]))
         self.load(r(15), self.mem(f"{self.p}+rbx", self.off["FLAGS"]))
-        for s in schedule():
-            for quads, base in ((COLS, 0), (DIAGS, 8)):
-                self.half(quads, [s[base + 2 * k] for k in range(4)], 16, 12)
-                self.half(quads, [s[base + 2 * k + 1] for k in range(4)], 8, 7)
+        self.e(f"lea rcx, [rip+{self.sched_label}]")
+        L.append(f"{name}_round:")
+        for half_idx, (quads, rd, rb) in enumerate([(COLS, 16, 12), (COLS, 8, 7), (DIAGS, 16, 12), (DIAGS, 8, 7)]):
+            self.half_rolled(quads, 4 * half_idx, rd, rb)
+        self.e("add rcx, 16")
+        self.e("cmp byte ptr [rcx], 0xff")
+        self.e(f"jne {name}_round")
         self.xor(r(0), r(0), self.mem("rsp", self.spill))
         for i in range(1, 8):
             self.xor(r(i), r(i), r(i + 8))
@@ -523,6 +554,10 @@ def unix():
         k = Kernel(isa)
         k.body(name)
         out += ["        .p2align 6", f"_{name}:", f"{name}:", "        _CET_ENDBR"] + k.lines
+    out += [".section .rodata", "        .p2align 4", ".Lpartial_sched:"]
+    sb = sched_bytes()
+    for i in range(0, len(sb), 16):
+        out.append("        .byte " + ", ".join(str(b) for b in sb[i : i + 16]))
     return out
 
 

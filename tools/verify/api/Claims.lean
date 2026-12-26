@@ -39,8 +39,12 @@ import Started
 #print axioms Tweak.mismatch
 #print axioms Tweak.many
 #print axioms Tweak.xof
+#print axioms Tweak.mismatch32
+#print axioms Tweak.many32
+#print axioms Tweak.xof32
 #print axioms Dispatch.realized
 #print axioms Dispatch.coverage
+#print axioms Dispatch.sme2_overlap
 #print axioms Top.place
 #print axioms Top.invalid
 #print axioms Top.last

@@ -417,47 +417,60 @@ multi-chunk workers or an application binary.
 
 ## Per-lane compression with independent counters
 
-[Tweak.lean](Tweak.lean) checks the AArch64 Rust path from
-`TreeHasher::compress_many_at_trunc16` through `compress_many_at_on`. For 16-,
-32- and 64-byte input rows with one counter and one output per lane, `Tweak.many`
-relates **each** result to the first 16 bytes of C2SP root compression on that
-lane's original input and `u64` counter. The flattened input length must fit in
-`usize`. `Tweak.xof` identifies the corresponding XOF window at `64 * counter`
-for each counter below `2^58`, even when other counters are larger.
+[Tweak.lean](Tweak.lean) checks the AArch64 Rust paths from both
+`Compressor::compress_many_at` (full 32-byte digests) and
+`Compressor::compress_many_at_trunc16` (16-byte truncated digests) through
+`compress_many_at_on`. For 16-, 32- and 64-byte input rows with one counter
+and one output per lane, `Tweak.many32` and `Tweak.many` relate **each** result
+to the full 32 bytes or first 16 bytes of C2SP root compression on that lane's
+original input and `u64` counter. The flattened input length must fit in
+`usize`. `Tweak.xof32` and `Tweak.xof` identify the corresponding 32- or
+16-byte XOF window at `64 * counter` for each counter below `2^58`, even when
+other counters are larger.
 
 The additional assumptions are `Tweak.Groups` (about `hash_packed_tweak_groups`) and `HashAll.Available` (taking the process-wide SME2 turn succeeds):
 it returns a count within the row, preserves the output length and supplies the
-correct prefix on the flattened bytes. It can leave any suffix, including the
+correct 16- or 32-byte prefix on the flattened bytes. It can leave any suffix, including the
 entire row, to the scalar loop. `Tweak.realized` exhibits that last case. This is
 **not** a proof of the SIMD worker. `Tweak.finish` proves the extracted scalar
-loop from any such prefix, using [the one-block proof](Packed.lean) under `C1`.
-The public call also needs initialized platform detection. Length mismatches
-are refused before either worker, even for empty outputs. Unsupported widths
-fail the translated const assertion, not a runtime check in a compiled program.
+loop from any such prefix (polymorphically over both 16- and 32-byte outputs),
+using [the one-block proof](Packed.lean) under `C1`.
+The public calls also need initialized platform detection. Length mismatches
+are refused before either worker (`Tweak.mismatch`, `Tweak.mismatch32`), even
+for empty outputs. Unsupported widths fail the translated const assertion, not
+a runtime check in a compiled program.
 
 The pinned prelude warns that two overflowing `Step` methods are absent. The
 translated range uses `IteratorRange.next` and neither missing method; the
 binding checks enforce this. Controls substitute lane zero's counter, overwrite
-lane zero, skip the remainder and omit a length check only in release.
+lane zero, skip the remainder, omit a length check only in release, and zero
+the domain flags passed from `Compressor::compress_many_at`.
 
 ## AArch64 packed dispatch
 
 [Dispatch.coverage](Dispatch.lean) checks the extracted `run_packed_aarch64`
-helper shared by ordinary and per-lane-counter hashing. For every row length,
-positive padding threshold and per-index correctness predicate, it returns a
-count no larger than the row and a correct prefix of that length. The remaining
-lane count is strictly below the threshold: at most two for per-lane counters
-(threshold 3), or seven for ordinary batches (threshold 8). This includes the case where the SME2 attempt declines.
-The proof checks the bounds on the groups of 16 and 11, the final overlapping
-11-lane call and the lone short batch that needs padding.
+helper shared by ordinary, per-lane-counter, and iterated-chain hashing. For
+every row length, positive padding threshold, SME2 overlap threshold, and
+per-index correctness predicate, it returns a count no larger than the row and
+a correct prefix of that length. The remaining lane count is strictly below the
+padding threshold: at most two for per-lane counters (threshold 3), or seven
+for ordinary batches (threshold 8). This includes the case where either SME2
+attempt declines. The proof checks the bounds on the groups of 16 and 11, the
+in-place overlapping 16-lane SME2 tail, the final overlapping 11-lane NEON call,
+and the lone short batch that needs padding. In addition,
+`Dispatch.sme2_overlap` proves that whenever SME2 accepts on a row of at least
+16 lanes whose remainder reaches the overlap threshold, `run_packed_aarch64`
+completes the entire row inside SME2 without invoking either NEON callback
+(requiring no hypotheses on `run_neon` or `pad_neon`).
 
 The [callback laws](Dispatch.lean) require the appropriate output values for
-in-bounds calls and length preservation. A repeated NEON call must work on the
-updated closure state. `Dispatch.realized` witnesses these laws with a supplied
-reference row; it is not the production implementation. Aeneas emits a mutable
-slice writeback in each callback result, but its default `FnMut` type omits
-that field. [The binding](block.py) specializes the three parameter types to
-[FnMutWithRow](Api/FunsExternal.lean), leaving all four call sites intact.
+in-bounds calls and length preservation. Repeated SME2 and NEON calls must work
+on the updated closure state, and a declined SME2 call must preserve any
+already-verified prefix. `Dispatch.realized` witnesses these laws with a
+supplied reference row; it is not the production implementation. Aeneas emits a
+mutable slice writeback in each callback result, but its default `FnMut` type
+omits that field. [The binding](block.py) specializes the three parameter types
+to [FnMutWithRow](Api/FunsExternal.lean), leaving all five call sites intact.
 
 This theorem is **separate** from `Tweak.Groups`. It does not establish the
 callback laws for the concrete pointer-based calls, the earlier 19-lane SME2
@@ -776,7 +789,7 @@ export AEB=/absolute/path/to/aeneas-release/backends/lean
 export LEANBIN=/absolute/path/to/lean-4.36.0/bin
 export PATH="$AEB/../..:$LEANBIN:$PATH"
 mkdir -p "$HOME/tmp"
-# AArch64 (126 statements, 65 fault controls):
+# AArch64 (130 statements, 68 fault controls):
 python3 -I -B tools/verify/api/check.py "$HOME/tmp/check-aarch64"
 python3 -I -B tools/verify/api/controls.py "$HOME/tmp/controls-aarch64"
 # x86-64 Linux & Intel macOS, controls on the Linux extraction (108 statements each, 40 fault controls):

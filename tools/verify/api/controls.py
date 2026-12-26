@@ -54,6 +54,10 @@ CASES = [
     ('tweak-length', 'ffi_packed.rs', '    assert_eq!(counters.len(), outputs.len(), "counters and outputs must have the same length");',
      '    #[cfg(debug_assertions)]\n    assert_eq!(counters.len(), outputs.len(), "counters and outputs must have the same length");',
      'release', 'Tweak'),
+    ('tweak32-flags', 'throughput.rs',
+     'crate::ffi_packed::compress_many_at_on::<N, OUT_LEN>(inputs, counters, self.domain.key(), self.domain.flags(), out, turn.platform());',
+     'crate::ffi_packed::compress_many_at_on::<N, OUT_LEN>(inputs, counters, self.domain.key(), 0, out, turn.platform());',
+     'dev', 'Tweak'),
     ('dispatch-platform', 'ffi_packed.rs',
      'if matches!(platform, Platform::SME2) {\n        let groups = total / 16;',
      'if matches!(platform, Platform::NEON) {\n        let groups = total / 16;', 'dev', 'Dispatch'),
@@ -64,6 +68,12 @@ CASES = [
      'run_neon(outputs, total - 10, 1);', 'dev', 'Dispatch'),
     ('dispatch-threshold', 'ffi_packed.rs', 'if rem >= pad_min {',
      'if if cfg!(debug_assertions) { rem >= pad_min } else { rem > pad_min } {', 'release', 'Dispatch'),
+    ('dispatch-sme2-overlap', 'ffi_packed.rs', 'run_sme2(outputs, total - 16, 1)',
+     'run_sme2(outputs, total - 15, 1)', 'dev', 'Dispatch'),
+    ('dispatch-sme2-threshold', 'ffi_packed.rs',
+     'if rem >= sme2_overlap_min && run_sme2(outputs, total - 16, 1) {',
+     'if if cfg!(debug_assertions) { rem >= sme2_overlap_min } else { rem > sme2_overlap_min } && run_sme2(outputs, total - 16, 1) {',
+     'release', 'Dispatch'),
     ('hot-pad', 'lib.rs', 'padded = [0u8; BLOCK_LEN];\n            padded[..input.len()]',
      'padded = [1u8; BLOCK_LEN];\n            padded[..input.len()]', 'dev', 'Hot'),
     ('hot-length', 'lib.rs', 'u8::try_from(len).expect("block <= 64")',
@@ -118,6 +128,8 @@ def dispatch_failure(name, proof_error, errors):
         'dispatch-stride': ('unsolved goals', 'q * 10#usize'),
         'dispatch-overlap': ('Application type mismatch', 'Slice.len row - 10#usize'),
         'dispatch-threshold': ('Application type mismatch', 'rem2 > threshold'),
+        'dispatch-sme2-overlap': ('unsolved goals', 'Slice.len row - 15#usize'),
+        'dispatch-sme2-threshold': ('unsolved goals', 'rem > overlap'),
     }[name]
     assert kind in proof_error and operand in errors, (name, proof_error, operand)
 

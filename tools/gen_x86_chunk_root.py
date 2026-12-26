@@ -275,43 +275,6 @@ def body_rolled(isa, block_ptr, *, load32=False):
     return out
 
 
-def body_unrolled_from_preloaded(isa, block_ptr, *, load32=False):
-    """Unrolled 7-round VEX/EVEX compression assuming the caller already issued:
-      vmovups xmm12, [block_ptr]
-      vmovups xmm13, [block_ptr+0x10]
-    Uses xmm4..xmm9 with ping-pong register renaming (zero vmovdqa copies)."""
-    assert isa in ('avx2', 'avx512')
-    out = [
-        'vshufps xmm4, xmm12, xmm13, 0x88',
-        'vshufps xmm5, xmm12, xmm13, 0xdd',
-    ]
-    if load32:
-        mid_load = ['vpxor xmm6, xmm6, xmm6', 'vpxor xmm7, xmm7, xmm7']
-    else:
-        mid_load = [
-            f'vmovups xmm12, xmmword ptr [{block_ptr}+0x20]',
-            f'vmovups xmm13, xmmword ptr [{block_ptr}+0x30]',
-            'vshufps xmm6, xmm12, xmm13, 0x88',
-            'vshufps xmm7, xmm12, xmm13, 0xdd',
-            'vpshufd xmm6, xmm6, 0x93',
-            'vpshufd xmm7, xmm7, 0x93',
-        ]
-    b = ('xmm4', 'xmm5', 'xmm6', 'xmm7')
-    t = ('xmm8', 'xmm9')
-    for r in range(7):
-        out += vex_round(
-            isa,
-            *b,
-            first_add_cv_first=(r == 0),
-            zero_diag=(load32 and r == 0),
-            interleave_mid=(mid_load if r == 0 else None),
-        )
-        if r < 6:
-            perm, b, t = vex_permute(*b, *t)
-            out += perm
-    out += ['vpxor xmm0, xmm0, xmm2', 'vpxor xmm1, xmm1, xmm3']
-    return out
-
 
 def qword_pair(isa, reg, pair, tmp='rax'):
     """reg = the 16 bytes (low qword, high qword), from immediates."""
@@ -345,9 +308,9 @@ def kernel_chunk_root(isa):
         out += ['movups xmmword ptr [r8], xmm0', 'movups xmmword ptr [r8+0x10], xmm1', 'ret']
         return out
 
-    # AVX2 & AVX-512: fall-through zero-branch fast path for `whole == 0` (0..=64 B)!
-    # Issue key + first-half message loads at cycle 0 so IV/row3 setup hides completely
-    # behind the 4-cycle L1D load latency.
+    # AVX2 & AVX-512: compact unified 1-body rolled kernel (~430-520 B, < 9 I-cache lines).
+    # `whole == 0` (0..=64 B) falls straight through with zero taken branches outside the
+    # 7-round loop; `whole > 0` jumps out-of-line to loop prefix blocks through the same body.
     out = ['.p2align 6', f'{name}:', f'_{name}:', '_CET_ENDBR']
     out += [
         'vmovups xmm0, xmmword ptr [rsi]',
@@ -355,37 +318,57 @@ def kernel_chunk_root(isa):
         'mov r9, rcx',
         'shr r9, 16',
         'and r9d, 0xff',
-        'jnz 2f',
-        'vmovups xmm12, xmmword ptr [rdx]',
-        'vmovups xmm13, xmmword ptr [rdx+0x10]',
-        'movzx eax, cl',
-        f'or eax, {CHUNK_START | CHUNK_END | ROOT}',
-        'shl rax, 32',
         'mov r10, rcx',
         'shr r10, 8',
         'and r10d, 0xff',
-        'or rax, r10',
-        *row3(isa),
-        *qword_pair(isa, 'xmm2', IV, 'r11'),
     ]
     if isa == 'avx2':
-        out += qword_pair(isa, 'xmm15', ROT16, 'rax') + qword_pair(isa, 'xmm14', ROT8, 'r10')
-    out += body_unrolled_from_preloaded(isa, 'rdx', load32=False)
-    out += [f'jmp .L_{isa}_done']
-
-    out += ['.p2align 4', '2:']
-    out += ['movzx r11d, cl', 'mov r10, rcx', 'shr r10, 8', 'and r10d, 0xff']
-    if isa == 'avx2':
-        out += qword_pair(isa, 'xmm15', ROT16, 'rax') + qword_pair(isa, 'xmm14', ROT8, 'rcx')
-    out += qword_pair(isa, 'xmm10', IV, 'rax')
-    out += [f'mov ecx, {CHUNK_START}', '4:']
-    out += ['vmovdqa xmm2, xmm10', 'mov eax, r11d', 'or eax, ecx', 'shl rax, 32', 'or rax, 64'] + row3(isa)
+        out += qword_pair(isa, 'xmm15', ROT16, 'rax') + qword_pair(isa, 'xmm14', ROT8, 'r11')
+    out += qword_pair(isa, 'xmm2', IV, 'r11')
+    out += [
+        'movzx r11d, cl',
+        'test r9, r9',
+        'jnz 2f',
+        'mov rdi, rdx',
+        'mov eax, r11d',
+        f'or eax, {CHUNK_START | CHUNK_END | ROOT}',
+        'shl rax, 32',
+        'or rax, r10',
+        *row3(isa),
+        '5:',
+    ]
     out += body_rolled(isa, 'rdi')
-    out += ['add rdi, 64', 'xor ecx, ecx', 'dec r9', 'jnz 4b']
-    out += ['vmovups xmm12, xmmword ptr [rdx]', 'vmovups xmm13, xmmword ptr [rdx+0x10]']
-    out += ['vmovdqa xmm2, xmm10', 'mov eax, r11d', f'or eax, {CHUNK_END | ROOT}', 'shl rax, 32', 'or rax, r10'] + row3(isa)
-    out += body_unrolled_from_preloaded(isa, 'rdx', load32=False)
-    out += [f'.L_{isa}_done:', 'vmovups xmmword ptr [r8], xmm0', 'vmovups xmmword ptr [r8+0x10], xmm1', 'ret']
+    out += [
+        'test r9, r9',
+        'jnz 4f',
+        'vmovups xmmword ptr [r8], xmm0',
+        'vmovups xmmword ptr [r8+0x10], xmm1',
+        'ret',
+        '.p2align 4',
+        '2:',
+        'vmovdqa xmm10, xmm2',
+        f'mov ecx, {CHUNK_START}',
+        '3:',
+        'mov eax, r11d',
+        'or eax, ecx',
+        'shl rax, 32',
+        'or rax, 64',
+        *row3(isa),
+        'jmp 5b',
+        '4:',
+        'add rdi, 64',
+        'xor ecx, ecx',
+        'vmovdqa xmm2, xmm10',
+        'dec r9',
+        'jnz 3b',
+        'mov rdi, rdx',
+        'mov eax, r11d',
+        f'or eax, {CHUNK_END | ROOT}',
+        'shl rax, 32',
+        'or rax, r10',
+        *row3(isa),
+        'jmp 5b',
+    ]
     return out
 
 
@@ -406,8 +389,6 @@ def kernel_root32(isa):
     out += [
         'vmovups xmm0, xmmword ptr [rsi]',
         'vmovups xmm1, xmmword ptr [rsi+0x10]',
-        'vmovups xmm12, xmmword ptr [rdi]',
-        'vmovups xmm13, xmmword ptr [rdi+0x10]',
         'movzx eax, cl',
         f'or eax, {CHUNK_START | CHUNK_END | ROOT}',
         'shl rax, 32',
@@ -417,7 +398,7 @@ def kernel_root32(isa):
     ]
     if isa == 'avx2':
         out += qword_pair(isa, 'xmm15', ROT16, 'r9') + qword_pair(isa, 'xmm14', ROT8, 'r10')
-    out += body_unrolled_from_preloaded(isa, 'rdi', load32=True)
+    out += body_rolled(isa, 'rdi', load32=True)
     out += ['vmovups xmmword ptr [r8], xmm0', 'vmovups xmmword ptr [r8+0x10], xmm1', 'ret']
     return out
 

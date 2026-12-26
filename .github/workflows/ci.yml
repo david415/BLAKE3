@@ -231,6 +231,56 @@ jobs:
     - name: test vectors
       run: sh tools/ci-locked.sh nextest run -p test_vectors
 
+  bsd_tier2:
+    # Tier 2: FreeBSD x86-64, the full native suites (core + threads +
+    # test_vectors + doctests) in a FreeBSD virtual machine
+    # (tools/ci-bsd.sh). The BSDs are ELF with the System V calling
+    # convention, so they run the same Z3-proved x86-64 assembly as Linux;
+    # best-effort speed (no BSD timing gate). OpenBSD and NetBSD are built
+    # in bsd_tier2_builds: OpenBSD 7.8's packaged Rust (1.90) is older than
+    # this crate needs and rustup has none for it, and cargo-nextest does not
+    # build on NetBSD (nix 0.29 against libc).
+    name: "BSD Tier 2 (FreeBSD x86-64)"
+    needs: scope
+    if: needs.scope.outputs.threads_isa == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+    - uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+      with:
+        release: "15.0"
+        envs: BLAKE3_CI RUSTFLAGS RUST_BACKTRACE
+        mem: 8192
+        copyback: false
+        run: sh tools/ci-bsd.sh
+
+  bsd_tier2_builds:
+    # Tier 2: the other BSD targets, compiled with -D warnings. NetBSD
+    # x86-64 has a rustup standard library: both libraries are checked (the
+    # tests' official-BLAKE3 oracle needs a NetBSD C compiler). AArch64 FreeBSD/OpenBSD/NetBSD and x86-64 OpenBSD have none,
+    # so the core (no_std) is built for each with -Zbuild-std=core, which
+    # assembles their ELF kernels. Their suites are not run here.
+    name: "BSD Tier 2 (NetBSD, OpenBSD, AArch64 builds)"
+    needs: scope
+    if: needs.scope.outputs.core_isa == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+    - name: NetBSD x86-64 (both libraries)
+      run: |
+        sh tools/ci-rust.sh stable
+        rustup target add x86_64-unknown-netbsd
+        sh tools/ci-locked.sh check -p blake3-servil-core -p blake3-servil --lib --target x86_64-unknown-netbsd
+        sh tools/ci-locked.sh build -p blake3-servil-core -p blake3-servil --release --lib --target x86_64-unknown-netbsd
+    - name: AArch64 BSDs and OpenBSD x86-64 (the core, -Zbuild-std=core)
+      run: |
+        sh tools/ci-rust.sh nightly rust-src
+        for target in aarch64-unknown-freebsd aarch64-unknown-openbsd aarch64-unknown-netbsd x86_64-unknown-openbsd; do
+          sh tools/ci-locked.sh build -Zbuild-std=core -p blake3-servil-core --release --lib --target "$target"
+        done
+
   windows_tier2:
     # Tier 2: Windows x86-64 MSVC full native test suite (core + threads +
     # test_vectors + doctests + Windows guard pages + Windows fail-stop), plus

@@ -176,11 +176,11 @@ theorem derive (law : Lower host pending hot) (hint : Prefetch host)
 
 /-- The same first phase also discharges the raw-context obligation in
     `compress_at` for every representable C2SP 32-byte XOF window. -/
-theorem window (law : Lower host pending hot) (ctx : Str) (own : Bool) (x : Input) (t : U64)
+theorem window (law : Lower host pending hot) (short : OneBlock.Short host) (ctx : Str) (own : Bool) (x : Input) (t : U64)
     (h : x.val.length ≤ 64) (ht : t.val < 2^58) :
     OneBlock.call (.DeriveKey ctx) own x t = ok ((Blake3.derive_key (bytes ctx.val) (bytes x.val)
       (64*t.val+32)).data.toList.drop (64*t.val)) := by
   obtain ⟨ck,got,phase⟩ := context law ctx
-  exact OneBlock.derive law.ready law.ordinary ctx ck got phase own x t h ht
+  exact OneBlock.derive law.ready law.ordinary short ctx ck got phase own x t h ht
 
 end Entry

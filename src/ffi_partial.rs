@@ -41,19 +41,134 @@ unsafe extern "sysv64" {
 /// The byte shuffle (pshufb) that rotates each 32-bit word right by `r`
 /// bytes, as `W` little-endian words; each 16-byte lane of a ymm register
 /// shuffles within itself, so the pattern repeats every four words.
-fn rotation<const W: usize>(r: u32) -> [u32; W] {
-    core::array::from_fn(|k| {
-        let base = 4 * u32::from(u8::try_from(k % 4).expect("k % 4 < 4"));
-        (0..4).map(|i| (base + (i + r) % 4) << (8 * i)).fold(0, |a, b| a | b)
-    })
+const fn rotation<const W: usize>(r: u32) -> [u32; W] {
+    let mut out = [0u32; W];
+    let mut k = 0;
+    while k < W {
+        let base = 4 * ((k % 4) as u32);
+        let mut word = 0u32;
+        let mut i = 0u32;
+        while i < 4 {
+            word |= (base + (i + r) % 4) << (8 * i);
+            i += 1;
+        }
+        out[k] = word;
+        k += 1;
+    }
+    out
+}
+
+const ROT16_4: [u32; 4] = rotation::<4>(2);
+const ROT8_4: [u32; 4] = rotation::<4>(1);
+
+/// Fill `Params<W>`'s input fields in place for runtime lane width `w` in
+/// `{4, 8, 16}`, avoiding 3x unrolled monomorphized setup bloat (~12.1 KiB -> ~2 KiB)
+/// while writing 16-byte `[u32; 4]` vectors (since `w` is always a multiple of 4).
+#[inline(never)]
+unsafe fn fill_params_raw(
+    w: usize,
+    base: *mut u8,
+    whole: &[&[u8; CHUNK_LEN]],
+    padded_ptr: *const u8,
+    key: &CVWords,
+    counter: u64,
+    flags: u32,
+    last: usize,
+    last_len: u32,
+) {
+    let n = whole.len();
+    let w4 = w / 4;
+    // Debug-only: all instantiated widths `W in {4, 8, 16}` are exact multiples of 4.
+    debug_assert!(w % 4 == 0 && w4 >= 1);
+    // Sound: caller provides 64-byte-aligned `MaybeUninit<Params<W>>` matching
+    // `assert_params_layout!` (`msg`: `0..8*w`, then contiguous 16-byte-aligned `[u32; 4]`
+    // blocks for `key` `8*w4`, `iv` `4*w4`, `rot16` `w4`, `rot8` `w4`, `ctr` `2*w` u32s,
+    // `lens` `16*w4`, `flags` `16*w4`, `last` `16` u32s). Every input field is initialized
+    // via raw `.write()` without ever forming `&mut` over uninitialized memory.
+    unsafe {
+        let msg = base.cast::<*const u8>();
+        for lane in 0..w {
+            msg.add(lane).write(if lane < n { whole[lane].as_ptr() } else { padded_ptr });
+        }
+        let mut p4 = base.add(8 * w).cast::<[u32; 4]>();
+        for &kw in key {
+            let v = [kw; 4];
+            for k in 0..w4 {
+                p4.add(k).write(v);
+            }
+            p4 = p4.add(w4);
+        }
+        for &ivw in &IV[..4] {
+            let v = [ivw; 4];
+            for k in 0..w4 {
+                p4.add(k).write(v);
+            }
+            p4 = p4.add(w4);
+        }
+        for k in 0..w4 {
+            p4.add(k).write(ROT16_4);
+        }
+        p4 = p4.add(w4);
+        for k in 0..w4 {
+            p4.add(k).write(ROT8_4);
+        }
+        p4 = p4.add(w4);
+        let ctr = p4.cast::<u32>();
+        for lane in 0..w {
+            let c = counter.wrapping_add(lane as u64);
+            ctr.add(lane).write(c as u32);
+            ctr.add(w + lane).write((c >> 32) as u32);
+        }
+        p4 = p4.add(2 * w4);
+        let lens4 = p4;
+        for i in 0..16 * w4 {
+            lens4.add(i).write([BLOCK_LEN as u32; 4]);
+        }
+        lens4.cast::<u32>().add(last * w + n).write(last_len);
+        p4 = p4.add(16 * w4);
+        let fl4 = p4;
+        let f_start = [flags | u32::from(CHUNK_START); 4];
+        let f_mid = [flags; 4];
+        let f_end = [flags | u32::from(CHUNK_END); 4];
+        for k in 0..w4 {
+            fl4.add(k).write(f_start);
+        }
+        for i in w4..15 * w4 {
+            fl4.add(i).write(f_mid);
+        }
+        for k in 0..w4 {
+            fl4.add(15 * w4 + k).write(f_end);
+        }
+        let patch = fl4.cast::<u32>().add(last * w + n);
+        patch.write(patch.read() | u32::from(CHUNK_END));
+        let last_dst = p4.add(16 * w4).cast::<u32>();
+        last_dst.write(64 * (last as u32));
+        core::ptr::write_bytes(last_dst.add(1), 0, 15);
+    }
+}
+
+/// Extract `n` whole-chunk CVs from `Params<W>.h` and 1 partial-chunk CV from
+/// `Params<W>.snap` into `out` (compact single non-generic readback).
+#[inline(never)]
+unsafe fn readback_params_raw(w: usize, h: *const u32, snap: *const u32, n: usize, out: &mut [u8]) {
+    // Sound: caller verified `kernel` initialized all `8 * w` words of `h` and `snap`,
+    // `n < w`, and `out.len() >= (n + 1) * OUT_LEN`.
+    unsafe {
+        for lane in 0..=n {
+            let src = if lane < n { h } else { snap };
+            let dst = out.as_mut_ptr().add(lane * OUT_LEN);
+            for i in 0..8 {
+                let bytes = src.add(i * w + lane).read().to_le_bytes();
+                core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst.add(4 * i), 4);
+            }
+        }
+    }
 }
 
 /// The chaining values of `whole.len()` whole chunks and one partial chunk
 /// after them (1 to CHUNK_LEN - 1 bytes), at `counter` and the counters
 /// after it, into `out`, `(whole.len() + 1) * OUT_LEN` bytes. Requires 1 to
-/// `W - 1` whole chunks. Kept safe (using a non-generic function pointer `run`
-/// so only `W` in `{4, 8, 16}` is monomorphized while `cargo-mutants` covers
-/// all parameter/flag/output logic).
+/// `W - 1` whole chunks.
 ///
 /// Precondition: the live chunk counters `counter..=counter + whole.len()`
 /// fit in `u64` (checked in debug builds); unused lanes past `whole.len()`
@@ -68,56 +183,35 @@ unsafe fn hash_chunks_with_partial<const W: usize>(
     flags: u8,
     out: &mut [u8],
 ) {
+    use core::mem::MaybeUninit;
     let n = whole.len();
     assert!((1..W).contains(&n) && (1..CHUNK_LEN).contains(&partial.len()) && out.len() >= (n + 1) * OUT_LEN);
     // Debug-only: callers keep live chunk counters below 2^54 (BLAKE3's message limit); release pays nothing to re-check.
     debug_assert!(counter.checked_add(n as u64).is_some(), "live chunk counters must fit in u64");
+
     // The partial chunk zero-padded to a whole one, so its lane reads
     // within bounds after its last block; the lanes past it read it too.
-    let mut padded = [0u8; CHUNK_LEN];
-    padded[..partial.len()].copy_from_slice(partial);
-    let last = partial.len().div_ceil(64) - 1;
-    let last_len = u32::from(u8::try_from(partial.len() - 64 * last).expect("partial tail <= 64"));
-    let flags = flags as u32;
-    let mut p = Params::<W> {
-        msg: [padded.as_ptr(); W],
-        key: core::array::from_fn(|i| [key[i]; W]),
-        iv: core::array::from_fn(|i| [IV[i]; W]),
-        rot16: rotation(2),
-        rot8: rotation(1),
-        ctr: [
-            core::array::from_fn(|j| u32::from_le_bytes(counter.wrapping_add(j as u64).to_le_bytes()[..4].try_into().unwrap())),
-            core::array::from_fn(|j| u32::from_le_bytes(counter.wrapping_add(j as u64).to_le_bytes()[4..].try_into().unwrap())),
-        ],
-        lens: [[64; W]; 16],
-        flags: [[flags; W]; 16],
-        last: core::array::from_fn(|i| if i == 0 { 64 * u32::from(u8::try_from(last).expect("last block index < 16")) } else { 0 }),
-        h: [[0; W]; 8],
-        snap: [[0; W]; 8],
-    };
-    // Every block is whole and carries `flags`, but for three places: each
-    // lane's first block starts a chunk, its sixteenth ends one, and the
-    // partial lane's last block holds `last_len` bytes and ends its chunk.
-    // Filled whole and patched, not entry by entry: built entry by entry,
-    // the 16-by-4 tables unrolled into 20 KB of code that a cold call
-    // fetches (#119).
-    for lane in 0..W {
-        p.flags[0][lane] |= CHUNK_START as u32;
-        p.flags[15][lane] |= CHUNK_END as u32;
+    let mut padded = MaybeUninit::<[u8; CHUNK_LEN]>::uninit();
+    let padded_ptr = padded.as_mut_ptr().cast::<u8>();
+    // Sound: `partial.len() < CHUNK_LEN`; copies `partial` and zeroes the remaining tail once without double-writing.
+    unsafe {
+        core::ptr::copy_nonoverlapping(partial.as_ptr(), padded_ptr, partial.len());
+        core::ptr::write_bytes(padded_ptr.add(partial.len()), 0, CHUNK_LEN - partial.len());
     }
-    p.lens[last][n] = last_len;
-    p.flags[last][n] |= CHUNK_END as u32;
-    for (lane, chunk) in whole.iter().enumerate() {
-        p.msg[lane] = chunk.as_ptr();
-    }
-    crate::ran_kernel(kernel as *const ());
-    // Sound: caller guarantees CPU support for `kernel`; every lane pointer and table entry in `p` is initialized.
-    unsafe { kernel(&mut p) };
-    for lane in 0..=n {
-        let words = if lane < n { &p.h } else { &p.snap };
-        for (i, word) in words.iter().enumerate() {
-            out[lane * OUT_LEN + 4 * i..][..4].copy_from_slice(&word[lane].to_le_bytes());
-        }
+
+    let last = partial.len().div_ceil(BLOCK_LEN) - 1;
+    let last_len = (partial.len() - BLOCK_LEN * last) as u32;
+
+    let mut p_slot = MaybeUninit::<Params<W>>::uninit();
+    let p = p_slot.as_mut_ptr();
+    // Sound: `p` points to aligned `MaybeUninit<Params<W>>` whose field layout is checked
+    // at compile time by `assert_params_layout!`; `fill_params_raw` initializes every input
+    // field before `kernel(p)`, and `kernel(p)` initializes `h` and `snap` before `readback_params_raw`.
+    unsafe {
+        fill_params_raw(W, p.cast::<u8>(), whole, padded_ptr.cast_const(), key, counter, u32::from(flags), last, last_len);
+        crate::ran_kernel(kernel as *const ());
+        kernel(p);
+        readback_params_raw(W, (&raw const (*p).h).cast::<u32>(), (&raw const (*p).snap).cast::<u32>(), n, out);
     }
 }
 

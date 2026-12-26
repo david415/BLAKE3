@@ -11,6 +11,10 @@ The shared partial-kernel emitter supplies the seven-round compression.
 import gen_x86 as shared
 
 class Output8(shared.Kernel):
+    def __init__(self, isa):
+        super().__init__(isa)
+        self.sched_label = '.Lout8_sched'
+
     def pm(self, name, extra=0):
         if name in ('IV', 'ROT16', 'ROT8', 'CTR'):
             return self.mem('rip', f'.Lout8_{name.lower()} + {extra}')
@@ -60,4 +64,8 @@ for name, shift in [('rot16',2),('rot8',1)]:
     print(f'.Lout8_{name}:')
     mask = [4*(j//4)+(j+shift)%4 for j in range(16)] * 2
     print('.byte '+', '.join(map(str, mask)))
+print('.p2align 4\n.Lout8_sched:')
+sb = shared.sched_bytes()
+for i in range(0, len(sb), 16):
+    print('.byte ' + ', '.join(map(str, sb[i:i+16])))
 print('.section .note.GNU-stack,"",@progbits')
